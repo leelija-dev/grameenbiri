@@ -1,0 +1,11 @@
+allowBuilds:
+  '@parcel/watcher': true
+  '@prisma/engines': true
+  '@swc/core': true
+  prisma: true
+  '@prisma/client': true
+  esbuild: true
+  sharp: true
+  '@biomejs/biome': true
+  '@tailwindcss/oxide': true
+  core-js: true

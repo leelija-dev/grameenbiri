@@ -1,0 +1,75 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "./tokens.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* Scan this package so component classes are not culled by app builds. */
+@source "../";
+
+@layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    @apply border-border outline-ring/50;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  html {
+    color-scheme: light;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  ::selection {
+    background-color: color-mix(in oklab, var(--color-primary) 24%, transparent);
+  }
+}
+
+@layer utilities {
+  /* Tailwind inlines shadow tokens, so `.dark` would otherwise have no effect. */
+  .dark .shadow-sm {
+    --tw-shadow: var(--shadow-sm);
+  }
+
+  .dark .shadow-md {
+    --tw-shadow: var(--shadow-md);
+  }
+
+  .dark .shadow-lg {
+    --tw-shadow: var(--shadow-lg);
+  }
+
+  .dark .shadow-xl {
+    --tw-shadow: var(--shadow-xl);
+  }
+
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-border) transparent;
+  }
+
+  /* Highlight swept across a progress fill (see model-download-modal). */
+  .progress-shimmer {
+    animation: progress-shimmer 1.6s linear infinite;
+  }
+}
+
+@keyframes progress-shimmer {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}

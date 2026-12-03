@@ -41,3 +41,9 @@ blob-report/
 
 # Local temp dumps
 *.tmp
+
+# Scaffold defaults
+.eslintcache
+
+
+*.tsbuildinfo

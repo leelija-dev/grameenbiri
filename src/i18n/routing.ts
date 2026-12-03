@@ -1,0 +1,39 @@
+import { defineRouting } from "next-intl/routing";
+
+/**
+ * Supported UI locales. `bn` is the default (client's primary language);
+ * message files live in `messages/<locale>.json` at the app root.
+ * Neither locale is RTL.
+ */
+export const routing = defineRouting({
+  locales: ["bn", "en"],
+  defaultLocale: "bn",
+  /**
+   * `as-needed`: Bengali (default) keeps clean URLs (`/login`, `/dashboard`),
+   * English is prefixed (`/en/login`).
+   */
+  localePrefix: "as-needed",
+});
+
+/** Endonyms - each language in its own script; never translated. */
+export const LOCALE_LABELS: Record<string, string> = {
+  bn: "বাংলা",
+  en: "English",
+};
+
+/** Locales rendered right-to-left (bn/en are LTR; seam for future RTL locales). */
+const RTL_LOCALES = new Set<string>([]);
+
+export function isRtlLocale(locale: string): boolean {
+  return RTL_LOCALES.has(locale);
+}
+
+/**
+ * Prefix a root-relative href for `locale` (default locale stays bare).
+ * Use for raw hrefs handed to shared chrome; app-level `Link` from
+ * `@/i18n/navigation` prefixes automatically.
+ */
+export function localizeHref(href: string, locale: string): string {
+  const path = href.startsWith("/") ? href : `/${href}`;
+  return locale === routing.defaultLocale ? path : `/${locale}${path}`;
+}
