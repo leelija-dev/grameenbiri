@@ -1,0 +1,49 @@
+# Grameen Biri — Development Status Tracker
+
+> Update this file at every phase gate. Live source of truth for build progress.
+> Plan: [`../PLAN.md`](../PLAN.md)
+
+**Current phase: P0 — Foundation** ⬅️
+
+## Phase checklist
+
+| Phase | Status | Started | Done | Notes |
+|---|---|---|---|---|
+| P0 Foundation (scaffold, Prisma schema, Auth.js, ui port, i18n, CI) | 🟡 in progress | 2026-12-03 | | repo init ✅ 2026-12-03 |
+| P1 Identity (login, RBAC seeds, guards, audit, user admin) | ⬜ not started | | | |
+| P2 Stock core (UoM, items, warehouses, movements, balances) | ⬜ not started | | | |
+| P3 Recipes & production batches | ⬜ not started | | | |
+| P4 Registers (weekly records, footer formulas, close/carry) | ⬜ not started | | | core module |
+| P5 Agents (dispatch, settlement, DUE) | ⬜ not started | | | |
+| P6 Packaging + Payments | ⬜ not started | | | |
+| P7 Reports (queue, cron, PDF/Excel) | ⬜ not started | | | |
+| P8 UX polish (PWA, dark mode, locale digits, mobile) | ⬜ not started | | | parallel |
+| P9 Hardening (headers, rate limits, cron, backups, UptimeRobot, UAT env) | ⬜ not started | | | parallel |
+| P10 Tests to bar + **client demo** | ⬜ not started | | | ≥85% business logic |
+| P11 UAT → feedback fixes → **parallel-run week** → sign-off | ⬜ not started | | | launch gate |
+| P12 Launch (hPanel deploy, cron, monitoring, docs) | ⬜ not started | | | |
+
+## Key milestones
+
+- [x] 2026-12-03 — Repo created & pushed (`git@github.com:leelija-dev/grameenbiri.git`, private, `planning/` included)
+- [ ] Plan docs committed
+- [ ] P0 scaffold running locally (`pnpm dev`)
+- [ ] P1 first login working
+- [ ] **Client demo build** (P10)
+- [ ] UAT sessions complete
+- [ ] Parallel-run week matches spreadsheet (gram & taka)
+- [ ] **Go-live on Hostinger**
+
+## Decisions log (client calls during build)
+
+| Date | Decision |
+|---|---|
+| 2026-12-03 | Codename **Grameen Biri** |
+| 2026-12-03 | Prisma + **MariaDB** (PostgreSQL unavailable on Hostinger shared) |
+| 2026-12-03 | Auth.js v5 sessions in MariaDB |
+| 2026-12-03 | Single flat repo; `dev` = agent branch, `main` = client-pushed |
+| 2026-12-03 | Backups: Hostinger weekly primary + local daily dumps purged after weekly; no S3 |
+
+## Blockers / open questions
+
+_(none yet)_
