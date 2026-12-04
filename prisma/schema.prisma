@@ -234,6 +234,7 @@ model StockItem {
   movements          StockMovement[]
   rates              StockItemRate[]
   recipeItems        RecipeItem[]
+  recipeOutputs      Recipe[]           @relation("RecipeOutput")
   batchItems         ProductionBatchItem[]
   conversions        UomConversion[]
   recordMovements    RecordMovement[]
@@ -322,6 +323,9 @@ model Recipe {
   nameEn          String       @db.VarChar(191)
   status          RecipeStatus @default(draft)
   expectedYieldPct Decimal?    @db.Decimal(8, 4)
+  /// The blend item that batches of this recipe produce.
+  outputStockItemId String
+  outputStockItem  StockItem   @relation("RecipeOutput", fields: [outputStockItemId], references: [id])
   deletedAt       DateTime?
   createdAt       DateTime     @default(now())
   updatedAt       DateTime     @updatedAt

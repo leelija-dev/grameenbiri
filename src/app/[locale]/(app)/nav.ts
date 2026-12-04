@@ -40,6 +40,7 @@ export const APP_NAV: NavItem[] = [
       { href: "/stock", labelKey: "navBalances", seePermission: "stock.read" },
       { href: "/stock/items", labelKey: "navItems", seePermission: "stock.read" },
       { href: "/stock/movements", labelKey: "navMovements", seePermission: "stock.read" },
+      { href: "/stock/recipes", labelKey: "navRecipes", seePermission: "recipe.read" },
       { href: "/stock/warehouses", labelKey: "navWarehouses", seePermission: "stock.read" },
     ],
   },

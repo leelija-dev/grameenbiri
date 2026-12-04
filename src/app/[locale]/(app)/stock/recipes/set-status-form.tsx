@@ -1,0 +1,24 @@
+import { Button } from "@/components";
+
+import { setRecipeStatusAction } from "./actions";
+
+/** Tiny POST form for recipe status transitions (draft -> active -> archived). */
+export function SetStatusForm({
+  id,
+  status,
+  label,
+}: {
+  id: string;
+  status: string;
+  label: string;
+}) {
+  return (
+    <form action={setRecipeStatusAction} className="inline">
+      <input type="hidden" name="id" value={id} />
+      <input type="hidden" name="status" value={status} />
+      <Button size="sm" variant="outline" type="submit">
+        {label}
+      </Button>
+    </form>
+  );
+}
