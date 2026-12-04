@@ -48,7 +48,7 @@ export const APP_NAV: NavItem[] = [
   { href: "/agents", labelKey: "navAgents", icon: HandshakeIcon, seePermission: "agent.read" },
   { href: "/packaging", labelKey: "navPackaging", icon: PackageIcon, seePermission: "packaging.read" },
   { href: "/payments", labelKey: "navPayments", icon: BanknoteIcon, seePermission: "payment.read" },
-  { href: "/reports", labelKey: "navReports", icon: FileTextIcon, soon: true },
+  { href: "/reports", labelKey: "navReports", icon: FileTextIcon, seePermission: "report.read" },
   {
     href: "/admin",
     labelKey: "navAdmin",

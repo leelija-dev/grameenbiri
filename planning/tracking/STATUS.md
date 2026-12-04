@@ -16,6 +16,7 @@
 | P4 Registers (weekly records, footer formulas, close/carry) | ✅ done | 2026-12-04 | 2026-12-04 | books/agents/records, daily rows, movements, payments, live footer (formulas exact vs spreadsheet), final-save lock, close snapshot, carry-forward + DUE carry — all E2E verified |
 | P5 Agents (dispatch, settlement, DUE) | ✅ done | 2026-12-04 | 2026-12-04 | statement (limiting-material estimate, shortfall carry, excess), settle snapshot, dispatch atomic + partial returns, E2E verified |
 | P6 Packaging + Payments | ✅ done | 2026-12-04 | 2026-12-04 | packaging grid (Total Pic sum, running-balance, admin correction + cascade + audit), payment ledger (party filter, totals by kind), E2E verified |
+| P7 Reports (queue, cron, PDF/Excel) | ✅ done | 2026-12-04 | 2026-12-04 | 9 report fetchers → neutral sheet → ExcelJS + pdfkit (Noto Bengali bundled), JobQueue with inline drain + cron retry + 7-day expiry, download center (report.export gated), E2E verified |
 | P3 Recipes & production batches | ⬜ not started | | | |
 | P4 Registers (weekly records, footer formulas, close/carry) | ⬜ not started | | | core module |
 | P5 Agents (dispatch, settlement, DUE) | ⬜ not started | | | |
@@ -41,6 +42,7 @@
 - [x] 2026-12-04 — Registers E2E: agent AG-01 (0.21/biri + materials) & book BOOK-1 created, record Sl.01 (manual first opening), daily entries saved, movement + payment recorded, **footer formulas all exact vs spreadsheet** (net 3000, scrap% 9.0909, হপ্তা 630, DUE −130, খরচ 924/165, জের 4076/−165), final-save warning dialog + lock (inputs disabled), close → immutable snapshot, **next week carried**: opening 4076/−165 + DUE −130 + carry badge
 - [x] 2026-12-04 — Agents E2E: statement exact (expected 17,857.143 limiting-material, shortfall 14,857.143, excess 0, হপ্তা 630, DUE −130), settle → immutable snapshot + audit, dispatch 2,000g (balance 8680→6680, ref stamped at insert — append-only trigger caught the old post-insert UPDATE bug and rolled back), partial return 500g (→7180, status partial, audited)
 - [x] 2026-12-04 — Packaging+Payments E2E: entry1 (totalPic 400 = sum, balance 300 = 0+500−200), entry2 running balance 600, admin correction work 500→600 (data.correct) cascaded entry2 to 700 with `cascaded:1` audit, payment advance ৳1,000 recorded + totals card, no console errors
+- [x] 2026-12-04 — Reports E2E: Excel job (6,932 B, PK magic, attachment name), PDF job (9,372 B, %PDF, Noto Sans Bengali embedded), cron 401/200 with drain summary, staff permission gate (banner, no form/buttons, direct download 403)
 - [ ] P1 first login working
 - [ ] **Client demo build** (P10)
 - [ ] UAT sessions complete
@@ -60,6 +62,7 @@
 | 2026-12-04 | Prisma 7 requires driver adapter → `@prisma/adapter-mariadb`; dev DB = docker MariaDB:11 on host port 3307 (3306 occupied by foreign mysqld) |
 | 2026-12-04 | Settlement = weekly per agent: expected biri = limiting material (provided ÷ consumptionPerPic); shortfall (expected − actual standard) carries to next week; excess → admin owes material; scrap biri pay 0; agents return BIRI not material; dispatches = independent formal layer (do not feed the sheet) |
 | 2026-12-04 | New permission `data.correct` (admin-only, seeded) gates ALL corrections of saved data (packaging first; register corrections use the same gate) |
+| 2026-12-04 | Reports: ExcelJS + pdfkit with bundled Noto Sans Bengali (SIL OFL) for Bengali PDFs; pdfkit/exceljs are serverExternalPackages (their eval-time path calls break when bundled); bytes stored in DB (7-day expiry), Hostinger cron drains /api/cron/reports with CRON_SECRET |
 
 ## Blockers / open questions
 
