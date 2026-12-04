@@ -1,0 +1,90 @@
+"use server";
+
+import { redirect } from "next/navigation";
+import { getLocale } from "next-intl/server";
+
+import { auth } from "@/lib/auth";
+import { requirePermission } from "@/lib/permissions";
+import { localizeHref } from "@/i18n/routing";
+import {
+  createPackagingEntry,
+  correctPackagingEntry,
+  PackagingError,
+} from "@/server/packaging";
+
+const BACK = "/packaging";
+
+function back(locale: string, params: Record<string, string>): string {
+  const qs = new URLSearchParams(params).toString();
+  return `${localizeHref(BACK, locale)}${qs ? `?${qs}` : ""}`;
+}
+
+function num(v: FormDataEntryValue | null): number {
+  const n = Number(String(v ?? "").trim());
+  return Number.isFinite(n) ? n : Number.NaN;
+}
+
+export async function createPackagingAction(formData: FormData): Promise<void> {
+  const session = await auth();
+  if (!session?.user?.id) redirect("/login");
+  await requirePermission(session.user.id, "packaging.entry");
+  const locale = await getLocale();
+
+  try {
+    await createPackagingEntry({
+      entryDateIso: String(formData.get("entryDate") ?? ""),
+      bindu: num(formData.get("bindu")),
+      gram: num(formData.get("gram")),
+      filter: num(formData.get("filter")),
+      other: num(formData.get("other")),
+      bag: num(formData.get("bag")),
+      work: num(formData.get("work")),
+      payDateIso: String(formData.get("payDate") ?? "") || null,
+      payAmount: num(formData.get("payAmount")) || 0,
+      remarks: String(formData.get("remarks") ?? "").trim() || null,
+      actorId: session.user.id,
+    });
+  } catch (e) {
+    if (e instanceof PackagingError) {
+      redirect(back(locale, { err: e.code === "bad_date" ? "date" : "qty" }));
+    }
+    throw e;
+  }
+  redirect(back(locale, { msg: "created" }));
+}
+
+export async function correctPackagingAction(formData: FormData): Promise<void> {
+  const session = await auth();
+  if (!session?.user?.id) redirect("/login");
+  // Corrections are admin-only (PLAN M10): data.correct is seeded admin-only.
+  await requirePermission(session.user.id, "data.correct");
+  const locale = await getLocale();
+
+  const id = String(formData.get("id") ?? "");
+  if (!id) redirect(back(locale, { err: "qty" }));
+
+  try {
+    await correctPackagingEntry(
+      id,
+      {
+        entryDateIso: String(formData.get("entryDate") ?? "") || undefined,
+        bindu: num(formData.get("bindu")),
+        gram: num(formData.get("gram")),
+        filter: num(formData.get("filter")),
+        other: num(formData.get("other")),
+        bag: num(formData.get("bag")),
+        work: num(formData.get("work")),
+        payDateIso: String(formData.get("payDate") ?? "") || null,
+        payAmount: num(formData.get("payAmount")),
+        remarks: String(formData.get("remarks") ?? "").trim() || null,
+      },
+      session.user.id,
+    );
+  } catch (e) {
+    if (e instanceof PackagingError) {
+      redirect(back(locale, { err: e.code === "bad_date" ? "date" : "qty" }));
+    }
+    throw e;
+  }
+  redirect(back(locale, { msg: "corrected" }));
+}

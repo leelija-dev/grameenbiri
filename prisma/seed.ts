@@ -49,6 +49,7 @@ const PERMISSIONS: { code: string; nameEn: string; nameBn: string }[] = [
 
   { code: "report.read", nameEn: "View reports", nameBn: "রিপোর্ট দেখুন" },
   { code: "report.export", nameEn: "Export reports", nameBn: "রিপোর্ট এক্সপোর্ট" },
+  { code: "data.correct", nameEn: "Correct saved data (admin)", nameBn: "সেভ করা ডেটা সংশোধন (অ্যাডমিন)" },
 ];
 
 // ---------------------------------------------------------------------------
