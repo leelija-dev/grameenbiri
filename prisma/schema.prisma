@@ -616,14 +616,22 @@ model AgentSettlement {
   agent        Agent     @relation(fields: [agentId], references: [id])
   periodStart  DateTime  @db.Date
   periodEnd    DateTime  @db.Date
-  sentQty      Decimal   @db.Decimal(18, 3)
-  returnedQty  Decimal   @db.Decimal(18, 3)
-  lossQty      Decimal   @db.Decimal(18, 3)
-  rate         Decimal   @db.Decimal(18, 4)
-  amount       Decimal   @db.Decimal(18, 2)
-  dues         Decimal   @db.Decimal(18, 2)
-  settledAt    DateTime  @default(now())
-  note         String?   @db.VarChar(511)
+  sentQty      Decimal   @db.Decimal(18, 3) // Σ material provided (grams, all materials)
+  returnedQty  Decimal   @db.Decimal(18, 3) // Σ standard biri produced (net)
+  lossQty      Decimal   @db.Decimal(18, 3) // shortfall biri this week (after carry-in)
+  rate         Decimal   @db.Decimal(18, 4) // snapshot of agent.pay_per_biri
+  amount       Decimal   @db.Decimal(18, 2) // হপ্তা = actual × rate
+  dues         Decimal   @db.Decimal(18, 2) // register DUE for the week (cumulative)
+  // Weekly target reconciliation (client rules, 2026-12-04):
+  expectedBiri      Decimal @db.Decimal(18, 3) // limiting(provided / consumptionPerPic)
+  actualBiri        Decimal @db.Decimal(18, 3) // = returnedQty (standard only)
+  scrapBiri         Decimal @db.Decimal(18, 3) // non-standard, pay 0
+  carryInShortfall  Decimal @db.Decimal(18, 3) // uncovered biri owed from earlier weeks
+  carryOutShortfall Decimal @db.Decimal(18, 3) // owed into next week
+  excessBiri        Decimal @db.Decimal(18, 3) // over target -> admin owes material
+  snapshot      Json?     // per-material provided/rate/expected detail
+  settledAt     DateTime  @default(now())
+  note          String?   @db.VarChar(511)
 
   @@index([agentId, periodStart])
 }

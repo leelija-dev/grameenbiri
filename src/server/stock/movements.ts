@@ -55,6 +55,9 @@ export type CreateMovementInput = {
   note?: string | null;
   occurredAt?: Date;
   enteredById?: string | null;
+  /** Traceability stamp set at INSERT time (append-only: no later UPDATE). */
+  refType?: string | null;
+  refId?: string | null;
 };
 
 async function loadEdges(itemId: string): Promise<{ global: ConversionEdge[]; byItem: ConversionEdge[] }> {
@@ -76,11 +79,24 @@ async function loadEdges(itemId: string): Promise<{ global: ConversionEdge[]; by
   return { global, byItem };
 }
 
-/**
- * Create a movement + update the balance atomically. Throws StockError on
- * validation/insufficient stock (transaction rolled back).
- */
-export async function createMovement(input: CreateMovementInput): Promise<{ movementId: string; newBalance: number }> {
+/** Validated, summed movement ready to apply inside a transaction. */
+export type PreparedMovement = {
+  kind: StockMovementKind;
+  direction: "in" | "out" | "signed";
+  itemId: string;
+  itemCode: string;
+  warehouseId: string;
+  qty: number;
+  perLine: { uomId: string; qty: number; baseQty: number }[];
+  enteredById: string | null;
+  note: string | null;
+  occurredAt: Date;
+  refType: string | null;
+  refId: string | null;
+};
+
+/** Load + validate + sum OUTSIDE the transaction (reads don't need locks). */
+export async function prepareMovement(input: CreateMovementInput): Promise<PreparedMovement> {
   const direction = DIRECTION[input.kind];
 
   const item = await prisma.stockItem.findFirst({
@@ -102,73 +118,103 @@ export async function createMovement(input: CreateMovementInput): Promise<{ move
     throw new StockError("no_path", summed.error);
   }
 
-  // `qty` is the signed balance delta: adjustments may be negative (out),
-  // everything else must be a positive input.
   const qty = summed.total;
   if (qty === 0) throw new StockError("bad_qty");
   if (direction !== "signed" && qty < 0) throw new StockError("bad_qty");
 
-  const result = await prisma.$transaction(async (tx) => {
-    // Ensure the balance row exists (created at 0) so the conditional
-    // UPDATE below always has a target.
-    await tx.stockBalance.upsert({
-      where: { stockItemId_warehouseId: { stockItemId: item.id, warehouseId: warehouse.id } },
-      update: {},
-      create: { stockItemId: item.id, warehouseId: warehouse.id, quantity: 0 },
-    });
+  return {
+    kind: input.kind,
+    direction,
+    itemId: item.id,
+    itemCode: item.code,
+    warehouseId: warehouse.id,
+    qty,
+    perLine: summed.perLine,
+    enteredById: input.enteredById ?? null,
+    note: input.note ?? null,
+    occurredAt: input.occurredAt ?? new Date(),
+    refType: input.refType ?? null,
+    refId: input.refId ?? null,
+  };
+}
 
-    let affected: number;
-    if (direction === "in") {
-      affected = await tx.$executeRaw`
-        UPDATE StockBalance
-        SET quantity = quantity + ${qty}, updatedAt = CURRENT_TIMESTAMP(3)
-        WHERE stockItemId = ${item.id} AND warehouseId = ${warehouse.id}`;
-    } else if (direction === "out") {
-      // Atomic oversell guard: the quantity floor lives IN the WHERE clause.
-      affected = await tx.$executeRaw`
-        UPDATE StockBalance
-        SET quantity = quantity - ${qty}, updatedAt = CURRENT_TIMESTAMP(3)
-        WHERE stockItemId = ${item.id} AND warehouseId = ${warehouse.id}
-          AND quantity >= ${qty}`;
-    } else {
-      affected = await tx.$executeRaw`
-        UPDATE StockBalance
-        SET quantity = quantity + ${qty}, updatedAt = CURRENT_TIMESTAMP(3)
-        WHERE stockItemId = ${item.id} AND warehouseId = ${warehouse.id}
-          AND quantity + ${qty} >= 0`;
-    }
-    if (affected === 0) throw new StockError("insufficient");
-
-    const movement = await tx.stockMovement.create({
-      data: {
-        kind: input.kind,
-        stockItemId: item.id,
-        warehouseId: warehouse.id,
-        quantity: qty,
-        original: JSON.parse(JSON.stringify(summed.perLine)) as Prisma.InputJsonValue,
-        enteredById: input.enteredById ?? null,
-        note: input.note ?? null,
-        occurredAt: input.occurredAt ?? new Date(),
-      },
-      select: { id: true },
-    });
-
-    const balance = await tx.stockBalance.findUniqueOrThrow({
-      where: { stockItemId_warehouseId: { stockItemId: item.id, warehouseId: warehouse.id } },
-      select: { quantity: true },
-    });
-    return { movementId: movement.id, newBalance: Number(balance.quantity) };
+/**
+ * Apply one prepared movement INSIDE a caller-owned transaction: balance
+ * upsert + atomic conditional UPDATE + append-only movement row. The caller
+ * decides the commit boundary (single movement, or a multi-item dispatch).
+ */
+export async function applyMovement(
+  tx: Prisma.TransactionClient,
+  p: PreparedMovement,
+): Promise<{ movementId: string; newBalance: number }> {
+  await tx.stockBalance.upsert({
+    where: { stockItemId_warehouseId: { stockItemId: p.itemId, warehouseId: p.warehouseId } },
+    update: {},
+    create: { stockItemId: p.itemId, warehouseId: p.warehouseId, quantity: 0 },
   });
 
+  let affected: number;
+  if (p.direction === "in") {
+    affected = await tx.$executeRaw`
+      UPDATE StockBalance
+      SET quantity = quantity + ${p.qty}, updatedAt = CURRENT_TIMESTAMP(3)
+      WHERE stockItemId = ${p.itemId} AND warehouseId = ${p.warehouseId}`;
+  } else if (p.direction === "out") {
+    // Atomic oversell guard: the quantity floor lives IN the WHERE clause.
+    affected = await tx.$executeRaw`
+      UPDATE StockBalance
+      SET quantity = quantity - ${p.qty}, updatedAt = CURRENT_TIMESTAMP(3)
+      WHERE stockItemId = ${p.itemId} AND warehouseId = ${p.warehouseId}
+        AND quantity >= ${p.qty}`;
+  } else {
+    affected = await tx.$executeRaw`
+      UPDATE StockBalance
+      SET quantity = quantity + ${p.qty}, updatedAt = CURRENT_TIMESTAMP(3)
+      WHERE stockItemId = ${p.itemId} AND warehouseId = ${p.warehouseId}
+        AND quantity + ${p.qty} >= 0`;
+  }
+  if (affected === 0) throw new StockError("insufficient");
+
+  const movement = await tx.stockMovement.create({
+    data: {
+      kind: p.kind,
+      stockItemId: p.itemId,
+      warehouseId: p.warehouseId,
+      quantity: p.qty,
+      original: JSON.parse(JSON.stringify(p.perLine)) as Prisma.InputJsonValue,
+      enteredById: p.enteredById,
+      note: p.note,
+      occurredAt: p.occurredAt,
+      refType: p.refType,
+      refId: p.refId,
+    },
+    select: { id: true },
+  });
+
+  const balance = await tx.stockBalance.findUniqueOrThrow({
+    where: { stockItemId_warehouseId: { stockItemId: p.itemId, warehouseId: p.warehouseId } },
+    select: { quantity: true },
+  });
+  return { movementId: movement.id, newBalance: Number(balance.quantity) };
+}
+
+/**
+ * Create a movement + update the balance atomically. Throws StockError on
+ * validation/insufficient stock (transaction rolled back).
+ */
+export async function createMovement(input: CreateMovementInput): Promise<{ movementId: string; newBalance: number }> {
+  const prepared = await prepareMovement(input);
+  const result = await prisma.$transaction((tx) => applyMovement(tx, prepared));
+
   await recordAudit({
-    accountId: input.enteredById ?? null,
+    accountId: prepared.enteredById,
     action: "stock_movement_created",
     entity: "stock_movement",
     entityId: result.movementId,
     after: {
-      kind: input.kind,
-      item: item.code,
-      qty,
+      kind: prepared.kind,
+      item: prepared.itemCode,
+      qty: prepared.qty,
       balance: result.newBalance,
     },
   });
