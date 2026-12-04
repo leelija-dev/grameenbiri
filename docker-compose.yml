@@ -1,0 +1,24 @@
+# Local development database ONLY - production uses Hostinger's MariaDB.
+# Port 3307: the host's 3306 is occupied by another project's mysqld.
+services:
+  mariadb:
+    image: mariadb:11
+    container_name: grameenbiri-dev-db
+    restart: unless-stopped
+    environment:
+      MARIADB_ROOT_PASSWORD: grameenbiri-root-dev
+      MARIADB_DATABASE: grameenbiri
+      MARIADB_USER: grameenbiri
+      MARIADB_PASSWORD: grameenbiri-dev-pw
+    ports:
+      - "3307:3306"
+    volumes:
+      - grameenbiri-db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  grameenbiri-db-data:

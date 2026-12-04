@@ -37,3 +37,12 @@ export function localizeHref(href: string, locale: string): string {
   const path = href.startsWith("/") ? href : `/${href}`;
   return locale === routing.defaultLocale ? path : `/${locale}${path}`;
 }
+
+/** Strip an existing locale prefix from a root-relative href. */
+export function unlocalizeHref(href: string): string {
+  for (const locale of routing.locales) {
+    if (href === `/${locale}`) return "/";
+    if (href.startsWith(`/${locale}/`)) return href.slice(locale.length + 1);
+  }
+  return href;
+}

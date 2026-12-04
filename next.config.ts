@@ -8,11 +8,9 @@ const withNextIntl = createNextIntlPlugin("./src/i18n/request.ts");
 const nextConfig: NextConfig = {
   poweredByHeader: false,
 
-  /**
-   * Hostinger forces standalone output for `next` apps; setting it here keeps
-   * local `pnpm build` output identical to production.
-   */
-  output: "standalone",
+  // NOTE (Hostinger): do NOT set `output: "standalone"` here - Hostinger
+  // applies it itself during their build (any value we set is replaced), and
+  // setting it locally breaks `next start` for prod smoke tests.
 
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];

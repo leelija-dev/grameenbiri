@@ -58,7 +58,10 @@
     "alreadyAccount": "ইতিমধ্যে অ্যাকাউন্ট আছে?",
     "signInLink": "সাইন ইন",
     "registerErrorMissing": "সব ঘর পূরণ করুন।",
-    "registerErrorFailed": "অ্যাকাউন্ট তৈরি করা যায়নি। ইমেইলটি হয়তো ইতিমধ্যে নিবন্ধিত।"
+    "registerErrorFailed": "অ্যাকাউন্ট তৈরি করা যায়নি। ইমেইলটি হয়তো ইতিমধ্যে নিবন্ধিত।",
+    "identifierLabel": "ইমেইল বা ফোন নম্বর",
+    "identifierPlaceholder": "you@example.com বা +88017...",
+    "contactAdminNote": "অ্যাকাউন্ট অ্যাডমিন তৈরি করেন। প্রয়োজন হলে অ্যাডমিনের সাথে যোগাযোগ করুন।"
   },
   "Chrome": {
     "skipToContent": "মূল কনটেন্টে যান",
@@ -101,6 +104,28 @@
     "helpTitle": "সাহায্য ও শর্টকাট",
     "helpSearchTip": "যেকোনো পৃষ্ঠায় যেতে ⌘K (Ctrl+K) চাপুন।",
     "helpAbout": "পরিচিতি",
-    "helpContact": "সাপোর্টে যোগাযোগ"
+    "helpContact": "সাপোর্টে যোগাযোগ",
+    "navDashboard": "ড্যাশবোর্ড",
+    "navRegisters": "রেজিস্টার",
+    "navStock": "স্টক",
+    "navAgents": "এজেন্ট",
+    "navPackaging": "প্যাকেজিং",
+    "navPayments": "পেমেন্ট",
+    "navReports": "রিপোর্ট",
+    "navAdmin": "অ্যাডমিন",
+    "roleAdmin": "অ্যাডমিনিস্ট্রেটর",
+    "roleStaff": "কর্মচারী"
+  },
+  "Dashboard": {
+    "welcome": "স্বাগতম, {name}",
+    "subtitle": "আপনার অনুমতির সারসংক্ষেপ।",
+    "roleCard": "ভূমিকা",
+    "permissionsCard": "অনুমতি",
+    "accountCard": "অ্যাকাউন্ট",
+    "roleAdmin": "অ্যাডমিনিস্ট্রেটর",
+    "roleStaff": "কর্মচারী",
+    "permissionCount": "{count}টি অনুমতি",
+    "permissionsListTitle": "কার্যকর অনুমতি",
+    "comingSoon": "KPI কার্ড, সাপ্তাহিক রেজিস্টার নেভিগেটর ও স্টক প্যানেল পরবর্তী পর্যায়ে আসছে।"
   }
 }

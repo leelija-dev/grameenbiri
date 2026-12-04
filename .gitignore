@@ -47,3 +47,5 @@ blob-report/
 
 
 *.tsbuildinfo
+
+/src/generated/prisma

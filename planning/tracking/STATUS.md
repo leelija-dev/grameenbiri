@@ -9,7 +9,7 @@
 
 | Phase | Status | Started | Done | Notes |
 |---|---|---|---|---|
-| P0 Foundation (scaffold, Prisma schema, Auth.js, ui port, i18n, CI) | 🟡 in progress | 2026-12-03 | | scaffold ✅ ui port ✅ i18n ✅ health ✅ build/lint/tsc green — Prisma + Auth.js next |
+| P0 Foundation (scaffold, Prisma schema, Auth.js, ui port, i18n, CI) | 🟡 in progress | 2026-12-03 | | scaffold ✅ ui port ✅ i18n ✅ health ✅ build/lint/tsc green — Prisma ✅ Auth.js ✅ login/E2E ✅ — remaining: docs skeleton |
 | P1 Identity (login, RBAC seeds, guards, audit, user admin) | ⬜ not started | | | |
 | P2 Stock core (UoM, items, warehouses, movements, balances) | ⬜ not started | | | |
 | P3 Recipes & production batches | ⬜ not started | | | |
@@ -28,6 +28,9 @@
 - [x] 2026-12-03 — Repo created & pushed (`git@github.com:leelija-dev/grameenbiri.git`, private, `planning/` included)
 - [x] 2026-12-03 — Plan docs committed (`main`)
 - [x] 2026-12-03 — P0 scaffold running locally (`pnpm dev` → localhost:3001; `/bn`, `/en`, `/health` all verified)
+- [x] 2026-12-04 — Prisma schema (36 tables) + MariaDB docker + migrations + append-only triggers verified (UPDATE/DELETE rejected at DB level)
+- [x] 2026-12-04 — Seed: 24 permissions, 5 roles (matrix matches PLAN §6), 5 UoMs, admin bootstrap
+- [x] 2026-12-04 — Auth.js v5 login E2E: form → session registry row → dashboard (24 perm chips) → sign-out revokes row (`user-signout`) → admin-kill rejects cookie (307)
 - [ ] P1 first login working
 - [ ] **Client demo build** (P10)
 - [ ] UAT sessions complete
@@ -43,6 +46,8 @@
 | 2026-12-03 | Auth.js v5 sessions in MariaDB |
 | 2026-12-03 | Single flat repo; `dev` = agent branch, `main` = client-pushed |
 | 2026-12-03 | Backups: Hostinger weekly primary + local daily dumps purged after weekly; no S3 |
+| 2026-12-04 | Sessions: Auth.js forces JWT for credentials-only (source-verified) → **JWT cookie + UserSession registry table** (admin-kill, logout-all, idle timeout, admin-set lifetime all enforced) |
+| 2026-12-04 | Prisma 7 requires driver adapter → `@prisma/adapter-mariadb`; dev DB = docker MariaDB:11 on host port 3307 (3306 occupied by foreign mysqld) |
 
 ## Blockers / open questions
 

@@ -1,0 +1,759 @@
+// Grameen Biri — Prisma schema (MariaDB / MySQL dialect)
+// Data model source: planning/PLAN.md §5. Money in Taka (DECIMAL 18,2),
+// weights in grams (DECIMAL 18,3), counts in pic. Ratios DECIMAL(18,4).
+// Soft delete via deletedAt; append-only ledgers have NO soft delete on
+// purpose (they are never mutated - see DB triggers added in migrations).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+// ---------------------------------------------------------------------------
+// Identity & access
+// ---------------------------------------------------------------------------
+
+model User {
+  id            String    @id @default(cuid())
+  email         String?   @unique @db.VarChar(191)
+  phone         String?   @unique @db.VarChar(32)
+  passwordHash  String    @db.VarChar(255)
+  name          String    @db.VarChar(191)
+  isActive      Boolean   @default(true)
+  isSuperadmin  Boolean   @default(false)
+  locale        String    @default("bn") @db.VarChar(5)
+  // Bumped to revoke every outstanding session (belt-and-braces next to
+  // the session registry; also used for logout-all).
+  sessionVersion Int      @default(0)
+  // Brute-force lockout (PLAN §6.1): count resets on success; lockedUntil
+  // blocks sign-in entirely until it passes.
+  failedLoginCount Int    @default(0)
+  lockedUntil      DateTime?
+  lastLoginAt   DateTime?
+  deletedAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  roles             UserRole[]
+  permissionOverrides UserPermission[]
+  sessions          UserSession[]
+  auditLogs         AuditLog[]
+  registerBooks     RegisterBook[]
+  enteredEntries    RegisterDailyEntry[]  @relation("EntryEnteredBy")
+  recordedPayments  RecordPayment[]       @relation("PaymentRecordedBy")
+  packagingEntries  PackagingEntry[]      @relation("PackagingEnteredBy")
+  paymentRecords    PaymentRecord[]       @relation("PaymentRecordOwner")
+  reportJobs        JobQueue[]            @relation("JobRequestedBy")
+  notifications     Notification[]
+  stockRates        StockItemRate[]       @relation("RateCreatedBy")
+  stockMovements    StockMovement[]       @relation("MovementEnteredBy")
+
+  @@index([isActive])
+}
+
+/// Session registry (PLAN §6.1): the JWT in the HttpOnly cookie carries this
+/// session's id; the jwt callback validates the row on every request, which is
+/// what makes admin-killed sessions, logout-all, idle timeout and admin-set
+/// lifetime enforceable.
+model UserSession {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt  DateTime  @default(now())
+  lastSeenAt DateTime  @default(now())
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  revokedBy  String?
+  ip         String?   @db.VarChar(45)
+  userAgent  String?   @db.VarChar(511)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Role {
+  id       String @id @default(cuid())
+  code     String @unique @db.VarChar(64)
+  nameBn   String @db.VarChar(191)
+  nameEn   String @db.VarChar(191)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  permissions RolePermission[]
+  users       UserRole[]
+
+  @@index([code])
+}
+
+model Permission {
+  id     String @id @default(cuid())
+  code   String @unique @db.VarChar(128)
+  nameBn String @db.VarChar(191)
+  nameEn String @db.VarChar(191)
+
+  roles         RolePermission[]
+  userOverrides UserPermission[]
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+}
+
+model UserRole {
+  userId String
+  roleId String
+  user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role   Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+}
+
+/// Per-user permission overrides (PLAN §6: admin toggles `register.read` and
+/// `report.export per user). Effective = role union, then these rows applied:
+/// granted=true adds, granted=false revokes from the role union.
+model UserPermission {
+  userId       String
+  permissionId String
+  granted      Boolean
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  createdAt    DateTime   @default(now())
+
+  @@id([userId, permissionId])
+}
+
+/// Insert-only audit trail (PLAN §6.6). UPDATE/DELETE blocked by DB trigger.
+model AuditLog {
+  id         String   @id @default(cuid())
+  accountId  String?
+  account    User?    @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  action     String   @db.VarChar(64)
+  entity     String   @db.VarChar(64)
+  entityId   String?  @db.VarChar(64)
+  before     Json?
+  after      Json?
+  ip         String?  @db.VarChar(45)
+  requestId  String?  @db.VarChar(64)
+  createdAt  DateTime @default(now())
+
+  @@index([accountId])
+  @@index([entity, entityId])
+  @@index([createdAt])
+  @@index([ip, createdAt]) // login rate-limit: recent failures per IP
+}
+
+// ---------------------------------------------------------------------------
+// Stock & warehouse
+// ---------------------------------------------------------------------------
+
+model Warehouse {
+  id        String    @id @default(cuid())
+  code      String    @unique @db.VarChar(64)
+  nameBn    String    @db.VarChar(191)
+  nameEn    String    @db.VarChar(191)
+  isActive  Boolean   @default(true)
+  deletedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  balances  StockBalance[]
+  movements StockMovement[]
+  batches   ProductionBatch[]
+}
+
+enum UomKind {
+  weight
+  count
+  packaging
+}
+
+model Uom {
+  id     String   @id @default(cuid())
+  code   String   @unique @db.VarChar(32)
+  nameBn String   @db.VarChar(191)
+  nameEn String   @db.VarChar(191)
+  kind   UomKind
+
+  conversionsFrom UomConversion[] @relation("FromUom")
+  conversionsTo   UomConversion[] @relation("ToUom")
+  items           StockItem[]
+}
+
+/// Unit conversion: global rows have stockItemId NULL; item-specific rows
+/// override the global factor (e.g. Packet A = 10 pic vs Packet B = 14 pic).
+model UomConversion {
+  id           String     @id @default(cuid())
+  stockItemId  String?
+  stockItem    StockItem? @relation(fields: [stockItemId], references: [id], onDelete: Cascade)
+  fromUomId    String
+  toUomId      String
+  factor       Decimal    @db.Decimal(18, 6)
+  fromUom      Uom        @relation("FromUom", fields: [fromUomId], references: [id])
+  toUom        Uom        @relation("ToUom", fields: [toUomId], references: [id])
+  createdAt    DateTime   @default(now())
+
+  @@unique([stockItemId, fromUomId, toUomId])
+  @@index([fromUomId, toUomId])
+}
+
+enum StockItemKind {
+  raw // leaf, tobacco, filter, suto...
+  brand // packaged biri brands (Bindu/Gram/Filter/Other columns)
+  blend // output of a recipe
+  finished
+  packaging_material
+}
+
+model StockItem {
+  id                 String        @id @default(cuid())
+  code               String        @unique @db.VarChar(64)
+  nameBn             String        @db.VarChar(191)
+  nameEn             String        @db.VarChar(191)
+  uomId              String
+  uom                Uom           @relation(fields: [uomId], references: [id])
+  kind               StockItemKind
+  reorderLevel       Decimal?      @db.Decimal(18, 3)
+  /// "Amount needed for one biri" - drives খরচ. Current value; history in
+  /// StockItemRate. Admin-editable.
+  consumptionPerPic  Decimal?      @db.Decimal(18, 6)
+  isActive           Boolean       @default(true)
+  deletedAt          DateTime?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  balances           StockBalance[]
+  movements          StockMovement[]
+  rates              StockItemRate[]
+  recipeItems        RecipeItem[]
+  batchItems         ProductionBatchItem[]
+  conversions        UomConversion[]
+  recordMovements    RecordMovement[]
+  recordMaterials    RecordMaterial[]
+  dispatchItems      AgentDispatchItem[]
+  agentMaterials     AgentMaterial[]
+
+  @@index([kind, isActive])
+}
+
+/// Effective-dated history of consumptionPerPic (PLAN §5.2): past records
+/// recompute exactly as recorded, never against the current rate.
+model StockItemRate {
+  id                 String    @id @default(cuid())
+  stockItemId        String
+  stockItem          StockItem @relation(fields: [stockItemId], references: [id], onDelete: Cascade)
+  consumptionPerPic  Decimal   @db.Decimal(18, 6)
+  effectiveFrom      DateTime  @default(now())
+  createdById        String?
+  createdBy          User?     @relation("RateCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt          DateTime  @default(now())
+
+  @@index([stockItemId, effectiveFrom])
+}
+
+model StockBalance {
+  stockItemId String
+  warehouseId String
+  quantity    Decimal   @default(0) @db.Decimal(18, 3)
+  updatedAt   DateTime  @updatedAt
+  stockItem   StockItem @relation(fields: [stockItemId], references: [id])
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id])
+
+  @@id([stockItemId, warehouseId])
+}
+
+enum StockMovementKind {
+  opening
+  purchase
+  mix_in
+  mix_out
+  to_agent
+  from_agent
+  to_packaging
+  adjustment
+  return
+}
+
+/// Append-only ledger. UPDATE/DELETE blocked by DB trigger; corrections are
+/// compensating `adjustment` rows (PLAN §6.3).
+model StockMovement {
+  id            String            @id @default(cuid())
+  kind          StockMovementKind
+  stockItemId   String
+  stockItem     StockItem         @relation(fields: [stockItemId], references: [id])
+  warehouseId   String
+  warehouse     Warehouse         @relation(fields: [warehouseId], references: [id])
+  /// Quantity in the item's BASE uom (grams / pic / bag - whatever uomId says).
+  quantity      Decimal           @db.Decimal(18, 3)
+  /// Original mixed-UoM input kept for display, e.g. [{uom:"bag",qty:2},{uom:"gram",qty:300}]
+  original      Json?
+  refType       String?           @db.VarChar(64)
+  refId         String?           @db.VarChar(64)
+  enteredById   String?
+  enteredBy     User?             @relation("MovementEnteredBy", fields: [enteredById], references: [id], onDelete: SetNull)
+  note          String?           @db.VarChar(511)
+  occurredAt    DateTime          @default(now())
+  createdAt     DateTime          @default(now())
+
+  @@index([stockItemId, occurredAt])
+  @@index([warehouseId, occurredAt])
+  @@index([refType, refId])
+}
+
+enum RecipeStatus {
+  draft
+  active
+  archived
+}
+
+model Recipe {
+  id              String       @id @default(cuid())
+  code            String       @db.VarChar(64)
+  version         Int          @default(1)
+  nameBn          String       @db.VarChar(191)
+  nameEn          String       @db.VarChar(191)
+  status          RecipeStatus @default(draft)
+  expectedYieldPct Decimal?    @db.Decimal(8, 4)
+  deletedAt       DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  items    RecipeItem[]
+  batches  ProductionBatch[]
+
+  @@unique([code, version])
+  @@index([status])
+}
+
+/// Ratios must sum to exactly 100 (service-layer check + test).
+model RecipeItem {
+  recipeId    String
+  stockItemId String
+  ratio       Decimal    @db.Decimal(18, 4)
+  recipe      Recipe     @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+  stockItem   StockItem  @relation(fields: [stockItemId], references: [id])
+
+  @@id([recipeId, stockItemId])
+}
+
+/// Batch production: consume raws, create blend, record loss - all in ONE
+/// transaction (PLAN §4 M4).
+model ProductionBatch {
+  id           String      @id @default(cuid())
+  recipeId     String
+  recipe       Recipe      @relation(fields: [recipeId], references: [id])
+  warehouseId  String
+  warehouse    Warehouse   @relation(fields: [warehouseId], references: [id])
+  batchNo      String      @unique @db.VarChar(64)
+  inputQty     Decimal     @db.Decimal(18, 3)
+  outputQty    Decimal     @db.Decimal(18, 3)
+  lossQty      Decimal     @db.Decimal(18, 3)
+  producedAt   DateTime    @default(now())
+  note         String?     @db.VarChar(511)
+
+  items ProductionBatchItem[]
+
+  @@index([recipeId, producedAt])
+}
+
+model ProductionBatchItem {
+  batchId     String
+  stockItemId String
+  quantity    Decimal    @db.Decimal(18, 3)
+  batch       ProductionBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  stockItem   StockItem @relation(fields: [stockItemId], references: [id])
+
+  @@id([batchId, stockItemId])
+}
+
+// ---------------------------------------------------------------------------
+// Registers (core module - PLAN §5.3)
+// ---------------------------------------------------------------------------
+
+model RegisterBook {
+  id              String    @id @default(cuid())
+  code            String    @unique @db.VarChar(64)
+  name            String    @db.VarChar(191)
+  /// Ownership drives row-level scoping: staff see only their own book.
+  staffAccountId  String?
+  staffAccount    User?     @relation(fields: [staffAccountId], references: [id], onDelete: SetNull)
+  isActive        Boolean   @default(true)
+  deletedAt       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  weeklyRecords WeeklyRecord[]
+
+  @@index([staffAccountId])
+}
+
+enum WeeklyRecordStatus {
+  open
+  closed
+}
+
+enum OpeningSource {
+  manual // first-ever record per book+agent, one-time, then locked
+  carry // auto carry-forward from previous week's closing
+}
+
+model WeeklyRecord {
+  id             String            @id @default(cuid())
+  /// "Sl. No." display code - sequential per book per week.
+  recordCode     String            @db.VarChar(16)
+  registerBookId String
+  registerBook   RegisterBook      @relation(fields: [registerBookId], references: [id])
+  agentId        String
+  agent          Agent             @relation(fields: [agentId], references: [id])
+  weekStart      DateTime          @db.Date // Monday (configurable app setting)
+  weekEnd        DateTime          @db.Date
+  status         WeeklyRecordStatus @default(open)
+  openingSource  OpeningSource
+  /// Final-save flag: after save, business fields are immutable except via
+  /// the admin corrections surface.
+  isFinal        Boolean           @default(false)
+  finalAt        DateTime?
+  finalById      String?
+  closedAt       DateTime?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  dailyEntries RegisterDailyEntry[]
+  movements    RecordMovement[]
+  payments     RecordPayment[]
+  materials    RecordMaterial[]
+  closings     WeeklyClosing[]
+
+  @@unique([registerBookId, agentId, weekStart])
+  @@unique([registerBookId, weekStart, recordCode])
+  @@index([status, weekStart])
+}
+
+model RegisterDailyEntry {
+  id              String        @id @default(cuid())
+  weeklyRecordId String
+  weeklyRecord    WeeklyRecord  @relation(fields: [weeklyRecordId], references: [id], onDelete: Cascade)
+  entryDate       DateTime      @db.Date
+  /// pic counts - net and scrap; total is enforced = net + scrap.
+  netQty          Decimal       @db.Decimal(18, 3)
+  scrapQty        Decimal       @db.Decimal(18, 3)
+  totalQty        Decimal       @db.Decimal(18, 3)
+  enteredById     String?
+  enteredBy       User?         @relation("EntryEnteredBy", fields: [enteredById], references: [id], onDelete: SetNull)
+  note            String?       @db.VarChar(511)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@unique([weeklyRecordId, entryDate])
+}
+
+enum RecordMovementKind {
+  opening
+  given // আমাক
+  received // পাওয়া
+  returned // রিটার্ন (display label only; code maps to "return")
+}
+
+model RecordMovement {
+  id              String        @id @default(cuid())
+  weeklyRecordId  String
+  weeklyRecord    WeeklyRecord  @relation(fields: [weeklyRecordId], references: [id], onDelete: Cascade)
+  kind            RecordMovementKind
+  stockItemId     String
+  stockItem       StockItem     @relation(fields: [stockItemId], references: [id])
+  quantity        Decimal       @db.Decimal(18, 3)
+  original        Json?
+  occurredAt      DateTime      @default(now())
+  note            String?       @db.VarChar(511)
+  createdAt       DateTime      @default(now())
+
+  @@index([weeklyRecordId, kind])
+}
+
+enum RecordPaymentKind {
+  pre_adv
+  advance
+  payment
+  a_c_pay
+}
+
+model RecordPayment {
+  id              String        @id @default(cuid())
+  weeklyRecordId  String
+  weeklyRecord    WeeklyRecord  @relation(fields: [weeklyRecordId], references: [id], onDelete: Cascade)
+  kind            RecordPaymentKind
+  amount          Decimal       @db.Decimal(18, 2)
+  paidOn          DateTime      @db.Date
+  note            String?       @db.VarChar(511)
+  recordedById    String?
+  recordedBy      User?         @relation("PaymentRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull)
+  createdAt       DateTime      @default(now())
+
+  @@index([weeklyRecordId])
+}
+
+/// Per-material footer rows (PLAN §5.3): provided = opening + all received,
+/// খরচ = (net+scrap) × rate, জের = provided − খরচ → next week's opening.
+model RecordMaterial {
+  id              String        @id @default(cuid())
+  weeklyRecordId  String
+  weeklyRecord    WeeklyRecord  @relation(fields: [weeklyRecordId], references: [id], onDelete: Cascade)
+  stockItemId     String
+  stockItem       StockItem     @relation(fields: [stockItemId], references: [id])
+  provided        Decimal       @db.Decimal(18, 3)
+  expense         Decimal       @db.Decimal(18, 3)
+  balance         Decimal       @db.Decimal(18, 3)
+  /// Snapshot of the consumption rate used, for exact recomputation later.
+  rateUsed        Decimal       @db.Decimal(18, 6)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@unique([weeklyRecordId, stockItemId])
+}
+
+/// Immutable week-close snapshot (PLAN §5.3). Never updated.
+model WeeklyClosing {
+  id              String        @id @default(cuid())
+  weeklyRecordId  String
+  weeklyRecord    WeeklyRecord  @relation(fields: [weeklyRecordId], references: [id], onDelete: Cascade)
+  netTotal        Decimal       @db.Decimal(18, 3)
+  scrapTotal      Decimal       @db.Decimal(18, 3)
+  scrapPct        Decimal       @db.Decimal(8, 4)
+  haptaEarned     Decimal       @db.Decimal(18, 2) // হপ্তা = net × pay_per_biri
+  totalPay        Decimal       @db.Decimal(18, 2)
+  due             Decimal       @db.Decimal(18, 2) // paid + advance − earned, cumulative
+  snapshot        Json          // per-material জের + payment rows at close
+  computedAt      DateTime      @default(now())
+
+  @@unique([weeklyRecordId])
+}
+
+// ---------------------------------------------------------------------------
+// Agents (external parties - no login) - PLAN §5.4
+// ---------------------------------------------------------------------------
+
+model Agent {
+  id          String    @id @default(cuid())
+  code        String    @unique @db.VarChar(64)
+  name        String    @db.VarChar(191)
+  phone       String?   @db.VarChar(32)
+  address     String?   @db.VarChar(511)
+  /// হপ্তা rate: earned = weekly net total × payPerBiri. Admin-editable.
+  payPerBiri  Decimal   @db.Decimal(18, 4)
+  isActive    Boolean   @default(true)
+  deletedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  materials     AgentMaterial[]
+  weeklyRecords WeeklyRecord[]
+  dispatches    AgentDispatch[]
+  settlements   AgentSettlement[]
+}
+
+model AgentMaterial {
+  agentId     String
+  stockItemId String
+  isActive    Boolean    @default(true)
+  agent       Agent      @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  stockItem   StockItem  @relation(fields: [stockItemId], references: [id])
+  createdAt   DateTime   @default(now())
+
+  @@id([agentId, stockItemId])
+}
+
+enum DispatchStatus {
+  open
+  partial
+  closed
+}
+
+model AgentDispatch {
+  id           String         @id @default(cuid())
+  agentId      String
+  agent        Agent          @relation(fields: [agentId], references: [id])
+  status       DispatchStatus @default(open)
+  dispatchedAt DateTime       @default(now())
+  note         String?        @db.VarChar(511)
+
+  items AgentDispatchItem[]
+
+  @@index([agentId, status])
+}
+
+model AgentDispatchItem {
+  id            String        @id @default(cuid())
+  dispatchId    String
+  dispatch      AgentDispatch @relation(fields: [dispatchId], references: [id], onDelete: Cascade)
+  stockItemId   String
+  stockItem     StockItem     @relation(fields: [stockItemId], references: [id])
+  qtySent       Decimal       @db.Decimal(18, 3)
+  qtyReturned   Decimal       @default(0) @db.Decimal(18, 3)
+  returnDate    DateTime?     @db.Date
+  /// Base uom snapshot for the original mixed input (display).
+  original      Json?
+
+  @@index([dispatchId])
+}
+
+model AgentSettlement {
+  id           String    @id @default(cuid())
+  agentId      String
+  agent        Agent     @relation(fields: [agentId], references: [id])
+  periodStart  DateTime  @db.Date
+  periodEnd    DateTime  @db.Date
+  sentQty      Decimal   @db.Decimal(18, 3)
+  returnedQty  Decimal   @db.Decimal(18, 3)
+  lossQty      Decimal   @db.Decimal(18, 3)
+  rate         Decimal   @db.Decimal(18, 4)
+  amount       Decimal   @db.Decimal(18, 2)
+  dues         Decimal   @db.Decimal(18, 2)
+  settledAt    DateTime  @default(now())
+  note         String?   @db.VarChar(511)
+
+  @@index([agentId, periodStart])
+}
+
+// ---------------------------------------------------------------------------
+// Packaging (mirrors product packaging.png) - PLAN §5.5
+// ---------------------------------------------------------------------------
+
+model PackagingEntry {
+  id         String   @id @default(cuid())
+  entryDate  DateTime @db.Date
+  /// Brand columns are quantities per brand (Bindu/Gram/Filter/Other).
+  bindu      Decimal  @default(0) @db.Decimal(18, 3)
+  gram       Decimal  @default(0) @db.Decimal(18, 3)
+  filter     Decimal  @default(0) @db.Decimal(18, 3)
+  other      Decimal  @default(0) @db.Decimal(18, 3)
+  totalPic   Decimal  @db.Decimal(18, 3) // server-computed = sum of the four
+  bag        Decimal  @default(0) @db.Decimal(18, 3)
+  /// Work-pay amount for the day.
+  work       Decimal  @default(0) @db.Decimal(18, 2)
+  payDate    DateTime? @db.Date
+  payAmount  Decimal  @default(0) @db.Decimal(18, 2)
+  balance    Decimal  @default(0) @db.Decimal(18, 2)
+  remarks    String?  @db.VarChar(511)
+  enteredById String?
+  enteredBy  User?    @relation("PackagingEnteredBy", fields: [enteredById], references: [id], onDelete: SetNull)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([entryDate])
+}
+
+// ---------------------------------------------------------------------------
+// Payments (manual records) - PLAN §5.6
+// ---------------------------------------------------------------------------
+
+enum PaymentPartyType {
+  weekly_record
+  agent
+  staff
+}
+
+enum PaymentKind {
+  advance
+  payment
+  due
+  a_c_pay
+}
+
+enum PaymentMethod {
+  cash
+  bank
+  bKash
+  nagad
+  other
+}
+
+model PaymentRecord {
+  id         String            @id @default(cuid())
+  partyType  PaymentPartyType
+  /// polymorphic id: WeeklyRecord.id | Agent.id | User.id (validated in service)
+  partyId    String            @db.VarChar(64)
+  kind       PaymentKind
+  amount     Decimal           @db.Decimal(18, 2)
+  paidOn     DateTime          @db.Date
+  method     PaymentMethod     @default(cash)
+  note       String?           @db.VarChar(511)
+  recordedById String?
+  recordedBy User?             @relation("PaymentRecordOwner", fields: [recordedById], references: [id], onDelete: SetNull)
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+
+  @@index([partyType, partyId])
+  @@index([paidOn])
+}
+
+// ---------------------------------------------------------------------------
+// Jobs & config - PLAN §5.7
+// ---------------------------------------------------------------------------
+
+enum JobStatus {
+  pending
+  running
+  done
+  failed
+}
+
+/// Async work queue: report generation and other long tasks (the hosting
+/// caps requests at 120s - PLAN §3 constraint 1). Drained by hostinger cron
+/// hitting /api/cron/*.
+model JobQueue {
+  id             String    @id @default(cuid())
+  kind           String    @db.VarChar(64) // e.g. "report"
+  params         Json
+  status         JobStatus @default(pending)
+  attempts       Int       @default(0)
+  /// Generated file bytes live in DB (hosting filesystem is wiped on redeploy).
+  resultBytes    Bytes?
+  resultFileName String?   @db.VarChar(255)
+  resultExpiresAt DateTime?
+  error          String?   @db.VarChar(1023)
+  runAfter       DateTime  @default(now())
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  requestedById  String?
+  requestedBy    User?     @relation("JobRequestedBy", fields: [requestedById], references: [id], onDelete: SetNull)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([status, runAfter])
+}
+
+/// Singleton settings row (id always "singleton"). Week start day, default
+/// locale, password policy, session lifetime - admin-managed.
+model AppSetting {
+  id                 String   @id @default("singleton")
+  weekStartDay      Int      @default(1) // 1 = Monday (PLAN: configurable later)
+  defaultLocale      String   @default("bn") @db.VarChar(5)
+  currency           String   @default("BDT") @db.VarChar(8)
+  passwordMinLength  Int      @default(8)
+  sessionLifetimeHours Int    @default(12)
+  sessionIdleTimeoutMinutes Int @default(480)
+  lockoutAttempts    Int      @default(5)
+  updatedAt          DateTime @updatedAt
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  accountId String
+  account   User      @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  titleBn   String    @db.VarChar(255)
+  titleEn   String    @db.VarChar(255)
+  bodyBn    String?   @db.Text
+  bodyEn    String?   @db.Text
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([accountId, readAt])
+}

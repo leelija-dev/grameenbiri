@@ -58,7 +58,10 @@
     "alreadyAccount": "Already have an account?",
     "signInLink": "Sign in",
     "registerErrorMissing": "Please fill in every field.",
-    "registerErrorFailed": "We could not create that account. The email may already be registered."
+    "registerErrorFailed": "We could not create that account. The email may already be registered.",
+    "identifierLabel": "Email or phone",
+    "identifierPlaceholder": "you@example.com or +88017...",
+    "contactAdminNote": "Accounts are created by an administrator. Need access? Contact your admin."
   },
   "Chrome": {
     "skipToContent": "Skip to content",
@@ -101,6 +104,28 @@
     "helpTitle": "Help & shortcuts",
     "helpSearchTip": "Press ⌘K (Ctrl+K) to jump to any page.",
     "helpAbout": "About",
-    "helpContact": "Contact support"
+    "helpContact": "Contact support",
+    "navDashboard": "Dashboard",
+    "navRegisters": "Registers",
+    "navStock": "Stock",
+    "navAgents": "Agents",
+    "navPackaging": "Packaging",
+    "navPayments": "Payments",
+    "navReports": "Reports",
+    "navAdmin": "Admin",
+    "roleAdmin": "Administrator",
+    "roleStaff": "Staff"
+  },
+  "Dashboard": {
+    "welcome": "Welcome, {name}",
+    "subtitle": "Here is your access summary.",
+    "roleCard": "Role",
+    "permissionsCard": "Permissions",
+    "accountCard": "Account",
+    "roleAdmin": "Administrator",
+    "roleStaff": "Staff",
+    "permissionCount": "{count} granted",
+    "permissionsListTitle": "Effective permissions",
+    "comingSoon": "KPI cards, weekly-records navigator and stock panels arrive with the next phases."
   }
 }
