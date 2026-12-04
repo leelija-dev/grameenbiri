@@ -25,12 +25,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     getEffectivePermissions(session.user.id),
   ]);
 
+  const can = (code: string) => perms.has(code);
   // Role label: first role code, humanized. (Full RBAC UI arrives in P1.)
   const roleLabel = perms.has("user.manage") ? t("roleAdmin") : t("roleStaff");
 
   return (
     <AppShell
-      nav={buildNav((key) => t(key as never))}
+      nav={buildNav((key) => t(key as never), can)}
       user={{ name: session.user.name ?? session.user.email ?? "", roleLabel }}
       signOut={signOutAction}
       brandHref="/dashboard"

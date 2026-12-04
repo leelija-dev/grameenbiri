@@ -13,14 +13,23 @@ import {
 import type { SidebarNavItem } from "@/components";
 
 /**
- * Navigation for the signed-in app (PLAN M2). Modules beyond dashboard are
- * marked `soon` until their phase lands - they render dimmed with a badge
- * rather than 404ing.
+ * Navigation for the signed-in app (PLAN M2/M10). Modules not yet built are
+ * marked `soon` - they render dimmed with a badge rather than 404ing.
  *
- * Order matters: it is the sidebar order. Labels come from Chrome messages
- * via the app layout (this file stays data-only).
+ * Admin children (users/audit/settings) are permission-filtered at render
+ * time in the app layout - a user without admin permissions never sees them.
  */
-export const APP_NAV: { href: string; labelKey: string; icon: LucideIcon; soon?: boolean }[] = [
+type NavItem = {
+  href: string;
+  labelKey: string;
+  icon: LucideIcon;
+  soon?: boolean;
+  /** Permission required to SEE this item (not to open - pages re-check). */
+  seePermission?: string;
+  children?: { href: string; labelKey: string; seePermission?: string }[];
+};
+
+export const APP_NAV: NavItem[] = [
   { href: "/dashboard", labelKey: "navDashboard", icon: LayoutDashboardIcon },
   { href: "/registers", labelKey: "navRegisters", icon: ClipboardListIcon, soon: true },
   { href: "/stock", labelKey: "navStock", icon: BoxesIcon, soon: true },
@@ -28,15 +37,35 @@ export const APP_NAV: { href: string; labelKey: string; icon: LucideIcon; soon?:
   { href: "/packaging", labelKey: "navPackaging", icon: PackageIcon, soon: true },
   { href: "/payments", labelKey: "navPayments", icon: BanknoteIcon, soon: true },
   { href: "/reports", labelKey: "navReports", icon: FileTextIcon, soon: true },
-  { href: "/admin", labelKey: "navAdmin", icon: SettingsIcon, soon: true },
+  {
+    href: "/admin",
+    labelKey: "navAdmin",
+    icon: SettingsIcon,
+    seePermission: "user.manage",
+    children: [
+      { href: "/admin/users", labelKey: "navUsers", seePermission: "user.manage" },
+      { href: "/admin/audit", labelKey: "navAudit", seePermission: "audit.read" },
+      { href: "/admin/settings", labelKey: "navSettings", seePermission: "settings.manage" },
+    ],
+  },
 ];
 
-/** Build the SidebarNavItem[] for a locale, translating labels here. */
-export function buildNav(t: (key: string) => string): SidebarNavItem[] {
-  return APP_NAV.map((item) => ({
+/** Build the SidebarNavItem[] for a locale, translating + permission-filtering. */
+export function buildNav(
+  t: (key: string) => string,
+  can: (permission: string) => boolean,
+): SidebarNavItem[] {
+  return APP_NAV.filter((item) => !item.seePermission || can(item.seePermission)).map((item) => ({
     href: item.href,
     label: t(item.labelKey),
     icon: item.icon,
     soon: item.soon,
+    ...(item.children
+      ? {
+          children: item.children
+            .filter((c) => !c.seePermission || can(c.seePermission))
+            .map((c) => ({ href: c.href, label: t(c.labelKey) })),
+        }
+      : {}),
   }));
 }

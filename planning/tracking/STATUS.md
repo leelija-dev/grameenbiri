@@ -10,7 +10,7 @@
 | Phase | Status | Started | Done | Notes |
 |---|---|---|---|---|
 | P0 Foundation (scaffold, Prisma schema, Auth.js, ui port, i18n, CI) | 🟡 in progress | 2026-12-03 | | scaffold ✅ ui port ✅ i18n ✅ health ✅ build/lint/tsc green — Prisma ✅ Auth.js ✅ login/E2E ✅ — remaining: docs skeleton |
-| P1 Identity (login, RBAC seeds, guards, audit, user admin) | ⬜ not started | | | |
+| P1 Identity (login, RBAC seeds, guards, audit, user admin) | 🟡 in progress | 2026-12-03 | | login ✅ RBAC seeds ✅ guards ✅ audit ✅ user admin UI ✅ audit viewer ✅ settings ✅ — corrections surface remains |
 | P2 Stock core (UoM, items, warehouses, movements, balances) | ⬜ not started | | | |
 | P3 Recipes & production batches | ⬜ not started | | | |
 | P4 Registers (weekly records, footer formulas, close/carry) | ⬜ not started | | | core module |
@@ -31,6 +31,7 @@
 - [x] 2026-12-04 — Prisma schema (36 tables) + MariaDB docker + migrations + append-only triggers verified (UPDATE/DELETE rejected at DB level)
 - [x] 2026-12-04 — Seed: 24 permissions, 5 roles (matrix matches PLAN §6), 5 UoMs, admin bootstrap
 - [x] 2026-12-04 — Auth.js v5 login E2E: form → session registry row → dashboard (24 perm chips) → sign-out revokes row (`user-signout`) → admin-kill rejects cookie (307)
+- [x] 2026-12-04 — Admin section E2E: users CRUD + role/permission toggles (UserPermission row + audit), audit viewer (filters), settings save (DB + audit), permission gate redirects non-admin from /admin, nav hides Admin for staff
 - [ ] P1 first login working
 - [ ] **Client demo build** (P10)
 - [ ] UAT sessions complete
