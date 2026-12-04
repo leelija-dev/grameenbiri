@@ -523,7 +523,9 @@ model RecordMaterial {
   @@unique([weeklyRecordId, stockItemId])
 }
 
-/// Immutable week-close snapshot (PLAN §5.3). Never updated.
+/// Immutable week-close snapshots (PLAN §5.3). Never updated: reopening a
+/// week appends a NEW snapshot (latest computedAt wins), so a unique
+/// per-record constraint would block legitimate re-closes.
 model WeeklyClosing {
   id              String        @id @default(cuid())
   weeklyRecordId  String
@@ -537,7 +539,7 @@ model WeeklyClosing {
   snapshot        Json          // per-material জের + payment rows at close
   computedAt      DateTime      @default(now())
 
-  @@unique([weeklyRecordId])
+  @@index([weeklyRecordId, computedAt])
 }
 
 // ---------------------------------------------------------------------------

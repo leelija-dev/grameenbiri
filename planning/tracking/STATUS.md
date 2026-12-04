@@ -13,6 +13,7 @@
 | P1 Identity (login, RBAC seeds, guards, audit, user admin) | 🟡 in progress | 2026-12-03 | | login ✅ RBAC seeds ✅ guards ✅ audit ✅ user admin UI ✅ audit viewer ✅ settings ✅ — corrections surface remains |
 | P2 Stock core (UoM, items, warehouses, movements, balances) | ✅ done | 2026-12-04 | 2026-12-04 | all E2E verified |
 | P3 Recipes & production batches | ✅ done | 2026-12-04 | 2026-12-04 | recipe CRUD, ratio validation, atomic batch mixing, E2E verified |
+| P4 Registers (weekly records, footer formulas, close/carry) | ✅ done | 2026-12-04 | 2026-12-04 | books/agents/records, daily rows, movements, payments, live footer (formulas exact vs spreadsheet), final-save lock, close snapshot, carry-forward + DUE carry — all E2E verified |
 | P3 Recipes & production batches | ⬜ not started | | | |
 | P4 Registers (weekly records, footer formulas, close/carry) | ⬜ not started | | | core module |
 | P5 Agents (dispatch, settlement, DUE) | ⬜ not started | | | |
@@ -35,6 +36,7 @@
 - [x] 2026-12-04 — Admin section E2E: users CRUD + role/permission toggles (UserPermission row + audit), audit viewer (filters), settings save (DB + audit), permission gate redirects non-admin from /admin, nav hides Admin for staff
 - [x] 2026-12-04 — Stock E2E: warehouse + item created (UI/DB/audit), movement +10,000, oversell blocked client-side (disabled+warning) AND server-side (conditional UPDATE affected_rows=0), mixed-UoM 1 packet + 500 g = 600 g with original lines preserved, balance 10,600
 - [x] 2026-12-04 — Recipes E2E: BLEND-1 created (60/40 sum badge, output item), activated, batch B-2026-12-04-001 (output 3000 + loss 200 = input 3200) atomically consumed 1,920/1,280 and credited 3,000 blend — all balances exact; insufficient batch blocked (required 59,999.4 vs 8,680 → disabled)
+- [x] 2026-12-04 — Registers E2E: agent AG-01 (0.21/biri + materials) & book BOOK-1 created, record Sl.01 (manual first opening), daily entries saved, movement + payment recorded, **footer formulas all exact vs spreadsheet** (net 3000, scrap% 9.0909, হপ্তা 630, DUE −130, খরচ 924/165, জের 4076/−165), final-save warning dialog + lock (inputs disabled), close → immutable snapshot, **next week carried**: opening 4076/−165 + DUE −130 + carry badge
 - [ ] P1 first login working
 - [ ] **Client demo build** (P10)
 - [ ] UAT sessions complete

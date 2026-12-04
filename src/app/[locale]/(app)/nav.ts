@@ -44,7 +44,7 @@ export const APP_NAV: NavItem[] = [
       { href: "/stock/warehouses", labelKey: "navWarehouses", seePermission: "stock.read" },
     ],
   },
-  { href: "/registers", labelKey: "navRegisters", icon: ClipboardListIcon, soon: true },
+  { href: "/registers", labelKey: "navRegisters", icon: ClipboardListIcon, seePermission: "register.read" },
   { href: "/agents", labelKey: "navAgents", icon: HandshakeIcon, soon: true },
   { href: "/packaging", labelKey: "navPackaging", icon: PackageIcon, soon: true },
   { href: "/payments", labelKey: "navPayments", icon: BanknoteIcon, soon: true },

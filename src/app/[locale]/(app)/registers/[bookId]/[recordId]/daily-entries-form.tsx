@@ -1,0 +1,85 @@
+import { saveEntriesAction } from "../../actions";
+
+type DayRow = { iso: string; label: string; net: number | null; scrap: number | null; total: number | null };
+
+/**
+ * The sheet's 7 day rows (PLAN M5). Server form: values prefilled from the
+ * DB; rows submitted with 0/0 delete their saved entry (draft phase only).
+ */
+export function DailyEntriesForm({
+  recordId,
+  bookId,
+  days,
+  canEdit,
+  labels,
+}: {
+  recordId: string;
+  bookId: string;
+  days: DayRow[];
+  canEdit: boolean;
+  labels: { date: string; net: string; scrap: string; total: string; save: string };
+}) {
+  return (
+    <form action={saveEntriesAction} className="overflow-x-auto px-5 py-4">
+      <input type="hidden" name="recordId" value={recordId} />
+      <input type="hidden" name="bookId" value={bookId} />
+      <table className="w-full min-w-[480px] text-sm">
+        <thead>
+          <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
+            <th className="py-2 pr-3">{labels.date}</th>
+            <th className="py-2 pr-3 text-right">{labels.net}</th>
+            <th className="py-2 pr-3 text-right">{labels.scrap}</th>
+            <th className="py-2 text-right">{labels.total}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {days.map((d) => (
+            <tr key={d.iso} className="border-b border-border/40 last:border-0">
+              <td className="py-2 pr-3">
+                <input type="hidden" name="date" value={d.iso} />
+                <span className="whitespace-nowrap text-muted-foreground">{d.label}</span>
+              </td>
+              <td className="py-2 pr-3 text-right">
+                <input
+                  name="net"
+                  type="number"
+                  min={0}
+                  step="any"
+                  defaultValue={d.net ?? ""}
+                  disabled={!canEdit}
+                  aria-label={`${labels.net} ${d.iso}`}
+                  className="h-9 w-28 rounded-md border border-input bg-background px-2 text-right font-mono disabled:opacity-60"
+                />
+              </td>
+              <td className="py-2 pr-3 text-right">
+                <input
+                  name="scrap"
+                  type="number"
+                  min={0}
+                  step="any"
+                  defaultValue={d.scrap ?? ""}
+                  disabled={!canEdit}
+                  aria-label={`${labels.scrap} ${d.iso}`}
+                  className="h-9 w-28 rounded-md border border-input bg-background px-2 text-right font-mono disabled:opacity-60"
+                />
+              </td>
+              <td className="py-2 text-right font-mono">
+                {d.total !== null ? d.total.toLocaleString() : "—"}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {canEdit ? (
+        <div className="mt-3 flex justify-end">
+          <button
+            type="submit"
+            className="h-10 rounded-md bg-primary px-5 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+          >
+            {labels.save}
+          </button>
+        </div>
+      ) : null}
+    </form>
+  );
+}

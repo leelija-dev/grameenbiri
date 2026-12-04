@@ -1,0 +1,66 @@
+import { prisma } from "@/lib/db";
+import { recordAudit } from "@/lib/audit";
+
+/**
+ * Agents (external parties, no login) - minimal surface needed by P4
+ * registers. Dispatch/returns/settlement arrive with P5.
+ */
+
+export class AgentError extends Error {
+  constructor(public code: "missing" | "duplicate" | "bad_rate") {
+    super(code);
+    this.name = "AgentError";
+  }
+}
+
+export async function listAgents() {
+  return prisma.agent.findMany({
+    where: { deletedAt: null },
+    orderBy: { code: "asc" },
+    include: { materials: { include: { stockItem: { select: { id: true, code: true, nameEn: true } } } } },
+  });
+}
+
+export async function getAgent(id: string) {
+  const agent = await prisma.agent.findFirst({
+    where: { id, deletedAt: null },
+    include: { materials: { include: { stockItem: { select: { id: true, code: true, nameEn: true, consumptionPerPic: true } } } } },
+  });
+  if (!agent) throw new AgentError("missing");
+  return agent;
+}
+
+export async function createAgent(
+  input: {
+    code: string;
+    name: string;
+    phone?: string | null;
+    address?: string | null;
+    payPerBiri: number;
+    materialIds: string[];
+  },
+  actorId: string,
+) {
+  if (input.payPerBiri < 0) throw new AgentError("bad_rate");
+  const existing = await prisma.agent.findUnique({ where: { code: input.code } });
+  if (existing) throw new AgentError("duplicate");
+
+  const agent = await prisma.agent.create({
+    data: {
+      code: input.code,
+      name: input.name,
+      phone: input.phone ?? null,
+      address: input.address ?? null,
+      payPerBiri: input.payPerBiri,
+      materials: { create: input.materialIds.map((stockItemId) => ({ stockItemId })) },
+    },
+  });
+  await recordAudit({
+    accountId: actorId,
+    action: "agent_created",
+    entity: "agent",
+    entityId: agent.id,
+    after: { code: input.code, name: input.name, payPerBiri: input.payPerBiri, materialIds: input.materialIds },
+  });
+  return agent;
+}
