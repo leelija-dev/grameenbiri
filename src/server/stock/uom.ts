@@ -105,7 +105,7 @@ export function sumMixedToBase(
   const perLine: { uomId: string; qty: number; baseQty: number }[] = [];
   let total = 0;
   for (const line of lines) {
-    if (line.qty <= 0) continue;
+    if (line.qty === 0) continue; // sign preserved: adjustments may be negative
     const base = convertQty(line.qty, line.uomId, baseUomId, itemId, global, byItem);
     if (base === null) return { error: `no_path:${line.uomId}` };
     perLine.push({ uomId: line.uomId, qty: line.qty, baseQty: base });

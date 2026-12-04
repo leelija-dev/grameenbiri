@@ -1,0 +1,168 @@
+"use client";
+
+import {
+  Button,
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+  Input,
+  Label,
+} from "@/components";
+import { useTranslations } from "next-intl";
+
+import { createItemAction, updateItemAction } from "./actions";
+
+type UomOption = { id: string; code: string };
+
+type ExistingItem = {
+  id: string;
+  code: string;
+  nameBn: string;
+  nameEn: string;
+  uomId: string;
+  kind: string;
+  reorderLevel: number | null;
+  consumptionPerPic: number | null;
+  isActive: boolean;
+};
+
+const KINDS = ["raw", "brand", "blend", "finished", "packaging_material"] as const;
+
+/** Create (no `item`) or edit (`item` given) dialog for a stock item. */
+export function ItemDialog({ uoms, item }: { uoms: UomOption[]; item?: ExistingItem }) {
+  const t = useTranslations("Stock");
+  const editing = item !== undefined;
+
+  const kindLabel = (kind: string) =>
+    kind === "raw"
+      ? t("kindRaw")
+      : kind === "brand"
+        ? t("kindBrand")
+        : kind === "blend"
+          ? t("kindBlend")
+          : kind === "finished"
+            ? t("kindFinished")
+            : t("kindPackaging");
+
+  return (
+    <Dialog>
+      <DialogTrigger
+        render={
+          editing ? (
+            <Button size="sm" variant="outline">
+              {t("saveChanges")}
+            </Button>
+          ) : (
+            <Button>{t("createItem")}</Button>
+          )
+        }
+      />
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{editing ? item.code : t("createItemTitle")}</DialogTitle>
+        </DialogHeader>
+        <form action={editing ? updateItemAction : createItemAction} className="flex flex-col gap-4">
+          {editing ? <input type="hidden" name="id" value={item.id} /> : null}
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="it-code">{t("fieldCode")}</Label>
+              <Input id="it-code" name="code" required defaultValue={item?.code} disabled={editing} autoComplete="off" />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="it-kind">{t("fieldKind")}</Label>
+              <select
+                id="it-kind"
+                name="kind"
+                defaultValue={item?.kind ?? "raw"}
+                disabled={editing}
+                className="h-10 rounded-md border border-input bg-background px-2 text-sm disabled:opacity-60"
+              >
+                {KINDS.map((k) => (
+                  <option key={k} value={k}>
+                    {kindLabel(k)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="it-name-en">{t("fieldNameEn")}</Label>
+              <Input id="it-name-en" name="nameEn" required defaultValue={item?.nameEn} autoComplete="off" />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="it-name-bn">{t("fieldNameBn")}</Label>
+              <Input id="it-name-bn" name="nameBn" required defaultValue={item?.nameBn} autoComplete="off" />
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="it-uom">{t("fieldUom")}</Label>
+              <select
+                id="it-uom"
+                name="uomId"
+                defaultValue={item?.uomId ?? ""}
+                disabled={editing}
+                required
+                className="h-10 rounded-md border border-input bg-background px-2 text-sm disabled:opacity-60"
+              >
+                {uoms.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.code}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="it-reorder">{t("fieldReorder")}</Label>
+              <Input
+                id="it-reorder"
+                name="reorderLevel"
+                type="number"
+                min={0}
+                step="any"
+                defaultValue={item?.reorderLevel ?? ""}
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="it-rate">{t("fieldRate")}</Label>
+            <Input
+              id="it-rate"
+              name="consumptionPerPic"
+              type="number"
+              min={0}
+              step="any"
+              defaultValue={item?.consumptionPerPic ?? ""}
+            />
+          </div>
+
+          {editing ? (
+            <label className="flex cursor-pointer items-center gap-2.5 text-sm">
+              <input
+                type="checkbox"
+                name="isActive"
+                value="1"
+                defaultChecked={item.isActive}
+                className="size-4 accent-primary"
+              />
+              {t("activeLabel")}
+            </label>
+          ) : null}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <DialogClose render={<Button type="button" variant="ghost">{t("cancel")}</Button>} />
+            <Button type="submit">{editing ? t("saveChanges") : t("create")}</Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

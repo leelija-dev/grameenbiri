@@ -1,0 +1,272 @@
+"use client";
+
+import { Button, Input, Label } from "@/components";
+import { useTranslations } from "next-intl";
+import { useMemo, useState } from "react";
+
+import { recordMovementAction } from "./actions";
+import {
+  sumMixedToBase,
+  uomsForItem,
+  type ConversionEdge,
+} from "@/server/stock/uom";
+
+type ItemOpt = { id: string; code: string; nameEn: string; uomId: string };
+type UomOpt = { id: string; code: string };
+type WhOpt = { id: string; code: string };
+
+const KINDS = [
+  "opening",
+  "purchase",
+  "mix_in",
+  "mix_out",
+  "to_agent",
+  "from_agent",
+  "to_packaging",
+  "return",
+  "adjustment",
+] as const;
+
+const KIND_LABEL: Record<string, string> = {
+  opening: "kindOpening",
+  purchase: "kindPurchase",
+  mix_in: "kindMixIn",
+  mix_out: "kindMixOut",
+  to_agent: "kindToAgent",
+  from_agent: "kindFromAgent",
+  to_packaging: "kindToPackaging",
+  return: "kindReturn",
+  adjustment: "kindAdjustment",
+};
+
+/** in = adds stock, out = removes, signed = adjustment (negative removes). */
+function directionOf(kind: string): "in" | "out" | "signed" {
+  if (kind === "adjustment") return "signed";
+  return ["mix_out", "to_agent", "to_packaging"].includes(kind) ? "out" : "in";
+}
+
+/**
+ * Movement entry form (PLAN M3). Mixed-UoM lines ("2 bag + 300 g") are
+ * summed to the item's base UoM client-side for the LIVE preview only -
+ * the server recomputes everything and owns the transaction.
+ */
+export function MovementForm({
+  items,
+  warehouses,
+  uoms,
+  edges,
+  balances,
+}: {
+  items: ItemOpt[];
+  warehouses: WhOpt[];
+  uoms: UomOpt[];
+  edges: ConversionEdge[];
+  balances: Record<string, number>;
+}) {
+  const t = useTranslations("Stock");
+  const [kind, setKind] = useState<string>("purchase");
+  const [itemId, setItemId] = useState(items[0]?.id ?? "");
+  const [warehouseId, setWarehouseId] = useState(warehouses[0]?.id ?? "");
+  const [lines, setLines] = useState<{ uomId: string; qty: string }[]>([
+    { uomId: items[0]?.uomId ?? "", qty: "" },
+  ]);
+
+  const item = items.find((i) => i.id === itemId);
+  const global = useMemo(() => edges.filter((e) => !e.stockItemId), [edges]);
+  const byItem = useMemo(() => edges.filter((e) => e.stockItemId), [edges]);
+
+  const reachable = useMemo(() => {
+    if (!item) return uoms;
+    return uomsForItem(item.id, item.uomId, uoms, global, byItem);
+  }, [item, uoms, global, byItem]);
+
+  const direction = directionOf(kind);
+  const preview = useMemo(() => {
+    if (!item) return null;
+    const numeric = lines.map((l) => ({ uomId: l.uomId, qty: Number(l.qty) || 0 }));
+    const summed = sumMixedToBase(numeric, item.uomId, item.id, global, byItem);
+    if ("error" in summed) return { error: summed.error as string };
+    const balance = balances[`${itemId}>${warehouseId}`] ?? 0;
+    const after =
+      direction === "in"
+        ? balance + summed.total
+        : direction === "out"
+          ? balance - summed.total
+          : balance + summed.total;
+    const insufficient = direction === "out" && summed.total > balance;
+    const negative = after < 0;
+    return { total: summed.total, balance, after, insufficient, negative };
+  }, [lines, item, itemId, warehouseId, direction, balances, global, byItem]);
+
+  const setLine = (i: number, patch: Partial<{ uomId: string; qty: string }>) =>
+    setLines((prev) => prev.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
+
+  const errText = (code: string) =>
+    code === "insufficient"
+      ? t("errInsufficient")
+      : code === "no_path"
+        ? t("errNoPath")
+        : code === "bad_qty"
+          ? t("errBadQty")
+          : code === "item_inactive"
+            ? t("errInactive")
+            : t("errEmpty");
+
+  return (
+    <form action={recordMovementAction} className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-5">
+      <div className="grid gap-4 sm:grid-cols-3">
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="mv-kind">{t("fieldKindMove")}</Label>
+          <select
+            id="mv-kind"
+            name="kind"
+            value={kind}
+            onChange={(e) => setKind(e.target.value)}
+            className="h-10 rounded-md border border-input bg-background px-2 text-sm"
+          >
+            {KINDS.map((k) => (
+              <option key={k} value={k}>
+                {t(KIND_LABEL[k] as "kindOpening")}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="mv-item">{t("fieldItem")}</Label>
+          <select
+            id="mv-item"
+            name="stockItemId"
+            value={itemId}
+            onChange={(e) => {
+              setItemId(e.target.value);
+              const next = items.find((i) => i.id === e.target.value);
+              setLines([{ uomId: next?.uomId ?? "", qty: "" }]);
+            }}
+            className="h-10 rounded-md border border-input bg-background px-2 text-sm"
+          >
+            {items.map((i) => (
+              <option key={i.id} value={i.id}>
+                {i.code} — {i.nameEn}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="mv-wh">{t("fieldWarehouse")}</Label>
+          <select
+            id="mv-wh"
+            name="warehouseId"
+            value={warehouseId}
+            onChange={(e) => setWarehouseId(e.target.value)}
+            className="h-10 rounded-md border border-input bg-background px-2 text-sm"
+          >
+            {warehouses.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.code}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* Mixed-UoM lines */}
+      <fieldset className="flex flex-col gap-2">
+        <legend className="mb-1 text-sm font-medium">{t("fieldQtyLines")}</legend>
+        {lines.map((line, i) => (
+          <div key={i} className="flex items-center gap-2">
+            <select
+              name="uom"
+              value={line.uomId}
+              onChange={(e) => setLine(i, { uomId: e.target.value })}
+              aria-label={t("colUom")}
+              className="h-10 w-32 rounded-md border border-input bg-background px-2 text-sm"
+            >
+              {reachable.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.code}
+                </option>
+              ))}
+            </select>
+            <Input
+              name="qty"
+              type="number"
+              step="any"
+              inputMode="decimal"
+              value={line.qty}
+              onChange={(e) => setLine(i, { qty: e.target.value })}
+              placeholder="0"
+              aria-label={t("colQty")}
+              className="flex-1"
+            />
+            {lines.length > 1 ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setLines((prev) => prev.filter((_, idx) => idx !== i))}
+              >
+                {t("removeLine")}
+              </Button>
+            ) : null}
+          </div>
+        ))}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="self-start"
+          onClick={() => setLines((prev) => [...prev, { uomId: item?.uomId ?? "", qty: "" }])}
+        >
+          + {t("addLine")}
+        </Button>
+      </fieldset>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="mv-date">{t("fieldDate")}</Label>
+          <Input id="mv-date" name="occurredAt" type="date" />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="mv-note">{t("fieldNote")}</Label>
+          <Input id="mv-note" name="note" autoComplete="off" />
+        </div>
+      </div>
+
+      {/* Live preview (server recomputes on submit) */}
+      {preview ? (
+        <div className="rounded-xl border border-border bg-background p-3 text-sm">
+          {preview.error ? (
+            <p className="text-destructive">{errText(preview.error.startsWith("no_path") ? "no_path" : preview.error)}</p>
+          ) : (
+            <div className="flex flex-wrap gap-x-6 gap-y-1">
+              <span>
+                {t("previewBalance")}:{" "}
+                <strong className="font-mono">{preview.balance?.toLocaleString()}</strong>
+              </span>
+              <span>
+                {t("colQty")}: <strong className="font-mono">{preview.total?.toLocaleString()}</strong>
+              </span>
+              <span>
+                {t("previewAfter")}:{" "}
+                <strong
+                  className={`font-mono ${preview.insufficient || preview.negative ? "text-destructive" : ""}`}
+                >
+                  {preview.after?.toLocaleString()}
+                </strong>
+              </span>
+              {preview.insufficient ? (
+                <span className="text-destructive">{t("errInsufficient")}</span>
+              ) : null}
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      <div className="flex justify-end">
+        <Button type="submit" disabled={preview?.error != null || preview?.insufficient}>
+          {t("recordMovement")}
+        </Button>
+      </div>
+    </form>
+  );
+}

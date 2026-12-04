@@ -1,0 +1,246 @@
+import type { Prisma, StockMovementKind } from "@/generated/prisma/client";
+
+import { prisma } from "@/lib/db";
+import { recordAudit } from "@/lib/audit";
+import { sumMixedToBase, type ConversionEdge } from "./uom";
+
+/**
+ * Stock movement service (PLAN §5.2 / M3 / §6.3).
+ *
+ * Invariants enforced here:
+ *  - Every balance change happens inside ONE transaction.
+ *  - Outflows use an ATOMIC conditional UPDATE (quantity >= qty in the WHERE
+ *    clause) - two concurrent staff cannot oversell; no read-then-write.
+ *  - stock_movements rows are append-only (DB trigger backs this up).
+ *  - Mixed-UoM input is converted to the item's base UoM; the original
+ *    lines are preserved in `original` for display.
+ */
+
+/** Movement direction. `signed` = adjustment (positive in, negative out). */
+const DIRECTION: Record<StockMovementKind, "in" | "out" | "signed"> = {
+  opening: "in",
+  purchase: "in",
+  mix_in: "in",
+  from_agent: "in",
+  return: "in",
+  mix_out: "out",
+  to_agent: "out",
+  to_packaging: "out",
+  adjustment: "signed",
+};
+
+export class StockError extends Error {
+  constructor(
+    public code:
+      | "insufficient"
+      | "no_path"
+      | "empty"
+      | "item_inactive"
+      | "warehouse_missing"
+      | "bad_qty",
+    message?: string,
+  ) {
+    super(message ?? code);
+    this.name = "StockError";
+  }
+}
+
+export type MovementLineInput = { uomId: string; qty: number };
+
+export type CreateMovementInput = {
+  kind: StockMovementKind;
+  stockItemId: string;
+  warehouseId: string;
+  lines: MovementLineInput[];
+  note?: string | null;
+  occurredAt?: Date;
+  enteredById?: string | null;
+};
+
+async function loadEdges(itemId: string): Promise<{ global: ConversionEdge[]; byItem: ConversionEdge[] }> {
+  const rows = await prisma.uomConversion.findMany({
+    where: { OR: [{ stockItemId: null }, { stockItemId: itemId }] },
+    select: { stockItemId: true, fromUomId: true, toUomId: true, factor: true },
+  });
+  const global: ConversionEdge[] = [];
+  const byItem: ConversionEdge[] = [];
+  for (const r of rows) {
+    const edge: ConversionEdge = {
+      stockItemId: r.stockItemId,
+      fromUomId: r.fromUomId,
+      toUomId: r.toUomId,
+      factor: Number(r.factor),
+    };
+    (r.stockItemId === null ? global : byItem).push(edge);
+  }
+  return { global, byItem };
+}
+
+/**
+ * Create a movement + update the balance atomically. Throws StockError on
+ * validation/insufficient stock (transaction rolled back).
+ */
+export async function createMovement(input: CreateMovementInput): Promise<{ movementId: string; newBalance: number }> {
+  const direction = DIRECTION[input.kind];
+
+  const item = await prisma.stockItem.findFirst({
+    where: { id: input.stockItemId, deletedAt: null },
+    select: { id: true, uomId: true, isActive: true, code: true },
+  });
+  if (!item || !item.isActive) throw new StockError("item_inactive");
+
+  const warehouse = await prisma.warehouse.findFirst({
+    where: { id: input.warehouseId, isActive: true },
+    select: { id: true },
+  });
+  if (!warehouse) throw new StockError("warehouse_missing");
+
+  const edges = await loadEdges(item.id);
+  const summed = sumMixedToBase(input.lines, item.uomId, item.id, edges.global, edges.byItem);
+  if ("error" in summed) {
+    if (summed.error === "empty") throw new StockError("empty");
+    throw new StockError("no_path", summed.error);
+  }
+
+  // `qty` is the signed balance delta: adjustments may be negative (out),
+  // everything else must be a positive input.
+  const qty = summed.total;
+  if (qty === 0) throw new StockError("bad_qty");
+  if (direction !== "signed" && qty < 0) throw new StockError("bad_qty");
+
+  const result = await prisma.$transaction(async (tx) => {
+    // Ensure the balance row exists (created at 0) so the conditional
+    // UPDATE below always has a target.
+    await tx.stockBalance.upsert({
+      where: { stockItemId_warehouseId: { stockItemId: item.id, warehouseId: warehouse.id } },
+      update: {},
+      create: { stockItemId: item.id, warehouseId: warehouse.id, quantity: 0 },
+    });
+
+    let affected: number;
+    if (direction === "in") {
+      affected = await tx.$executeRaw`
+        UPDATE StockBalance
+        SET quantity = quantity + ${qty}, updatedAt = CURRENT_TIMESTAMP(3)
+        WHERE stockItemId = ${item.id} AND warehouseId = ${warehouse.id}`;
+    } else if (direction === "out") {
+      // Atomic oversell guard: the quantity floor lives IN the WHERE clause.
+      affected = await tx.$executeRaw`
+        UPDATE StockBalance
+        SET quantity = quantity - ${qty}, updatedAt = CURRENT_TIMESTAMP(3)
+        WHERE stockItemId = ${item.id} AND warehouseId = ${warehouse.id}
+          AND quantity >= ${qty}`;
+    } else {
+      affected = await tx.$executeRaw`
+        UPDATE StockBalance
+        SET quantity = quantity + ${qty}, updatedAt = CURRENT_TIMESTAMP(3)
+        WHERE stockItemId = ${item.id} AND warehouseId = ${warehouse.id}
+          AND quantity + ${qty} >= 0`;
+    }
+    if (affected === 0) throw new StockError("insufficient");
+
+    const movement = await tx.stockMovement.create({
+      data: {
+        kind: input.kind,
+        stockItemId: item.id,
+        warehouseId: warehouse.id,
+        quantity: qty,
+        original: JSON.parse(JSON.stringify(summed.perLine)) as Prisma.InputJsonValue,
+        enteredById: input.enteredById ?? null,
+        note: input.note ?? null,
+        occurredAt: input.occurredAt ?? new Date(),
+      },
+      select: { id: true },
+    });
+
+    const balance = await tx.stockBalance.findUniqueOrThrow({
+      where: { stockItemId_warehouseId: { stockItemId: item.id, warehouseId: warehouse.id } },
+      select: { quantity: true },
+    });
+    return { movementId: movement.id, newBalance: Number(balance.quantity) };
+  });
+
+  await recordAudit({
+    accountId: input.enteredById ?? null,
+    action: "stock_movement_created",
+    entity: "stock_movement",
+    entityId: result.movementId,
+    after: {
+      kind: input.kind,
+      item: item.code,
+      qty,
+      balance: result.newBalance,
+    },
+  });
+
+  return result;
+}
+
+export type MovementFilters = {
+  stockItemId?: string;
+  warehouseId?: string;
+  kind?: StockMovementKind;
+  take?: number;
+};
+
+export async function listMovements(filters: MovementFilters = {}) {
+  return prisma.stockMovement.findMany({
+    where: {
+      ...(filters.stockItemId ? { stockItemId: filters.stockItemId } : {}),
+      ...(filters.warehouseId ? { warehouseId: filters.warehouseId } : {}),
+      ...(filters.kind ? { kind: filters.kind } : {}),
+    },
+    orderBy: { occurredAt: "desc" },
+    take: filters.take ?? 100,
+    include: {
+      stockItem: { select: { code: true, nameEn: true, nameBn: true, uom: { select: { code: true } } } },
+      warehouse: { select: { code: true } },
+      enteredBy: { select: { name: true } },
+    },
+  });
+}
+
+export type BalanceRow = {
+  stockItemId: string;
+  itemCode: string;
+  itemNameEn: string;
+  itemNameBn: string;
+  uomCode: string;
+  kind: string;
+  reorderLevel: number | null;
+  warehouseId: string;
+  warehouseCode: string;
+  quantity: number;
+};
+
+/** Balance matrix: every item × every active warehouse (0-filled). */
+export async function listBalances(): Promise<BalanceRow[]> {
+  const [items, warehouses, balances] = await Promise.all([
+    prisma.stockItem.findMany({
+      where: { deletedAt: null, isActive: true },
+      orderBy: { code: "asc" },
+      include: { uom: { select: { code: true } } },
+    }),
+    prisma.warehouse.findMany({ where: { isActive: true }, orderBy: { code: "asc" } }),
+    prisma.stockBalance.findMany({ select: { stockItemId: true, warehouseId: true, quantity: true } }),
+  ]);
+  const map = new Map(balances.map((b) => [`${b.stockItemId}>${b.warehouseId}`, Number(b.quantity)]));
+  const rows: BalanceRow[] = [];
+  for (const item of items) {
+    for (const wh of warehouses) {
+      rows.push({
+        stockItemId: item.id,
+        itemCode: item.code,
+        itemNameEn: item.nameEn,
+        itemNameBn: item.nameBn,
+        uomCode: item.uom.code,
+        kind: item.kind,
+        reorderLevel: item.reorderLevel === null ? null : Number(item.reorderLevel),
+        warehouseId: wh.id,
+        warehouseCode: wh.code,
+        quantity: map.get(`${item.id}>${wh.id}`) ?? 0,
+      });
+    }
+  }
+  return rows;
+}

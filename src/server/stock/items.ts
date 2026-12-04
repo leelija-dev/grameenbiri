@@ -1,0 +1,160 @@
+import type { StockItemKind } from "@/generated/prisma/client";
+
+import { prisma } from "@/lib/db";
+import { recordAudit } from "@/lib/audit";
+
+/**
+ * Stock item service (PLAN §5.2 / M3).
+ *
+ * consumptionPerPic ("amount needed for one biri") is admin-editable and
+ * every change writes a StockItemRate history row with effectiveFrom = now,
+ * so past records recompute exactly as recorded - never against the
+ * current rate.
+ */
+
+export class ItemError extends Error {
+  constructor(
+    public code: "duplicate" | "missing" | "bad_uom" | "bad_rate",
+    message?: string,
+  ) {
+    super(message ?? code);
+    this.name = "ItemError";
+  }
+}
+
+export type CreateItemInput = {
+  code: string;
+  nameBn: string;
+  nameEn: string;
+  uomId: string;
+  kind: StockItemKind;
+  reorderLevel?: number | null;
+  consumptionPerPic?: number | null;
+  actorId?: string | null;
+};
+
+export async function createItem(input: CreateItemInput) {
+  const existing = await prisma.stockItem.findUnique({ where: { code: input.code } });
+  if (existing) throw new ItemError("duplicate");
+
+  const uom = await prisma.uom.findUnique({ where: { id: input.uomId } });
+  if (!uom) throw new ItemError("bad_uom");
+  if (input.consumptionPerPic != null && input.consumptionPerPic < 0) throw new ItemError("bad_rate");
+
+  const item = await prisma.$transaction(async (tx) => {
+    const created = await tx.stockItem.create({
+      data: {
+        code: input.code,
+        nameBn: input.nameBn,
+        nameEn: input.nameEn,
+        uomId: input.uomId,
+        kind: input.kind,
+        reorderLevel: input.reorderLevel ?? null,
+        consumptionPerPic: input.consumptionPerPic ?? null,
+      },
+    });
+    if (input.consumptionPerPic != null) {
+      await tx.stockItemRate.create({
+        data: {
+          stockItemId: created.id,
+          consumptionPerPic: input.consumptionPerPic,
+          createdById: input.actorId ?? null,
+        },
+      });
+    }
+    return created;
+  });
+
+  await recordAudit({
+    accountId: input.actorId ?? null,
+    action: "stock_item_created",
+    entity: "stock_item",
+    entityId: item.id,
+    after: { code: input.code, kind: input.kind, uomId: input.uomId },
+  });
+  return item;
+}
+
+export type UpdateItemInput = {
+  id: string;
+  nameBn?: string;
+  nameEn?: string;
+  reorderLevel?: number | null;
+  /** undefined = unchanged; null = clear; number = set (+ history row). */
+  consumptionPerPic?: number | null;
+  isActive?: boolean;
+  actorId?: string | null;
+};
+
+export async function updateItem(input: UpdateItemInput) {
+  const current = await prisma.stockItem.findFirst({
+    where: { id: input.id, deletedAt: null },
+    select: { id: true, code: true, consumptionPerPic: true },
+  });
+  if (!current) throw new ItemError("missing");
+  if (input.consumptionPerPic != null && input.consumptionPerPic < 0) throw new ItemError("bad_rate");
+
+  const rateChanged =
+    input.consumptionPerPic !== undefined &&
+    Number(current.consumptionPerPic ?? -1) !== input.consumptionPerPic;
+
+  const item = await prisma.$transaction(async (tx) => {
+    const updated = await tx.stockItem.update({
+      where: { id: input.id },
+      data: {
+        ...(input.nameBn !== undefined ? { nameBn: input.nameBn } : {}),
+        ...(input.nameEn !== undefined ? { nameEn: input.nameEn } : {}),
+        ...(input.reorderLevel !== undefined ? { reorderLevel: input.reorderLevel } : {}),
+        ...(input.consumptionPerPic !== undefined
+          ? { consumptionPerPic: input.consumptionPerPic }
+          : {}),
+        ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+      },
+    });
+    // Rate history: effective-dated row on EVERY change (PLAN §5.2).
+    if (rateChanged && input.consumptionPerPic != null) {
+      await tx.stockItemRate.create({
+        data: {
+          stockItemId: input.id,
+          consumptionPerPic: input.consumptionPerPic,
+          createdById: input.actorId ?? null,
+        },
+      });
+    }
+    return updated;
+  });
+
+  await recordAudit({
+    accountId: input.actorId ?? null,
+    action: "stock_item_updated",
+    entity: "stock_item",
+    entityId: input.id,
+    before: { consumptionPerPic: current.consumptionPerPic },
+    after: {
+      consumptionPerPic: input.consumptionPerPic,
+      isActive: input.isActive,
+      rateChanged,
+    },
+  });
+  return item;
+}
+
+export async function listItems(opts: { includeInactive?: boolean } = {}) {
+  return prisma.stockItem.findMany({
+    where: { deletedAt: null, ...(opts.includeInactive ? {} : { isActive: true }) },
+    orderBy: { code: "asc" },
+    include: {
+      uom: { select: { id: true, code: true, nameEn: true } },
+      rates: { orderBy: { effectiveFrom: "desc" }, take: 5 },
+    },
+  });
+}
+
+export async function getRateHistory(stockItemId: string) {
+  return prisma.stockItemRate.findMany({
+    where: { stockItemId },
+    orderBy: { effectiveFrom: "desc" },
+    take: 50,
+    include: { createdBy: { select: { name: true } } },
+  });
+}

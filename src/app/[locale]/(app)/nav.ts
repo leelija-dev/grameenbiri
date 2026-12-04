@@ -31,8 +31,19 @@ type NavItem = {
 
 export const APP_NAV: NavItem[] = [
   { href: "/dashboard", labelKey: "navDashboard", icon: LayoutDashboardIcon },
+  {
+    href: "/stock",
+    labelKey: "navStock",
+    icon: BoxesIcon,
+    seePermission: "stock.read",
+    children: [
+      { href: "/stock", labelKey: "navBalances", seePermission: "stock.read" },
+      { href: "/stock/items", labelKey: "navItems", seePermission: "stock.read" },
+      { href: "/stock/movements", labelKey: "navMovements", seePermission: "stock.read" },
+      { href: "/stock/warehouses", labelKey: "navWarehouses", seePermission: "stock.read" },
+    ],
+  },
   { href: "/registers", labelKey: "navRegisters", icon: ClipboardListIcon, soon: true },
-  { href: "/stock", labelKey: "navStock", icon: BoxesIcon, soon: true },
   { href: "/agents", labelKey: "navAgents", icon: HandshakeIcon, soon: true },
   { href: "/packaging", labelKey: "navPackaging", icon: PackageIcon, soon: true },
   { href: "/payments", labelKey: "navPayments", icon: BanknoteIcon, soon: true },
