@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 
 import { fireEvent, render, screen, within } from "@testing-library/react";
@@ -84,7 +85,7 @@ describe("AppShell", () => {
     expect(within(sidebar).getByText("Grameen Biri")).toBeInTheDocument();
     expect(within(sidebar).getByRole("link", { name: "Employees" })).toBeInTheDocument();
     expect(within(sidebar).getByRole("button", { name: /company/i })).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/search employees/i)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/search units/i)).toBeInTheDocument();
     // Name + role appear in the sidebar footer and the header user menu.
     expect(screen.getAllByText(USER.name).length).toBeGreaterThan(0);
     expect(screen.getAllByText(USER.roleLabel).length).toBeGreaterThan(0);
