@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { parseNum } from "@/lib/format";
 import { getLocale } from "next-intl/server";
 import type { RecipeStatus } from "@/generated/prisma/client";
 
@@ -39,7 +40,7 @@ export async function createRecipeAction(formData: FormData): Promise<void> {
   const outputStockItemId = String(formData.get("outputStockItemId") ?? "");
   const yieldRaw = String(formData.get("expectedYieldPct") ?? "").trim();
   const itemIds = formData.getAll("rawItem").map(String);
-  const ratios = formData.getAll("ratio").map(Number);
+  const ratios = formData.getAll("ratio").map((v) => parseNum(String(v)));
 
   if (!code || !nameBn || !nameEn || !outputStockItemId) redirect(back(locale, { err: "item" }));
 
@@ -49,7 +50,7 @@ export async function createRecipeAction(formData: FormData): Promise<void> {
       nameBn,
       nameEn,
       outputStockItemId,
-      expectedYieldPct: yieldRaw ? Number(yieldRaw) : null,
+      expectedYieldPct: yieldRaw ? parseNum(yieldRaw) : null,
       items: itemIds.map((stockItemId, i) => ({ stockItemId, ratio: ratios[i] ?? 0 })),
       actorId: session.user.id,
     });
@@ -87,8 +88,8 @@ export async function runBatchAction(formData: FormData): Promise<void> {
 
   const recipeId = String(formData.get("recipeId") ?? "");
   const warehouseId = String(formData.get("warehouseId") ?? "");
-  const outputQty = Number(formData.get("outputQty"));
-  const lossQty = Number(formData.get("lossQty") || 0);
+  const outputQty = parseNum(String(formData.get("outputQty")));
+  const lossQty = parseNum(String(formData.get("lossQty") || "0"));
   const note = String(formData.get("note") ?? "").trim() || null;
 
   if (!recipeId || !warehouseId) redirect(back(locale, { err: "item" }));

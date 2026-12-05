@@ -11,7 +11,9 @@ import {
   Input,
   Label,
 } from "@/components";
+import { Num } from "@/components/num";
 import { useTranslations } from "next-intl";
+import { parseNum } from "@/lib/format";
 import { useMemo, useState } from "react";
 
 import { runBatchAction } from "./actions";
@@ -44,7 +46,7 @@ export function RunBatchDialog({
   const [output, setOutput] = useState("");
   const [loss, setLoss] = useState("0");
 
-  const inputQty = (Number(output) || 0) + (Number(loss) || 0);
+  const inputQty = (parseNum(output) || 0) + (parseNum(loss) || 0);
 
   const requirements = useMemo(() => {
     if (inputQty <= 0) return null;
@@ -98,7 +100,7 @@ export function RunBatchDialog({
               <Input
                 id={`bo-${recipeId}`}
                 name="outputQty"
-                type="number"
+                type="text" inputMode="decimal"
                 step="any"
                 min={0}
                 value={output}
@@ -111,7 +113,7 @@ export function RunBatchDialog({
               <Input
                 id={`bl-${recipeId}`}
                 name="lossQty"
-                type="number"
+                type="text" inputMode="decimal"
                 step="any"
                 min={0}
                 value={loss}
@@ -136,10 +138,10 @@ export function RunBatchDialog({
                     <tr key={r.stockItemId} className="border-b border-border/40 last:border-0">
                       <td className="py-1.5 font-mono text-xs">{r.code}</td>
                       <td className={`py-1.5 text-right font-mono ${r.short ? "text-destructive" : ""}`}>
-                        {r.qty.toLocaleString()} {r.uomCode}
+                        {<Num value={r.qty} />} {r.uomCode}
                       </td>
                       <td className={`py-1.5 text-right font-mono ${r.short ? "text-destructive" : ""}`}>
-                        {r.available.toLocaleString()}
+                        {<Num value={r.available} />}
                       </td>
                     </tr>
                   ))}

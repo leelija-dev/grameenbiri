@@ -1,4 +1,5 @@
 import { Badge } from "@/components";
+import { Num } from "@/components/num";
 import { getTranslations } from "next-intl/server";
 
 import { prisma } from "@/lib/db";
@@ -127,7 +128,7 @@ export default async function MovementsPage({
                 </td>
                 <td className="px-4 py-2.5 font-mono text-xs">{m.warehouse.code}</td>
                 <td className="px-4 py-2.5 text-right font-mono">
-                  {Number(m.quantity).toLocaleString()}{" "}
+                  {<Num value={Number(m.quantity)} />}{" "}
                   <span className="text-xs text-muted-foreground">{m.stockItem.uom.code}</span>
                 </td>
                 <td className="px-4 py-2.5 text-muted-foreground">{m.enteredBy?.name ?? "—"}</td>

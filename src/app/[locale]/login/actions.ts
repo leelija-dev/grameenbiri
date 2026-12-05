@@ -51,9 +51,11 @@ export async function signInAction(formData: FormData): Promise<void> {
     redirect(`${localizeHref("/login", locale)}?error=invalid`);
   }
 
-  // Deep links may already carry a locale prefix; normalize before checking.
-  const target = unlocalizeHref(callbackUrl);
-  if (!GENERIC_DESTINATIONS.has(target)) {
+  // Deep links may already carry a locale prefix; only the generic check needs
+  // it stripped - redirect to the ORIGINAL path, or /en/stock/movements would
+  // come back as bare /stock/movements (locale silently dropped).
+  const target = callbackUrl;
+  if (!GENERIC_DESTINATIONS.has(unlocalizeHref(callbackUrl))) {
     redirect(target);
   }
 

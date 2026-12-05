@@ -134,7 +134,7 @@
     "roleStaff": "Staff",
     "permissionCount": "{count} granted",
     "permissionsListTitle": "Effective permissions",
-    "comingSoon": "KPI cards, weekly-records navigator and stock panels arrive with the next phases."
+    "kpiOpenWeeks": "Open weekly records", "kpiLowStock": "Items at/below reorder level", "kpiWeekNet": "Net produced this week", "kpiWeekPic": "Packed this week (pic)", "comingSoon": "The full books x weeks navigator lives on the Registers page."
   },
   "Admin": {
     "navUsers": "Users",

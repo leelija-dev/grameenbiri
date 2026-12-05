@@ -53,7 +53,7 @@ export function AddPaymentForm({
         <input
           id="pay-amount"
           name="amount"
-          type="number"
+          type="text" inputMode="decimal"
           min={0}
           step="any"
           required

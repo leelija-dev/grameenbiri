@@ -1,4 +1,5 @@
 import { saveEntriesAction } from "../../actions";
+import { Num } from "@/components/num";
 
 type DayRow = { iso: string; label: string; net: number | null; scrap: number | null; total: number | null };
 
@@ -42,7 +43,7 @@ export function DailyEntriesForm({
               <td className="py-2 pr-3 text-right">
                 <input
                   name="net"
-                  type="number"
+                  type="text" inputMode="decimal"
                   min={0}
                   step="any"
                   defaultValue={d.net ?? ""}
@@ -54,7 +55,7 @@ export function DailyEntriesForm({
               <td className="py-2 pr-3 text-right">
                 <input
                   name="scrap"
-                  type="number"
+                  type="text" inputMode="decimal"
                   min={0}
                   step="any"
                   defaultValue={d.scrap ?? ""}
@@ -64,7 +65,7 @@ export function DailyEntriesForm({
                 />
               </td>
               <td className="py-2 text-right font-mono">
-                {d.total !== null ? d.total.toLocaleString() : "—"}
+                {d.total !== null ? <Num value={d.total} /> : "—"}
               </td>
             </tr>
           ))}

@@ -1,4 +1,5 @@
 import { Badge } from "@/components";
+import { Num } from "@/components/num";
 import { getTranslations } from "next-intl/server";
 
 import { listBalances } from "@/server/stock/movements";
@@ -57,7 +58,7 @@ export default async function StockBalancesPage() {
                     <td className="px-4 py-2.5 font-mono text-xs">{r.warehouseCode}</td>
                     <td className="px-4 py-2.5">
                       <span className={low ? "font-semibold text-destructive" : ""}>
-                        {r.quantity.toLocaleString()}
+                        {<Num value={r.quantity} />}
                       </span>{" "}
                       <span className="text-xs text-muted-foreground">{r.uomCode}</span>
                       {low ? (
@@ -68,7 +69,7 @@ export default async function StockBalancesPage() {
                     </td>
                     <td className="px-4 py-2.5 text-muted-foreground">{kindLabel(r.kind)}</td>
                     <td className="px-4 py-2.5 text-muted-foreground">
-                      {r.reorderLevel !== null ? r.reorderLevel.toLocaleString() : "—"}
+                      {r.reorderLevel !== null ? <Num value={r.reorderLevel} /> : "—"}
                     </td>
                   </tr>
                 );

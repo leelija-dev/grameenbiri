@@ -1,4 +1,5 @@
 import { ThemeProvider } from "@/components";
+import { ServiceWorkerRegister } from "@/components/service-worker-register";
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { notFound } from "next/navigation";
@@ -60,6 +61,7 @@ export default async function RootLayout({
         <NextIntlClientProvider messages={await getMessages()}>
           <ThemeProvider>{children}</ThemeProvider>
         </NextIntlClientProvider>
+        <ServiceWorkerRegister />
       </body>
     </html>
   );

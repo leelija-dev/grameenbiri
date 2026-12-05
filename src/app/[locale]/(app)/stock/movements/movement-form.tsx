@@ -1,6 +1,8 @@
 "use client";
 
 import { Button, Input, Label } from "@/components";
+import { parseNum } from "@/lib/format";
+import { Num } from "@/components/num";
 import { useTranslations } from "next-intl";
 import { useMemo, useState } from "react";
 
@@ -83,7 +85,7 @@ export function MovementForm({
   const direction = directionOf(kind);
   const preview = useMemo(() => {
     if (!item) return null;
-    const numeric = lines.map((l) => ({ uomId: l.uomId, qty: Number(l.qty) || 0 }));
+    const numeric = lines.map((l) => ({ uomId: l.uomId, qty: parseNum(l.qty) || 0 }));
     const summed = sumMixedToBase(numeric, item.uomId, item.id, global, byItem);
     if ("error" in summed) return { error: summed.error as string };
     const balance = balances[`${itemId}>${warehouseId}`] ?? 0;
@@ -189,9 +191,9 @@ export function MovementForm({
             </select>
             <Input
               name="qty"
-              type="number"
-              step="any"
+              type="text"
               inputMode="decimal"
+              step="any"
               value={line.qty}
               onChange={(e) => setLine(i, { qty: e.target.value })}
               placeholder="0"
@@ -241,17 +243,17 @@ export function MovementForm({
             <div className="flex flex-wrap gap-x-6 gap-y-1">
               <span>
                 {t("previewBalance")}:{" "}
-                <strong className="font-mono">{preview.balance?.toLocaleString()}</strong>
+                <strong className="font-mono">{<Num value={(preview.balance) ?? 0} />}</strong>
               </span>
               <span>
-                {t("colQty")}: <strong className="font-mono">{preview.total?.toLocaleString()}</strong>
+                {t("colQty")}: <strong className="font-mono">{<Num value={(preview.total) ?? 0} />}</strong>
               </span>
               <span>
                 {t("previewAfter")}:{" "}
                 <strong
                   className={`font-mono ${preview.insufficient || preview.negative ? "text-destructive" : ""}`}
                 >
-                  {preview.after?.toLocaleString()}
+                  {<Num value={(preview.after) ?? 0} />}
                 </strong>
               </span>
               {preview.insufficient ? (

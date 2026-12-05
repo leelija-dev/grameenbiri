@@ -1,4 +1,5 @@
 import { Badge } from "@/components";
+import { Num } from "@/components/num";
 import { getTranslations } from "next-intl/server";
 
 import { Link } from "@/i18n/navigation";
@@ -129,7 +130,7 @@ export default async function PaymentsPage({
                 {t((KIND_LABEL[row.kind] ?? "kindPaymentP") as "kindPaymentP")}
               </div>
               <div className="mt-1 font-mono text-lg font-semibold">
-                ৳{row.total.toLocaleString()}
+                ৳{<Num value={row.total} />}
                 <span className="ml-2 text-xs font-normal text-muted-foreground">
                   {row.count} {t("colCount")}
                 </span>
@@ -162,7 +163,7 @@ export default async function PaymentsPage({
                 <td className="px-4 py-2.5">
                   <Badge variant="secondary">{t((KIND_LABEL[p.kind] ?? "kindPaymentP") as "kindPaymentP")}</Badge>
                 </td>
-                <td className="px-4 py-2.5 text-right font-mono">৳{Number(p.amount).toLocaleString()}</td>
+                <td className="px-4 py-2.5 text-right font-mono">৳{<Num value={Number(p.amount)} />}</td>
                 <td className="px-4 py-2.5 text-muted-foreground">
                   {t((METHOD_LABEL[p.method] ?? "methodOther") as "methodOther")}
                 </td>

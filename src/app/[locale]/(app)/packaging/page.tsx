@@ -1,4 +1,5 @@
 import { getTranslations } from "next-intl/server";
+import { Num } from "@/components/num";
 
 import { auth } from "@/lib/auth";
 import { hasPermission } from "@/lib/permissions";
@@ -70,20 +71,20 @@ export default async function PackagingPage({
             {entries.map((e) => (
               <tr key={e.id} className="border-b border-border/50 last:border-0">
                 <td className="whitespace-nowrap px-3 py-2.5">{e.entryDate.toISOString().slice(0, 10)}</td>
-                <td className="px-3 py-2.5 text-right font-mono">{Number(e.bindu).toLocaleString()}</td>
-                <td className="px-3 py-2.5 text-right font-mono">{Number(e.gram).toLocaleString()}</td>
-                <td className="px-3 py-2.5 text-right font-mono">{Number(e.filter).toLocaleString()}</td>
-                <td className="px-3 py-2.5 text-right font-mono">{Number(e.other).toLocaleString()}</td>
+                <td className="px-3 py-2.5 text-right font-mono">{<Num value={Number(e.bindu)} />}</td>
+                <td className="px-3 py-2.5 text-right font-mono">{<Num value={Number(e.gram)} />}</td>
+                <td className="px-3 py-2.5 text-right font-mono">{<Num value={Number(e.filter)} />}</td>
+                <td className="px-3 py-2.5 text-right font-mono">{<Num value={Number(e.other)} />}</td>
                 <td className="px-3 py-2.5 text-right font-mono font-semibold">
-                  {Number(e.totalPic).toLocaleString()}
+                  {<Num value={Number(e.totalPic)} />}
                 </td>
-                <td className="px-3 py-2.5 text-right font-mono">{Number(e.bag).toLocaleString()}</td>
-                <td className="px-3 py-2.5 text-right font-mono">৳{Number(e.work).toLocaleString()}</td>
+                <td className="px-3 py-2.5 text-right font-mono">{<Num value={Number(e.bag)} />}</td>
+                <td className="px-3 py-2.5 text-right font-mono">৳{<Num value={Number(e.work)} />}</td>
                 <td className="px-3 py-2.5 text-xs text-muted-foreground">
                   {e.payDate ? e.payDate.toISOString().slice(0, 10) : "—"}
                 </td>
-                <td className="px-3 py-2.5 text-right font-mono">৳{Number(e.payAmount).toLocaleString()}</td>
-                <td className="px-3 py-2.5 text-right font-mono">৳{Number(e.balance).toLocaleString()}</td>
+                <td className="px-3 py-2.5 text-right font-mono">৳{<Num value={Number(e.payAmount)} />}</td>
+                <td className="px-3 py-2.5 text-right font-mono">৳{<Num value={Number(e.balance)} />}</td>
                 <td className="max-w-40 truncate px-3 py-2.5 text-xs text-muted-foreground">
                   {e.remarks ?? "—"}
                 </td>

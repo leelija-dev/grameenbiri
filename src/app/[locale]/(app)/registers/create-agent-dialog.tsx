@@ -45,7 +45,7 @@ export function CreateAgentDialog({ items }: { items: RawItem[] }) {
             </div>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="ag-rate">{t("payRate")}</Label>
-              <Input id="ag-rate" name="payPerBiri" type="number" step="any" min={0} required defaultValue="0.21" />
+              <Input id="ag-rate" name="payPerBiri" type="text" inputMode="decimal" step="any" min={0} required defaultValue="0.21" />
             </div>
           </div>
           <fieldset className="flex flex-col gap-2">

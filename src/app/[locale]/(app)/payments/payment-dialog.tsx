@@ -94,7 +94,7 @@ export function PaymentDialog({
             </div>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="py-amount">{t("colAmountP")}</Label>
-              <Input id="py-amount" name="amount" type="number" min={0} step="any" required />
+              <Input id="py-amount" name="amount" type="text" inputMode="decimal" min={0} step="any" required />
             </div>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="py-method">{t("colMethod")}</Label>

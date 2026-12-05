@@ -7,6 +7,7 @@ import { prisma } from "@/lib/db";
 import { auth } from "@/lib/auth";
 import { recordAudit } from "@/lib/audit";
 import { requirePermission } from "@/lib/permissions";
+import { parseNum } from "@/lib/format";
 import { localizeHref } from "@/i18n/routing";
 
 export async function saveSettingsAction(formData: FormData): Promise<void> {
@@ -14,12 +15,12 @@ export async function saveSettingsAction(formData: FormData): Promise<void> {
   if (!session?.user?.id) redirect("/login");
   await requirePermission(session.user.id, "settings.manage");
 
-  const weekStartDay = Number(formData.get("weekStartDay"));
+  const weekStartDay = parseNum(String(formData.get("weekStartDay")));
   const defaultLocale = String(formData.get("defaultLocale"));
-  const passwordMinLength = Number(formData.get("passwordMinLength"));
-  const sessionLifetimeHours = Number(formData.get("sessionLifetimeHours"));
-  const sessionIdleTimeoutMinutes = Number(formData.get("sessionIdleTimeoutMinutes"));
-  const lockoutAttempts = Number(formData.get("lockoutAttempts"));
+  const passwordMinLength = parseNum(String(formData.get("passwordMinLength")));
+  const sessionLifetimeHours = parseNum(String(formData.get("sessionLifetimeHours")));
+  const sessionIdleTimeoutMinutes = parseNum(String(formData.get("sessionIdleTimeoutMinutes")));
+  const lockoutAttempts = parseNum(String(formData.get("lockoutAttempts")));
 
   const before = await prisma.appSetting.findUnique({ where: { id: "singleton" } });
 

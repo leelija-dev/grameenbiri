@@ -62,20 +62,20 @@ export function PackagingDialog({ entry }: { entry?: Entry }) {
 
           <div className="grid gap-3 sm:grid-cols-3">
             <Field id="pk-date" name="entryDate" label={t("colEntryDate")} type="date" defaultValue={entry?.entryDate} required />
-            <Field id="pk-bag" name="bag" label={t("colBag")} type="number" defaultValue={entry?.bag} />
-            <Field id="pk-work" name="work" label={t("colWork")} type="number" defaultValue={entry?.work} />
+            <Field id="pk-bag" name="bag" label={t("colBag")} type="decimal" defaultValue={entry?.bag} />
+            <Field id="pk-work" name="work" label={t("colWork")} type="decimal" defaultValue={entry?.work} />
           </div>
 
           <div className="grid gap-3 sm:grid-cols-4">
-            <Field id="pk-bindu" name="bindu" label={t("colBindu")} type="number" defaultValue={entry?.bindu} />
-            <Field id="pk-gram" name="gram" label={t("colGram")} type="number" defaultValue={entry?.gram} />
-            <Field id="pk-filter" name="filter" label={t("colFilter")} type="number" defaultValue={entry?.filter} />
-            <Field id="pk-other" name="other" label={t("colOther")} type="number" defaultValue={entry?.other} />
+            <Field id="pk-bindu" name="bindu" label={t("colBindu")} type="decimal" defaultValue={entry?.bindu} />
+            <Field id="pk-gram" name="gram" label={t("colGram")} type="decimal" defaultValue={entry?.gram} />
+            <Field id="pk-filter" name="filter" label={t("colFilter")} type="decimal" defaultValue={entry?.filter} />
+            <Field id="pk-other" name="other" label={t("colOther")} type="decimal" defaultValue={entry?.other} />
           </div>
 
           <div className="grid gap-3 sm:grid-cols-3">
             <Field id="pk-paydate" name="payDate" label={t("colPayDate")} type="date" defaultValue={entry?.payDate ?? undefined} />
-            <Field id="pk-pay" name="payAmount" label={t("colPay")} type="number" defaultValue={entry?.payAmount} />
+            <Field id="pk-pay" name="payAmount" label={t("colPay")} type="decimal" defaultValue={entry?.payAmount} />
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="pk-remarks">{t("colRemarks")}</Label>
               <Input id="pk-remarks" name="remarks" defaultValue={entry?.remarks ?? ""} autoComplete="off" />
@@ -103,20 +103,23 @@ function Field({
   id: string;
   name: string;
   label: string;
+  /** "date" | "decimal" (text + numeric keypad, accepts Bengali digits) */
   type: string;
   defaultValue?: string;
   required?: boolean;
 }) {
+  const numeric = type === "decimal";
   return (
     <div className="flex flex-col gap-1.5">
       <Label htmlFor={id}>{label}</Label>
       <Input
         id={id}
         name={name}
-        type={type}
-        step={type === "number" ? "any" : undefined}
-        min={type === "number" ? 0 : undefined}
-        defaultValue={defaultValue ?? (type === "number" ? "0" : undefined)}
+        type={numeric ? "text" : type}
+        inputMode={numeric ? "decimal" : undefined}
+        step={numeric ? "any" : undefined}
+        min={numeric ? 0 : undefined}
+        defaultValue={defaultValue ?? (numeric ? "0" : undefined)}
         required={required ?? false}
       />
     </div>

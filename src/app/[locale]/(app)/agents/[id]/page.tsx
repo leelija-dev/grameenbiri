@@ -1,4 +1,5 @@
 import { Badge } from "@/components";
+import { Num } from "@/components/num";
 import { getTranslations } from "next-intl/server";
 import { redirect } from "next/navigation";
 import { Link } from "@/i18n/navigation";
@@ -163,24 +164,24 @@ export default async function AgentDetailPage({
         ) : settlement ? (
           <>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <Stat label={t("settlementExpected")} value={settlement.expectedBiri.toLocaleString()} />
-              <Stat label={t("settlementActual")} value={settlement.actualBiri.toLocaleString()} />
-              <Stat label={t("settlementScrap")} value={settlement.scrapBiri.toLocaleString()} />
-              <Stat label={t("settlementCarryIn")} value={settlement.carryInShortfall.toLocaleString()} />
+              <Stat label={t("settlementExpected")} value={<Num value={settlement.expectedBiri} />} />
+              <Stat label={t("settlementActual")} value={<Num value={settlement.actualBiri} />} />
+              <Stat label={t("settlementScrap")} value={<Num value={settlement.scrapBiri} />} />
+              <Stat label={t("settlementCarryIn")} value={<Num value={settlement.carryInShortfall} />} />
               <Stat
                 label={t("settlementShortfall")}
-                value={settlement.shortfall.toLocaleString()}
+                value={<Num value={settlement.shortfall} />}
                 danger={settlement.shortfall > 0}
               />
               <Stat
                 label={t("settlementExcess")}
-                value={settlement.excessBiri.toLocaleString()}
+                value={<Num value={settlement.excessBiri} />}
                 danger={settlement.excessBiri > 0}
               />
-              <Stat label={t("settlementHapta")} value={`৳${settlement.hapta.toLocaleString()}`} />
+              <Stat label={t("settlementHapta")} value={<>৳<Num value={settlement.hapta} /></>} />
               <Stat
                 label={t("settlementDues")}
-                value={`৳${settlement.dues.toLocaleString()}`}
+                value={<>৳<Num value={settlement.dues} /></>}
                 danger={settlement.dues < 0}
               />
             </div>
@@ -199,10 +200,10 @@ export default async function AgentDetailPage({
                   {settlement.materials.map((m) => (
                     <tr key={m.stockItemId} className="border-b border-border/40 last:border-0">
                       <td className="py-2 pr-3 font-mono text-xs">{m.code}</td>
-                      <td className="py-2 pr-3 text-right font-mono">{m.provided.toLocaleString()}</td>
+                      <td className="py-2 pr-3 text-right font-mono">{<Num value={m.provided} />}</td>
                       <td className="py-2 pr-3 text-right font-mono">{m.rate}</td>
                       <td className="py-2 text-right font-mono">
-                        {m.provided > 0 ? m.expected.toLocaleString() : "—"}
+                        {m.provided > 0 ? <Num value={m.expected} /> : "—"}
                       </td>
                     </tr>
                   ))}
@@ -257,7 +258,7 @@ export default async function AgentDetailPage({
                         <span>
                           <span className="font-mono text-xs text-muted-foreground">{it.stockItem.code}</span>{" "}
                           <span className="font-mono">
-                            {back.toLocaleString()}/{sent.toLocaleString()} {it.stockItem.uom.code}
+                            {<Num value={back} />}/{<Num value={sent} />} {it.stockItem.uom.code}
                           </span>
                         </span>
                         {remaining > 1e-9 && canDispatch ? (
@@ -305,11 +306,11 @@ export default async function AgentDetailPage({
                     <td className="py-2 pr-3 font-mono text-xs">
                       {s.periodStart.toISOString().slice(0, 10)}
                     </td>
-                    <td className="py-2 pr-3 text-right font-mono">{Number(s.expectedBiri).toLocaleString()}</td>
-                    <td className="py-2 pr-3 text-right font-mono">{Number(s.actualBiri).toLocaleString()}</td>
-                    <td className="py-2 pr-3 text-right font-mono">{Number(s.carryOutShortfall).toLocaleString()}</td>
-                    <td className="py-2 pr-3 text-right font-mono">৳{Number(s.amount).toLocaleString()}</td>
-                    <td className="py-2 text-right font-mono">৳{Number(s.dues).toLocaleString()}</td>
+                    <td className="py-2 pr-3 text-right font-mono">{<Num value={Number(s.expectedBiri)} />}</td>
+                    <td className="py-2 pr-3 text-right font-mono">{<Num value={Number(s.actualBiri)} />}</td>
+                    <td className="py-2 pr-3 text-right font-mono">{<Num value={Number(s.carryOutShortfall)} />}</td>
+                    <td className="py-2 pr-3 text-right font-mono">৳{<Num value={Number(s.amount)} />}</td>
+                    <td className="py-2 text-right font-mono">৳{<Num value={Number(s.dues)} />}</td>
                   </tr>
                 ))}
               </tbody>
@@ -321,7 +322,7 @@ export default async function AgentDetailPage({
   );
 }
 
-function Stat({ label, value, danger }: { label: string; value: string; danger?: boolean }) {
+function Stat({ label, value, danger }: { label: string; value: React.ReactNode; danger?: boolean }) {
   return (
     <div className="rounded-xl border border-border bg-background p-3">
       <div className="text-xs uppercase tracking-wide text-muted-foreground">{label}</div>

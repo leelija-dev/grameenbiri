@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { parseNum } from "@/lib/format";
 import { getLocale } from "next-intl/server";
 import type { PaymentKind, PaymentPartyType } from "@/generated/prisma/client";
 
@@ -25,7 +26,7 @@ export async function recordPaymentAction(formData: FormData): Promise<void> {
       partyType: String(formData.get("partyType") ?? "") as PaymentPartyType,
       partyId: String(formData.get("partyId") ?? ""),
       kind: String(formData.get("kind") ?? "payment") as PaymentKind,
-      amount: Number(formData.get("amount")),
+      amount: parseNum(String(formData.get("amount"))),
       paidOnIso: String(formData.get("paidOn") ?? ""),
       method: String(formData.get("method") ?? "cash"),
       note: String(formData.get("note") ?? "").trim() || null,

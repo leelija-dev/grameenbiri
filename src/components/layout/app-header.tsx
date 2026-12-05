@@ -82,9 +82,16 @@ function AppHeader({
 
       {leading}
 
-      <AppSearch items={searchItems} placeholder={searchPlaceholder} className="hidden md:block" />
+      <AppSearch
+        items={searchItems}
+        placeholder={searchPlaceholder}
+        className="hidden min-w-0 flex-1 md:block"
+      />
 
-      <div className="ms-auto flex min-w-0 items-center gap-2 md:gap-3">
+      {/* No min-w-0: this group keeps its content width (avatar + bell) and
+          the search box absorbs the shrink instead - otherwise the shrink-0
+          user card hangs past the viewport at narrow desktop widths. */}
+      <div className="ms-auto flex items-center gap-2 md:gap-3">
         {notifications ? <NotificationBell {...notifications} /> : null}
         {help}
         <UserMenu user={user} signOut={signOut} language={language} />

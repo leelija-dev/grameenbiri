@@ -1,4 +1,5 @@
 import { Badge } from "@/components";
+import { Num } from "@/components/num";
 import { getTranslations } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 
@@ -184,7 +185,7 @@ export default async function RecordSheetPage({
                     <span className="font-mono text-xs text-muted-foreground">{m.stockItem.code}</span>{" "}
                     {m.stockItem.nameEn}
                   </span>
-                  <span className="font-mono">{m.quantity.toLocaleString()}</span>
+                  <span className="font-mono">{<Num value={m.quantity} />}</span>
                 </li>
               ))}
             </ul>
@@ -220,7 +221,7 @@ export default async function RecordSheetPage({
                     </Badge>
                     <span className="text-xs text-muted-foreground">{p.paidOn.toISOString().slice(0, 10)}</span>
                   </span>
-                  <span className="font-mono">৳{p.amount.toLocaleString()}</span>
+                  <span className="font-mono">৳{<Num value={p.amount} />}</span>
                 </li>
               ))}
             </ul>
@@ -241,14 +242,14 @@ export default async function RecordSheetPage({
       <section className="rounded-2xl border border-primary/40 bg-card p-5">
         <h2 className="mb-3 font-semibold">{t("footerTitle")}</h2>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <Stat label={t("fNet")} value={footer.netTotal.toLocaleString()} />
-          <Stat label={t("fScrap")} value={footer.scrapTotal.toLocaleString()} />
-          <Stat label={t("fScrapPct")} value={`${footer.scrapPct}%`} />
-          <Stat label={t("fHapta")} value={`৳${footer.hapta.toLocaleString()}`} />
-          <Stat label={t("fTotalPay")} value={`৳${footer.totalPay.toLocaleString()}`} />
+          <Stat label={t("fNet")} value={<Num value={footer.netTotal} />} />
+          <Stat label={t("fScrap")} value={<Num value={footer.scrapTotal} />} />
+          <Stat label={t("fScrapPct")} value={<><Num value={footer.scrapPct} />%</>} />
+          <Stat label={t("fHapta")} value={<>৳<Num value={footer.hapta} /></>} />
+          <Stat label={t("fTotalPay")} value={<>৳<Num value={footer.totalPay} /></>} />
           <Stat
             label={t("fDue")}
-            value={`৳${footer.due.toLocaleString()}`}
+            value={<>৳<Num value={footer.due} /></>}
             danger={footer.due < 0}
           />
         </div>
@@ -269,9 +270,9 @@ export default async function RecordSheetPage({
                 return (
                   <tr key={m.stockItemId} className="border-b border-border/40 last:border-0">
                     <td className="py-2 pr-3 font-mono text-xs">{def?.code ?? m.stockItemId}</td>
-                    <td className="py-2 pr-3 text-right font-mono">{m.provided.toLocaleString()}</td>
-                    <td className="py-2 pr-3 text-right font-mono">{m.expense.toLocaleString()}</td>
-                    <td className="py-2 text-right font-mono">{m.balance.toLocaleString()}</td>
+                    <td className="py-2 pr-3 text-right font-mono">{<Num value={m.provided} />}</td>
+                    <td className="py-2 pr-3 text-right font-mono">{<Num value={m.expense} />}</td>
+                    <td className="py-2 text-right font-mono">{<Num value={m.balance} />}</td>
                   </tr>
                 );
               })}
@@ -321,7 +322,7 @@ export default async function RecordSheetPage({
   );
 }
 
-function Stat({ label, value, danger }: { label: string; value: string; danger?: boolean }) {
+function Stat({ label, value, danger }: { label: string; value: React.ReactNode; danger?: boolean }) {
   return (
     <div className="rounded-xl border border-border bg-background p-3">
       <div className="text-xs uppercase tracking-wide text-muted-foreground">{label}</div>

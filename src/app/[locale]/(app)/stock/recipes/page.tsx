@@ -1,4 +1,5 @@
 import { Badge } from "@/components";
+import { Num } from "@/components/num";
 import { getTranslations } from "next-intl/server";
 
 import { prisma } from "@/lib/db";
@@ -175,9 +176,9 @@ export default async function RecipesPage({
                         {b.recipe.nameEn}
                       </td>
                       <td className="px-4 py-2.5 font-mono text-xs">{b.warehouse.code}</td>
-                      <td className="px-4 py-2.5 text-right font-mono">{input.toLocaleString()}</td>
-                      <td className="px-4 py-2.5 text-right font-mono">{Number(b.outputQty).toLocaleString()}</td>
-                      <td className="px-4 py-2.5 text-right font-mono">{Number(b.lossQty).toLocaleString()}</td>
+                      <td className="px-4 py-2.5 text-right font-mono">{<Num value={input} />}</td>
+                      <td className="px-4 py-2.5 text-right font-mono">{<Num value={Number(b.outputQty)} />}</td>
+                      <td className="px-4 py-2.5 text-right font-mono">{<Num value={Number(b.lossQty)} />}</td>
                       <td className="px-4 py-2.5 text-right font-mono">{yieldPct}%</td>
                     </tr>
                   );

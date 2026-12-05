@@ -6,6 +6,7 @@ import { getLocale } from "next-intl/server";
 import { auth } from "@/lib/auth";
 import { requirePermission } from "@/lib/permissions";
 import { localizeHref } from "@/i18n/routing";
+import { parseNum } from "@/lib/format";
 import {
   createPackagingEntry,
   correctPackagingEntry,
@@ -19,9 +20,9 @@ function back(locale: string, params: Record<string, string>): string {
   return `${localizeHref(BACK, locale)}${qs ? `?${qs}` : ""}`;
 }
 
+/** Accepts Latin OR Bengali digits (type=decimal inputs send raw strings). */
 function num(v: FormDataEntryValue | null): number {
-  const n = Number(String(v ?? "").trim());
-  return Number.isFinite(n) ? n : Number.NaN;
+  return parseNum(String(v ?? "").trim());
 }
 
 export async function createPackagingAction(formData: FormData): Promise<void> {

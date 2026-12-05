@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { parseNum } from "@/lib/format";
 import { getLocale } from "next-intl/server";
 
 import { auth } from "@/lib/auth";
@@ -93,7 +94,7 @@ export async function createAgentAction(formData: FormData): Promise<void> {
   const code = String(formData.get("code") ?? "").trim();
   const name = String(formData.get("name") ?? "").trim();
   const phone = String(formData.get("phone") ?? "").trim() || null;
-  const payPerBiri = Number(formData.get("payPerBiri"));
+  const payPerBiri = parseNum(String(formData.get("payPerBiri")));
   const materialIds = formData.getAll("materials").map(String);
   if (!code || !name || Number.isNaN(payPerBiri)) {
     redirect(back(locale, "/registers", { err: "bad_qty" }));
@@ -135,8 +136,8 @@ export async function saveEntriesAction(formData: FormData): Promise<void> {
   const path = `/registers/${bookId}/${recordId}`;
 
   const dates = formData.getAll("date").map(String);
-  const nets = formData.getAll("net").map(Number);
-  const scraps = formData.getAll("scrap").map(Number);
+  const nets = formData.getAll("net").map((v) => parseNum(String(v)));
+  const scraps = formData.getAll("scrap").map((v) => parseNum(String(v)));
   // All 7 rows arrive prefilled: >0 saves (upsert), 0/0 clears a saved entry.
   const rows = dates.map((dateIso, i) => ({
     dateIso,
@@ -166,7 +167,7 @@ export async function addMovementAction(formData: FormData): Promise<void> {
       {
         kind: String(formData.get("kind") ?? ""),
         stockItemId: String(formData.get("stockItemId") ?? ""),
-        qty: Number(formData.get("qty")),
+        qty: parseNum(String(formData.get("qty"))),
         note: String(formData.get("note") ?? "").trim() || null,
       },
       c,
@@ -189,7 +190,7 @@ export async function addPaymentAction(formData: FormData): Promise<void> {
       recordId,
       {
         kind: String(formData.get("kind") ?? ""),
-        amount: Number(formData.get("amount")),
+        amount: parseNum(String(formData.get("amount"))),
         paidOnIso: String(formData.get("paidOn") ?? "") || undefined,
         note: String(formData.get("note") ?? "").trim() || null,
       },

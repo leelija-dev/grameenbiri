@@ -37,7 +37,7 @@ export type CreateDispatchInput = {
 export async function createDispatch(input: CreateDispatchInput): Promise<{ dispatchId: string }> {
   if (input.items.length === 0) throw new DispatchError("bad_qty");
   for (const item of input.items) {
-    if (item.qty <= 0) throw new DispatchError("bad_qty");
+    if (!Number.isFinite(item.qty) || item.qty <= 0) throw new DispatchError("bad_qty");
   }
   const agent = await prisma.agent.findFirst({
     where: { id: input.agentId, deletedAt: null },
@@ -108,7 +108,7 @@ async function uomOf(stockItemId: string): Promise<string | null> {
 export async function recordMaterialReturn(
   input: { dispatchId: string; stockItemId: string; qty: number; actorId?: string | null },
 ): Promise<{ movementId: string; status: string }> {
-  if (input.qty <= 0) throw new DispatchError("bad_qty");
+  if (!Number.isFinite(input.qty) || input.qty <= 0) throw new DispatchError("bad_qty");
   const dispatch = await prisma.agentDispatch.findUnique({
     where: { id: input.dispatchId },
     include: { items: true, agent: { select: { code: true } } },

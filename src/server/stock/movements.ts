@@ -115,12 +115,18 @@ export async function prepareMovement(input: CreateMovementInput): Promise<Prepa
   const summed = sumMixedToBase(input.lines, item.uomId, item.id, edges.global, edges.byItem);
   if ("error" in summed) {
     if (summed.error === "empty") throw new StockError("empty");
+    if (summed.error === "bad_qty") throw new StockError("bad_qty");
     throw new StockError("no_path", summed.error);
   }
 
   const qty = summed.total;
-  if (qty === 0) throw new StockError("bad_qty");
+  // isFinite first: NaN fails every comparison (NaN === 0 is false, NaN < 0 is
+  // false), so without it a bad parse would sail through to the DB as NULL.
+  if (!Number.isFinite(qty) || qty === 0) throw new StockError("bad_qty");
   if (direction !== "signed" && qty < 0) throw new StockError("bad_qty");
+  if (summed.perLine.some((l) => !Number.isFinite(l.qty) || !Number.isFinite(l.baseQty))) {
+    throw new StockError("bad_qty");
+  }
 
   return {
     kind: input.kind,

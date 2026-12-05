@@ -12,6 +12,7 @@ import {
   Label,
 } from "@/components";
 import { useTranslations } from "next-intl";
+import { parseNum } from "@/lib/format";
 import { useState } from "react";
 
 import { createRecipeAction } from "./actions";
@@ -32,7 +33,7 @@ export function CreateRecipeDialog({ items }: { items: ItemOpt[] }) {
   const blends = items.filter((i) => i.kind === "blend" || i.kind === "finished");
   const outputOptions = blends.length > 0 ? blends : items;
 
-  const sum = rows.reduce((acc, r) => acc + (Number(r.ratio) || 0), 0);
+  const sum = rows.reduce((acc, r) => acc + (parseNum(r.ratio) || 0), 0);
   const sumOk = Math.abs(sum - 100) < 0.0001 && rows.length > 0;
 
   return (
@@ -50,7 +51,7 @@ export function CreateRecipeDialog({ items }: { items: ItemOpt[] }) {
             </div>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="rc-yield">{t("fieldYield")}</Label>
-              <Input id="rc-yield" name="expectedYieldPct" type="number" min={0} max={100} step="any" />
+              <Input id="rc-yield" name="expectedYieldPct" type="text" inputMode="decimal" min={0} max={100} step="any" />
             </div>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -103,7 +104,7 @@ export function CreateRecipeDialog({ items }: { items: ItemOpt[] }) {
                 </select>
                 <Input
                   name="ratio"
-                  type="number"
+                  type="text" inputMode="decimal"
                   step="any"
                   min={0}
                   max={100}

@@ -1,7 +1,8 @@
 "use client";
 
 import { Button, Input } from "@/components";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
+import { formatNum } from "@/lib/format";
 
 import { recordReturnAction } from "../actions";
 
@@ -24,6 +25,7 @@ export function ReturnForm({
   qtyLabel: string;
 }) {
   const t = useTranslations("Agents");
+  const locale = useLocale();
   return (
     <form action={recordReturnAction} className="flex items-center gap-2">
       <input type="hidden" name="dispatchId" value={dispatchId} />
@@ -35,12 +37,12 @@ export function ReturnForm({
       <Input
         id={`rt-${dispatchId}-${stockItemId}`}
         name="qty"
-        type="number"
+        type="text" inputMode="decimal"
         min={0}
         max={max}
         step="any"
         required
-        placeholder={`≤ ${max.toLocaleString()} ${uomCode}`}
+        placeholder={`≤ ${formatNum(max, locale)} ${uomCode}`}
         className="h-9 w-40 text-right font-mono"
       />
       <Button size="sm" variant="outline" type="submit">

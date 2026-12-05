@@ -90,6 +90,34 @@ describe("sumMixedToBase", () => {
     const result = sumMixedToBase([{ uomId: "u-gram", qty: 0 }], "u-gram", "i1", [], []);
     expect(result).toEqual({ error: "empty" });
   });
+
+  // Regression: Number("৭") is NaN, and NaN fails every comparison
+  // (NaN === 0 is false), so an unguarded NaN skipped the zero-continue,
+  // poisoned `total`, and reached MariaDB as NULL -> 1048 -> HTTP 500.
+  it("rejects a NaN line instead of poisoning the total", () => {
+    const result = sumMixedToBase(
+      [
+        { uomId: "u-gram", qty: 7 },
+        { uomId: "u-gram", qty: Number.NaN },
+      ],
+      "u-gram",
+      "i1",
+      [],
+      [],
+    );
+    expect(result).toEqual({ error: "bad_qty" });
+  });
+
+  it("rejects Infinity", () => {
+    const result = sumMixedToBase(
+      [{ uomId: "u-gram", qty: Number.POSITIVE_INFINITY }],
+      "u-gram",
+      "i1",
+      [],
+      [],
+    );
+    expect(result).toEqual({ error: "bad_qty" });
+  });
 });
 
 describe("uomsForItem", () => {

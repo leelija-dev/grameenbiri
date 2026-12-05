@@ -3,7 +3,7 @@
 > Update this file at every phase gate. Live source of truth for build progress.
 > Plan: [`../PLAN.md`](../PLAN.md)
 
-**Current phase: P0 — Foundation** ⬅️
+**Current phase: P9 — Hardening** 🔄
 
 ## Phase checklist
 
@@ -17,12 +17,7 @@
 | P5 Agents (dispatch, settlement, DUE) | ✅ done | 2026-12-04 | 2026-12-04 | statement (limiting-material estimate, shortfall carry, excess), settle snapshot, dispatch atomic + partial returns, E2E verified |
 | P6 Packaging + Payments | ✅ done | 2026-12-04 | 2026-12-04 | packaging grid (Total Pic sum, running-balance, admin correction + cascade + audit), payment ledger (party filter, totals by kind), E2E verified |
 | P7 Reports (queue, cron, PDF/Excel) | ✅ done | 2026-12-04 | 2026-12-04 | 9 report fetchers → neutral sheet → ExcelJS + pdfkit (Noto Bengali bundled), JobQueue with inline drain + cron retry + 7-day expiry, download center (report.export gated), E2E verified |
-| P3 Recipes & production batches | ⬜ not started | | | |
-| P4 Registers (weekly records, footer formulas, close/carry) | ⬜ not started | | | core module |
-| P5 Agents (dispatch, settlement, DUE) | ⬜ not started | | | |
-| P6 Packaging + Payments | ⬜ not started | | | |
-| P7 Reports (queue, cron, PDF/Excel) | ⬜ not started | | | |
-| P8 UX polish (PWA, dark mode, locale digits, mobile) | ⬜ not started | | | parallel |
+| P8 UX polish (PWA, dark mode, locale digits, mobile) | ✅ done | 2026-12-04 | 2026-12-05 | manifest + SW + icons, dashboard KPI cards, Bengali digits end-to-end (type ৭ → stored 7), locale-pinned login/deep links, Lighthouse 100/100/100 both themes, 13/13 pages no overflow at 375px |
 | P9 Hardening (headers, rate limits, cron, backups, UptimeRobot, UAT env) | ⬜ not started | | | parallel |
 | P10 Tests to bar + **client demo** | ⬜ not started | | | ≥85% business logic |
 | P11 UAT → feedback fixes → **parallel-run week** → sign-off | ⬜ not started | | | launch gate |
@@ -43,7 +38,14 @@
 - [x] 2026-12-04 — Agents E2E: statement exact (expected 17,857.143 limiting-material, shortfall 14,857.143, excess 0, হপ্তা 630, DUE −130), settle → immutable snapshot + audit, dispatch 2,000g (balance 8680→6680, ref stamped at insert — append-only trigger caught the old post-insert UPDATE bug and rolled back), partial return 500g (→7180, status partial, audited)
 - [x] 2026-12-04 — Packaging+Payments E2E: entry1 (totalPic 400 = sum, balance 300 = 0+500−200), entry2 running balance 600, admin correction work 500→600 (data.correct) cascaded entry2 to 700 with `cascaded:1` audit, payment advance ৳1,000 recorded + totals card, no console errors
 - [x] 2026-12-04 — Reports E2E: Excel job (6,932 B, PK magic, attachment name), PDF job (9,372 B, %PDF, Noto Sans Bengali embedded), cron 401/200 with drain summary, staff permission gate (banner, no form/buttons, direct download 403)
-- [ ] P1 first login working
+- [x] 2026-12-05 — P8 PWA: `/manifest.webmanifest` + `public/sw.js` (static-only cache, NetworkOnly for app data per client decision) + generated 192/512 icons (blue hexagon on navy, pixel-verified); SW registers in production only
+- [x] 2026-12-05 — P8 dashboard KPI cards (open weeks, at/below reorder, week net, week pic) with role-filtered links; seed corrected to PLAN §6 (packaging 9, register_entry 10 perms)
+- [x] 2026-12-05 — P8 Bengali digits E2E: staff types `৭` in a movement qty → stored as `7` → listed as `৭ gram`, `msg=created`, no errors; `parseNum`/`formatNum` unit-tested (incl. round-trip)
+- [x] 2026-12-05 — P8 locale: `/bn/…` deep link → login → back to the same page in `bn` (was silently flipping to `en`); `/en/…` flow still `en`; proxy now treats `/bn/login` as public and preserves the `bn` prefix in the auth gate
+- [x] 2026-12-05 — P8 a11y: Lighthouse **100 / 100 / 100** in dark *and* light on dashboard/registers/stock (fixed active-nav contrast via new `--color-primary-emphasis` token; fixed header overflow at ~785px)
+- [x] 2026-12-05 — P8 mobile: Playwright at 375×812 — **13/13 pages no horizontal overflow**, tables scroll in their own containers, hamburger + 281px drawer verified, reports form select fixed
+- [x] 2026-12-05 — Bug: `Number("৭")` → NaN → `Column 'quantity' cannot be null` (HTTP 500). Fixed at the source (`parseNum`) **and** hardened 7 server guards (`NaN <= 0` is false, so unguarded checks passed NaN straight to the DB)
+- [x] P1 first login working (done 2026-12-04)
 - [ ] **Client demo build** (P10)
 - [ ] UAT sessions complete
 - [ ] Parallel-run week matches spreadsheet (gram & taka)
@@ -63,6 +65,10 @@
 | 2026-12-04 | Settlement = weekly per agent: expected biri = limiting material (provided ÷ consumptionPerPic); shortfall (expected − actual standard) carries to next week; excess → admin owes material; scrap biri pay 0; agents return BIRI not material; dispatches = independent formal layer (do not feed the sheet) |
 | 2026-12-04 | New permission `data.correct` (admin-only, seeded) gates ALL corrections of saved data (packaging first; register corrections use the same gate) |
 | 2026-12-04 | Reports: ExcelJS + pdfkit with bundled Noto Sans Bengali (SIL OFL) for Bengali PDFs; pdfkit/exceljs are serverExternalPackages (their eval-time path calls break when bundled); bytes stored in DB (7-day expiry), Hostinger cron drains /api/cron/reports with CRON_SECRET |
+| 2026-12-05 | **Bengali digits are input, not just display**: every staff-facing quantity input is `type="text" inputMode="decimal"` (HTML `type=number` hard-rejects ০-৯) and every server parse goes through `parseNum`, which accepts either script. Admin settings stay `type=number` (technical config) |
+| 2026-12-05 | Locale: `as-needed` + browser `Accept-Language` was silently flipping Bengali deep links to English for the session. Auth gate now preserves the `bn` prefix (which pins `NEXT_LOCALE=bn`), so `/bn/…` round-trips stay Bengali while `/en/…` stays English |
+| 2026-12-05 | `parseNum("")` returns **NaN, never 0** (an empty field must not silently become a zero quantity); all server guards use `Number.isFinite`, since `NaN <= 0` is `false` and would otherwise reach MariaDB as NULL |
+| 2026-12-05 | New token `--color-primary-emphasis`: `primary` fails WCAG AA (4.5:1) as small text on a `primary/15` pill, so active nav links use a darkened (light mode) / lightened (dark mode) variant |
 
 ## Blockers / open questions
 

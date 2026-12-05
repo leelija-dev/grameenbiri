@@ -71,7 +71,7 @@ export function AddMovementForm({
         <input
           id="mv-qty"
           name="qty"
-          type="number"
+          type="text" inputMode="decimal"
           min={0}
           step="any"
           required

@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { parseNum } from "@/lib/format";
 import { getLocale } from "next-intl/server";
 
 import { auth } from "@/lib/auth";
@@ -37,7 +38,7 @@ export async function createDispatchAction(formData: FormData): Promise<void> {
   const agentId = String(formData.get("agentId") ?? "");
   const warehouseId = String(formData.get("warehouseId") ?? "");
   const stockItemId = String(formData.get("stockItemId") ?? "");
-  const qty = Number(formData.get("qty"));
+  const qty = parseNum(String(formData.get("qty")));
   const note = String(formData.get("note") ?? "").trim() || null;
   const back = localizeHref(`/agents/${agentId}`, locale);
 
@@ -55,7 +56,7 @@ export async function recordReturnAction(formData: FormData): Promise<void> {
   const dispatchId = String(formData.get("dispatchId") ?? "");
   const agentId = String(formData.get("agentId") ?? "");
   const stockItemId = String(formData.get("stockItemId") ?? "");
-  const qty = Number(formData.get("qty"));
+  const qty = parseNum(String(formData.get("qty")));
   const back = localizeHref(`/agents/${agentId}`, locale);
 
   try {

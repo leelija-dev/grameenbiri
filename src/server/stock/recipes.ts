@@ -88,7 +88,7 @@ export async function createRecipe(input: CreateRecipeInput) {
   const sum = input.items.reduce((acc, i) => acc + i.ratio, 0);
   if (Math.abs(sum - 100) > 0.0001) throw new RecipeError("bad_ratio_sum", `sum=${sum}`);
   for (const i of input.items) {
-    if (i.ratio <= 0) throw new RecipeError("bad_item");
+    if (!Number.isFinite(i.ratio) || i.ratio <= 0) throw new RecipeError("bad_item");
     const item = await prisma.stockItem.findFirst({
       where: { id: i.stockItemId, deletedAt: null },
       select: { id: true },
@@ -157,7 +157,7 @@ export async function runBatch(input: RunBatchInput): Promise<{
   lossQty: number;
   yieldPct: number;
 }> {
-  if (input.outputQty <= 0 || input.lossQty < 0) throw new RecipeError("bad_output");
+  if (!Number.isFinite(input.outputQty) || input.outputQty <= 0 || !Number.isFinite(input.lossQty) || input.lossQty < 0) throw new RecipeError("bad_output");
 
   const recipe = await prisma.recipe.findFirst({
     where: { id: input.recipeId, deletedAt: null },

@@ -53,14 +53,14 @@ export function ReportRequestForm({
       className="rounded-2xl border border-border bg-card p-5"
     >
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="flex flex-col gap-1.5">
+        <div className="flex min-w-0 flex-col gap-1.5">
           <Label htmlFor="rp-key">{labels.pickReport}</Label>
           <select
             id="rp-key"
             name="reportKey"
             value={reportKey}
             onChange={(e) => setReportKey(e.target.value)}
-            className="h-10 rounded-md border border-input bg-background px-2 text-sm"
+            className="h-10 w-full min-w-0 max-w-full rounded-md border border-input bg-background px-2 text-sm"
           >
             {reports.map((r) => (
               <option key={r.key} value={r.key}>
@@ -70,13 +70,13 @@ export function ReportRequestForm({
           </select>
         </div>
 
-        <div className="flex flex-col gap-1.5">
+        <div className="flex min-w-0 flex-col gap-1.5">
           <Label htmlFor="rp-format">{labels.pickFormat}</Label>
           <select
             id="rp-format"
             name="format"
             defaultValue="xlsx"
-            className="h-10 rounded-md border border-input bg-background px-2 text-sm"
+            className="h-10 w-full min-w-0 max-w-full rounded-md border border-input bg-background px-2 text-sm"
           >
             <option value="xlsx">{labels.formatXlsx}</option>
             <option value="pdf">{labels.formatPdf}</option>
@@ -85,11 +85,11 @@ export function ReportRequestForm({
 
         {needsRange ? (
           <>
-            <div className="flex flex-col gap-1.5">
+            <div className="flex min-w-0 flex-col gap-1.5">
               <Label htmlFor="rp-from">{labels.from}</Label>
               <Input id="rp-from" name="from" type="date" defaultValue={range.monthAgo} />
             </div>
-            <div className="flex flex-col gap-1.5">
+            <div className="flex min-w-0 flex-col gap-1.5">
               <Label htmlFor="rp-to">{labels.to}</Label>
               <Input id="rp-to" name="to" type="date" defaultValue={range.today} />
             </div>
@@ -97,14 +97,14 @@ export function ReportRequestForm({
         ) : null}
 
         {needs.includes("recordId") ? (
-          <div className="flex flex-col gap-1.5">
+          <div className="flex min-w-0 flex-col gap-1.5">
             <Label htmlFor="rp-record">{labels.record}</Label>
             <select
               id="rp-record"
               name="recordId"
               required
               defaultValue=""
-              className="h-10 rounded-md border border-input bg-background px-2 text-sm"
+              className="h-10 w-full min-w-0 max-w-full rounded-md border border-input bg-background px-2 text-sm"
             >
               <option value="">{labels.select}</option>
               {records.map((r) => (
@@ -118,14 +118,14 @@ export function ReportRequestForm({
 
         {needs.includes("agentId") ? (
           <>
-            <div className="flex flex-col gap-1.5">
+            <div className="flex min-w-0 flex-col gap-1.5">
               <Label htmlFor="rp-agent">{labels.agent}</Label>
               <select
                 id="rp-agent"
                 name="agentId"
                 required
                 defaultValue=""
-                className="h-10 rounded-md border border-input bg-background px-2 text-sm"
+                className="h-10 w-full min-w-0 max-w-full rounded-md border border-input bg-background px-2 text-sm"
               >
                 <option value="">{labels.select}</option>
                 {agents.map((a) => (
@@ -135,7 +135,7 @@ export function ReportRequestForm({
                 ))}
               </select>
             </div>
-            <div className="flex flex-col gap-1.5">
+            <div className="flex min-w-0 flex-col gap-1.5">
               <Label htmlFor="rp-week">{labels.week}</Label>
               <Input id="rp-week" name="weekStart" type="date" required />
             </div>

@@ -105,6 +105,10 @@ export function sumMixedToBase(
   const perLine: { uomId: string; qty: number; baseQty: number }[] = [];
   let total = 0;
   for (const line of lines) {
+    // NaN/Infinity never compare equal to 0, so without this a bad parse
+    // (e.g. Number("৭")) would skip the continue, poison `total`, and reach
+    // the DB as NULL. Reject loudly instead.
+    if (!Number.isFinite(line.qty)) return { error: "bad_qty" };
     if (line.qty === 0) continue; // sign preserved: adjustments may be negative
     const base = convertQty(line.qty, line.uomId, baseUomId, itemId, global, byItem);
     if (base === null) return { error: `no_path:${line.uomId}` };

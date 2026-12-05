@@ -267,7 +267,7 @@ export async function saveDailyEntries(
     const date = new Date(row.dateIso);
     if (Number.isNaN(date.getTime())) throw new RecordError("bad_date");
     if (date < record.weekStart || date > record.weekEnd) throw new RecordError("bad_date");
-    if (row.net < 0 || row.scrap < 0) throw new RecordError("bad_qty");
+    if (!Number.isFinite(row.net) || !Number.isFinite(row.scrap) || row.net < 0 || row.scrap < 0) throw new RecordError("bad_qty");
     if (row.net === 0 && row.scrap === 0) {
       clears.push(date); // draft-phase: a cleared row deletes its entry
       continue;
@@ -311,7 +311,7 @@ export async function addRecordMovement(
 ) {
   const record = await loadRecordForWrite(recordId, ctx);
   assertDraft(record);
-  if (input.qty <= 0) throw new RecordError("bad_qty");
+  if (!Number.isFinite(input.qty) || input.qty <= 0) throw new RecordError("bad_qty");
   const kind = input.kind as "opening" | "given" | "received" | "returned";
   if (!["opening", "given", "received", "returned"].includes(kind)) throw new RecordError("bad_qty");
 
@@ -342,7 +342,7 @@ export async function addRecordPayment(
 ) {
   const record = await loadRecordForWrite(recordId, ctx);
   assertDraft(record);
-  if (input.amount <= 0) throw new RecordError("bad_qty");
+  if (!Number.isFinite(input.amount) || input.amount <= 0) throw new RecordError("bad_qty");
   const kind = input.kind as "pre_adv" | "advance" | "payment" | "a_c_pay";
   if (!["pre_adv", "advance", "payment", "a_c_pay"].includes(kind)) throw new RecordError("bad_qty");
 

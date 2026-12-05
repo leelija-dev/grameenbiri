@@ -36,7 +36,7 @@ const LINK_CLASSES =
 
 function linkTone(active: boolean): string {
   return active
-    ? "bg-primary/15 text-primary"
+    ? "bg-primary/15 text-primary-emphasis"
     : "text-muted-foreground hover:bg-muted hover:text-foreground";
 }
 

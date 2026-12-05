@@ -124,7 +124,7 @@ export function ItemDialog({ uoms, item }: { uoms: UomOption[]; item?: ExistingI
               <Input
                 id="it-reorder"
                 name="reorderLevel"
-                type="number"
+                type="text" inputMode="decimal"
                 min={0}
                 step="any"
                 defaultValue={item?.reorderLevel ?? ""}
@@ -137,7 +137,7 @@ export function ItemDialog({ uoms, item }: { uoms: UomOption[]; item?: ExistingI
             <Input
               id="it-rate"
               name="consumptionPerPic"
-              type="number"
+              type="text" inputMode="decimal"
               min={0}
               step="any"
               defaultValue={item?.consumptionPerPic ?? ""}
