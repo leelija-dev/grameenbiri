@@ -11,7 +11,9 @@ services:
       MARIADB_USER: grameenbiri
       MARIADB_PASSWORD: grameenbiri-dev-pw
     ports:
-      - "3307:3306"
+      # Loopback only: binding 0.0.0.0 published the dev database (root
+      # password in this file) to every device on the LAN, bypassing the app.
+      - "127.0.0.1:3307:3306"
     volumes:
       - grameenbiri-db-data:/var/lib/mysql
     healthcheck:

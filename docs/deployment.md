@@ -35,6 +35,7 @@ gitignored); never print them in logs.
 | `DATABASE_URL` | ✅ | `mariadb://USER:PASS@HOST:3306/DBNAME` — Prisma + driver adapter |
 | `AUTH_SECRET` | ✅ | Auth.js JWT signing key. Generate: `openssl rand -base64 32`. Rotating it signs everyone out |
 | `CRON_SECRET` | ✅ | Shared secret for `/api/cron/*`. Long random string; rotating it just needs the cron URL updated |
+| `TRUSTED_PROXY` | recommended | Set to `1` on Hostinger. Only then is `X-Forwarded-For` believed for login rate limiting (their reverse proxy is the only thing that can reach the app). Left unset, rate limiting keys on the account being targeted instead — see `src/lib/client-identity.ts` |
 | `ADMIN_EMAIL` | seed only | Bootstrap admin address (first run) |
 | `ADMIN_PASSWORD` | seed only | Bootstrap admin password — **change it immediately after first login** |
 | `BASE_URL` | scripts only | Used by local E2E scripts, not by the app |

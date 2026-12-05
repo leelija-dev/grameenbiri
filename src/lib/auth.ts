@@ -5,6 +5,7 @@ import bcrypt from "bcryptjs";
 
 import { prisma } from "@/lib/db";
 import { recordAudit } from "@/lib/audit";
+import { clientIdentity } from "@/lib/client-identity";
 
 /**
  * Auth.js v5 configuration (PLAN §6.1).
@@ -36,13 +37,6 @@ async function getSettings(): Promise<Settings> {
   return value;
 }
 
-/** Left-most X-Forwarded-For hop (client behind the hosting proxy). */
-function clientIp(headers: Headers): string {
-  const xff = headers.get("x-forwarded-for");
-  if (xff) return xff.split(",")[0].trim();
-  return headers.get("x-real-ip") ?? "unknown";
-}
-
 const config: NextAuthConfig = {
   trustHost: true,
   session: {
@@ -64,15 +58,20 @@ const config: NextAuthConfig = {
         const password = String(credentials?.password ?? "");
         if (!identifier || !password) return null;
 
-        const ip = clientIp(request.headers);
+        // `rateKey` is what the limiter counts under, and every auth audit row
+        // below writes the SAME value - if they differed, the count and the
+        // rows it counts would drift apart. `origin` is the display address
+        // recorded on the session row.
+        const { rateKey, ip: origin } = clientIdentity(request.headers, identifier);
         const settings = await getSettings();
 
-        // Per-IP rate limit: >10 failed logins in the last minute (uses the
-        // [ip, createdAt] audit index). Cheap + needs no Redis.
+        // Rate limit: >10 failed logins per key in the last minute (uses the
+        // [ip, createdAt] audit index). Cheap + needs no Redis. The key is
+        // trusted-proxy aware - see client-identity.ts.
         const recentFailures = await prisma.auditLog.count({
           where: {
             action: "login_failed",
-            ip,
+            ip: rateKey,
             createdAt: { gte: new Date(Date.now() - 60_000) },
           },
         });
@@ -80,7 +79,7 @@ const config: NextAuthConfig = {
           await recordAudit({
             action: "login_rate_limited",
             entity: "auth",
-            ip,
+            ip: rateKey,
             after: { identifier },
           });
           return null;
@@ -97,7 +96,7 @@ const config: NextAuthConfig = {
           await recordAudit({
             action: "login_failed",
             entity: "auth",
-            ip,
+            ip: rateKey,
             after: { identifier, reason: "not_found_or_inactive" },
           });
           return null;
@@ -108,7 +107,7 @@ const config: NextAuthConfig = {
             action: "login_locked",
             entity: "user",
             accountId: user.id,
-            ip,
+            ip: rateKey,
           });
           return null;
         }
@@ -128,7 +127,7 @@ const config: NextAuthConfig = {
             action: "login_failed",
             entity: "user",
             accountId: user.id,
-            ip,
+            ip: rateKey,
             after: { failed, locked: lock !== null },
           });
           return null;
@@ -140,7 +139,7 @@ const config: NextAuthConfig = {
           data: {
             userId: user.id,
             expiresAt: new Date(Date.now() + lifetimeMs),
-            ip,
+            ip: origin,
             userAgent: request.headers.get("user-agent")?.slice(0, 511) ?? null,
           },
         });
@@ -156,7 +155,7 @@ const config: NextAuthConfig = {
           action: "login_success",
           entity: "user",
           accountId: user.id,
-          ip,
+          ip: rateKey,
           after: { sessionId: session.id },
         });
 

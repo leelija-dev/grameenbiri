@@ -9,6 +9,9 @@ const eslintConfig = defineConfig([
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",
+    // Second build output for the local tester stack (docs/testing.md) -
+    // compiled chunks, same reason as .next/**.
+    ".next-test/**",
     "out/**",
     "build/**",
     "next-env.d.ts",

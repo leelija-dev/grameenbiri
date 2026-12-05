@@ -52,6 +52,9 @@
 - [x] 2026-12-05 — P9 dependency audit 3 → 1: overrode `effect` (high, ReDoS in prisma CLI) and `uuid` in `pnpm-workspace.yaml`, verified Excel write/read round-trip + `prisma validate` + seed; `glob` accepted (unreachable, and forcing v14 would break archiver's v7 API)
 - [x] 2026-12-05 — P9 `/health` liveness (always 200) + `?deep=1` DB probe (503 when down), throttled 1 query/10s so an unauthenticated flood can't drain the pool. **Verified by stopping MariaDB**: deep → 503, liveness → 200, restored → 200
 - [x] 2026-12-05 — P9 `scripts/backup-db.sh` (ShellCheck clean): daily `mysqldump --single-transaction` + gzip integrity check + 7-day rotation, `restore` gated behind `CONFIRM_RESTORE=yes`; `docs/deployment.md` with env vars, cron, UptimeRobot, restore drill and go-live checklist
+- [x] 2026-12-05 — **Local tester stack** (`scripts/tester-stack.ps1`, `docs/testing.md`): second instance on **:3005** with its own `grameenbiri_test` DB and `.next-test` build dir, so testers work on the LAN while I keep rebuilding :3003. `stack-check.ts` proves isolation **8/8** (tester accounts rejected on :3003, my admin rejected on :3005, 10 rows vs 0), and my rebuild leaves their stack serving 200 throughout
+- [x] 2026-12-05 — Security: MariaDB republished from `0.0.0.0:3307` to **`127.0.0.1:3307`** (the dev root password was reachable from every device on the Wi-Fi, bypassing the app)
+- [x] 2026-12-05 — Security: `clientIp()` replaced by `clientIdentity()` — it returned `"unknown"` for every direct client, so all LAN testers + my tests shared ONE rate-limit bucket (10 failures from anyone blocked everybody), and it trusted `X-Forwarded-For` unconditionally (rotate the header → limit never fires). Now trusted-proxy aware, defaulting to per-account keying; 11 unit tests pin both bugs
 - [x] P1 first login working (done 2026-12-04)
 - [ ] **Client demo build** (P10)
 - [ ] UAT sessions complete
@@ -80,6 +83,9 @@
 | 2026-12-05 | Page-level READ guards added (`requirePagePermission` → redirect to /dashboard). Reads redirect rather than throw, because a throw during a page render surfaces as a 500 while a server action should fail loudly |
 | 2026-12-05 | Dependency overrides live in `pnpm-workspace.yaml` (pnpm 12 ignores `package.json#pnpm`). `effect` + `uuid` overridden; **`glob` deliberately not** - forcing v14 would break `archiver`/`rimraf` which need the v7 callback API, and the path is unreachable from `writeBuffer()` |
 | 2026-12-05 | Two UptimeRobot monitors instead of one: `/health` (dependency-free, "app dead") and `/health?deep=1` (503 on DB failure). The deep probe is throttled to 1 query/10s because it is unauthenticated |
+| 2026-12-05 | **Tester access = a second local stack** (client call): :3005 + `grameenbiri_test` + `.next-test`, separate secrets. Rationale: my ~15 rebuilds/day and DB experiments would otherwise break their session, and irreversible actions by testers (close week, final save, change week-start) would break my P4/P5 fixtures. Testers get **both** an admin and a staff account |
+| 2026-12-05 | **PWA install testing deferred to the live HTTPS domain** (client call): Chrome only registers a service workers in a secure context, so "Add to home screen" cannot be verified over `http://LAN`. Everything else is testable on LAN |
+| 2026-12-05 | `TRUSTED_PROXY=1` is **opt-in** and defaults off: forgetting it costs rate-limit granularity, never security. Untrusted clients are keyed per target account instead of per IP, which also removes the shared-`unknown` bucket |
 
 ## Blockers / open questions
 
