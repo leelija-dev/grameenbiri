@@ -4,7 +4,7 @@ import { getTranslations } from "next-intl/server";
 
 import { Link } from "@/i18n/navigation";
 import { auth } from "@/lib/auth";
-import { hasPermission } from "@/lib/permissions";
+import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { prisma } from "@/lib/db";
 import { listPayments, paymentTotals } from "@/server/payments";
 
@@ -36,6 +36,8 @@ export default async function PaymentsPage({
 }: {
   searchParams: Promise<{ partyType?: string; kind?: string; msg?: string; err?: string }>;
 }) {
+  await requirePagePermission("payment.read");
+
   const t = await getTranslations("Payments");
   const { partyType, kind, msg, err } = await searchParams;
   const session = await auth();

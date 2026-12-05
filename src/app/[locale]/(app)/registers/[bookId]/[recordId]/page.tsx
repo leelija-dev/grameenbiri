@@ -4,7 +4,7 @@ import { getTranslations } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 
 import { auth } from "@/lib/auth";
-import { hasPermission } from "@/lib/permissions";
+import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { prisma } from "@/lib/db";
 import { getRecordDetail } from "@/server/registers/records";
 
@@ -64,6 +64,8 @@ export default async function RecordSheetPage({
   params: Promise<{ bookId: string; recordId: string }>;
   searchParams: Promise<{ msg?: string; err?: string }>;
 }) {
+  await requirePagePermission("register.read");
+
   const t = await getTranslations("Registers");
   const { bookId, recordId } = await params;
   const { msg, err } = await searchParams;

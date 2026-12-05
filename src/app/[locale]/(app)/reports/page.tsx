@@ -3,7 +3,7 @@ import { getTranslations } from "next-intl/server";
 
 import { Link } from "@/i18n/navigation";
 import { auth } from "@/lib/auth";
-import { hasPermission } from "@/lib/permissions";
+import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { prisma } from "@/lib/db";
 import { listReportJobs } from "@/server/jobs";
 import { REPORTS } from "@/server/reports";
@@ -17,6 +17,8 @@ export default async function ReportsPage({
 }: {
   searchParams: Promise<{ msg?: string; err?: string }>;
 }) {
+  await requirePagePermission("report.read");
+
   const t = await getTranslations("Reports");
   const { msg, err } = await searchParams;
   const session = await auth();

@@ -1,8 +1,10 @@
 import "server-only";
 
 import { cache } from "react";
+import { redirect } from "next/navigation";
 
 import { prisma } from "@/lib/db";
+import { auth } from "@/lib/auth";
 
 /**
  * Effective permissions for a user (PLAN §6): role-union, then per-user
@@ -41,6 +43,27 @@ export async function requirePermission(userId: string, code: string): Promise<v
     err.name = "PermissionDenied";
     throw err;
   }
+}
+
+/**
+ * Page-level READ gate: resolves the session itself, redirects when the code
+ * is missing, and hands back the userId for the page's other checks.
+ *
+ * `requirePermission` THROWS, which is right inside a server action (the
+ * error boundary shows a generic failure) but would surface as a 500 during a
+ * page render. Reads redirect instead - the same bounce the admin layout uses.
+ *
+ * This is layer 3 for reads. Without it, hiding a nav item (layer 1) was the
+ * only thing stopping a direct URL hit: revoking `agent.read` hid the link
+ * but `/agents` still rendered the full list.
+ */
+export async function requirePagePermission(code: string): Promise<string> {
+  const session = await auth();
+  const userId = session?.user?.id;
+  if (!userId) redirect("/login");
+  const perms = await getEffectivePermissions(userId);
+  if (!perms.has(code)) redirect("/dashboard");
+  return userId;
 }
 
 /** Non-throwing check for conditional UI. */

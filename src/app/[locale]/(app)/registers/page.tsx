@@ -3,7 +3,7 @@ import { getTranslations } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 
 import { auth } from "@/lib/auth";
-import { hasPermission } from "@/lib/permissions";
+import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { prisma } from "@/lib/db";
 import { listBooks } from "@/server/registers/books";
 
@@ -34,6 +34,8 @@ export default async function RegistersPage({
 }: {
   searchParams: Promise<{ msg?: string; err?: string }>;
 }) {
+  await requirePagePermission("register.read");
+
   const t = await getTranslations("Registers");
   const { msg, err } = await searchParams;
   const session = await auth();

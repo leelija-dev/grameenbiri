@@ -4,7 +4,7 @@ import { getTranslations } from "next-intl/server";
 
 import { prisma } from "@/lib/db";
 import { auth } from "@/lib/auth";
-import { hasPermission } from "@/lib/permissions";
+import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { listMovements } from "@/server/stock/movements";
 
 import { MovementForm } from "./movement-form";
@@ -37,6 +37,8 @@ export default async function MovementsPage({
 }: {
   searchParams: Promise<{ msg?: string; err?: string }>;
 }) {
+  await requirePagePermission("stock.read");
+
   const t = await getTranslations("Stock");
   const { msg, err } = await searchParams;
   const session = await auth();

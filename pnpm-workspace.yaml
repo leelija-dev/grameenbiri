@@ -9,3 +9,16 @@ allowBuilds:
   '@biomejs/biome': true
   '@tailwindcss/oxide': true
   core-js: true
+
+# pnpm 12 reads overrides from here, not package.json.
+# - effect: HIGH (ReDoS in prisma CLI's config parser) - build-time only, but
+#   patched in 3.22.1 and prisma accepts ^3, so forcing it is free.
+# - uuid: MODERATE, reachable only via v3/v5/v6 with a caller-supplied buffer;
+#   exceljs calls v4() with no args. Pinned anyway since 11.x keeps the same
+#   named exports.
+# - glob (MODERATE) is deliberately NOT overridden: it sits behind
+#   archiver/rimraf whose v7 API glob@14 does not share, and exceljs's
+#   writeBuffer path never reaches it. Accepted risk - see docs/deployment.md.
+overrides:
+  effect: ^3.22.1
+  uuid: ^11.1.1

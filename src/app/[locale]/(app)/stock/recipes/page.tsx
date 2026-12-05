@@ -4,7 +4,7 @@ import { getTranslations } from "next-intl/server";
 
 import { prisma } from "@/lib/db";
 import { auth } from "@/lib/auth";
-import { hasPermission } from "@/lib/permissions";
+import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { listBatches, listRecipes } from "@/server/stock/recipes";
 
 import { CreateRecipeDialog } from "./create-recipe-dialog";
@@ -28,6 +28,8 @@ export default async function RecipesPage({
 }: {
   searchParams: Promise<{ msg?: string; err?: string }>;
 }) {
+  await requirePagePermission("recipe.read");
+
   const t = await getTranslations("Stock");
   const { msg, err } = await searchParams;
   const session = await auth();

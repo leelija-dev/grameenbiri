@@ -1,4 +1,5 @@
 import { Badge, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components";
+import { requirePagePermission } from "@/lib/permissions";
 import { getTranslations } from "next-intl/server";
 
 import { prisma } from "@/lib/db";
@@ -16,6 +17,8 @@ export default async function AdminAuditPage({
 }: {
   searchParams: Promise<{ action?: string; entity?: string }>;
 }) {
+  await requirePagePermission("audit.read");
+
   const t = await getTranslations("Admin");
   const { action, entity } = await searchParams;
 

@@ -1,0 +1,58 @@
+# Quality gates (PLAN §9): lint -> typecheck -> unit tests -> dependency audit.
+# Playwright E2E runs locally (needs a browser + a seeded DB), not here.
+name: CI
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.4.2
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm exec eslint .
+
+      - name: Typecheck
+        run: pnpm exec tsc --noEmit
+
+      - name: Unit + service tests
+        run: pnpm exec vitest run
+
+      # Secrets are dummies: the build must never need a real database.
+      # If this ever fails, a page is doing DB work at build time - fix the
+      # page (mark it dynamic), do NOT paste a real DATABASE_URL into CI.
+      - name: Build
+        env:
+          DATABASE_URL: mariadb://ci:ci@127.0.0.1:3306/grameenbiri_ci
+          AUTH_SECRET: ci-only-not-a-real-secret-0000000000000000
+          CRON_SECRET: ci-only-not-a-real-secret-0000000000000001
+        run: pnpm exec next build
+
+      - name: Dependency audit (high + critical block)
+        run: pnpm audit --prod --audit-level high

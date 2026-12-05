@@ -2,7 +2,7 @@ import { getTranslations } from "next-intl/server";
 import { Num } from "@/components/num";
 
 import { auth } from "@/lib/auth";
-import { hasPermission } from "@/lib/permissions";
+import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { listPackagingEntries } from "@/server/packaging";
 
 import { PackagingDialog } from "./packaging-form";
@@ -14,6 +14,8 @@ export default async function PackagingPage({
 }: {
   searchParams: Promise<{ msg?: string; err?: string }>;
 }) {
+  await requirePagePermission("packaging.read");
+
   const t = await getTranslations("Packaging");
   const { msg, err } = await searchParams;
   const session = await auth();

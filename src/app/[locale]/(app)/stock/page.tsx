@@ -1,4 +1,5 @@
 import { Badge } from "@/components";
+import { requirePagePermission } from "@/lib/permissions";
 import { Num } from "@/components/num";
 import { getTranslations } from "next-intl/server";
 
@@ -11,6 +12,8 @@ export const metadata = { robots: { index: false, follow: false } };
  * highlighted against the item's reorder level.
  */
 export default async function StockBalancesPage() {
+  await requirePagePermission("stock.read");
+
   const t = await getTranslations("Stock");
   const rows = await listBalances();
 

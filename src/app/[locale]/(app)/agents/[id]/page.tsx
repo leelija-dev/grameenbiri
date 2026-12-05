@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { Link } from "@/i18n/navigation";
 
 import { auth } from "@/lib/auth";
-import { hasPermission } from "@/lib/permissions";
+import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { prisma } from "@/lib/db";
 import {
   computeSettlement,
@@ -41,6 +41,8 @@ export default async function AgentDetailPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ week?: string; msg?: string; err?: string }>;
 }) {
+  await requirePagePermission("agent.read");
+
   const t = await getTranslations("Agents");
   const { id } = await params;
   const { week, msg, err } = await searchParams;

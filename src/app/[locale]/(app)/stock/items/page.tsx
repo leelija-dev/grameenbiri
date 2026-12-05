@@ -2,7 +2,7 @@ import { Badge } from "@/components";
 import { getTranslations } from "next-intl/server";
 
 import { prisma } from "@/lib/db";
-import { hasPermission } from "@/lib/permissions";
+import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { auth } from "@/lib/auth";
 
 import { ItemDialog } from "./item-dialog";
@@ -15,6 +15,8 @@ export default async function ItemsPage({
 }: {
   searchParams: Promise<{ msg?: string; err?: string }>;
 }) {
+  await requirePagePermission("stock.read");
+
   const t = await getTranslations("Stock");
   const { msg, err } = await searchParams;
   const session = await auth();

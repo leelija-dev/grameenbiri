@@ -3,7 +3,7 @@
 > Update this file at every phase gate. Live source of truth for build progress.
 > Plan: [`../PLAN.md`](../PLAN.md)
 
-**Current phase: P9 — Hardening** 🔄
+**Current phase: P10 — Tests to bar + client demo** 🔄
 
 ## Phase checklist
 
@@ -18,6 +18,7 @@
 | P6 Packaging + Payments | ✅ done | 2026-12-04 | 2026-12-04 | packaging grid (Total Pic sum, running-balance, admin correction + cascade + audit), payment ledger (party filter, totals by kind), E2E verified |
 | P7 Reports (queue, cron, PDF/Excel) | ✅ done | 2026-12-04 | 2026-12-04 | 9 report fetchers → neutral sheet → ExcelJS + pdfkit (Noto Bengali bundled), JobQueue with inline drain + cron retry + 7-day expiry, download center (report.export gated), E2E verified |
 | P8 UX polish (PWA, dark mode, locale digits, mobile) | ✅ done | 2026-12-04 | 2026-12-05 | manifest + SW + icons, dashboard KPI cards, Bengali digits end-to-end (type ৭ → stored 7), locale-pinned login/deep links, Lighthouse 100/100/100 both themes, 13/13 pages no overflow at 375px |
+| P9 Hardening (headers, rate limits, cron, backups, UptimeRobot, UAT env) | ✅ done | 2026-12-05 | 2026-12-05 | CI gates (lint/tsc/vitest/build/audit), **page-level READ guards** (layer 3 gap closed), RBAC permission-matrix tests, /health liveness + ?deep=1 DB probe, backup-db.sh + restore drill, docs/deployment.md, audit 3→1 (accepted), UAT = local only |
 | P9 Hardening (headers, rate limits, cron, backups, UptimeRobot, UAT env) | ⬜ not started | | | parallel |
 | P10 Tests to bar + **client demo** | ⬜ not started | | | ≥85% business logic |
 | P11 UAT → feedback fixes → **parallel-run week** → sign-off | ⬜ not started | | | launch gate |
@@ -45,6 +46,12 @@
 - [x] 2026-12-05 — P8 a11y: Lighthouse **100 / 100 / 100** in dark *and* light on dashboard/registers/stock (fixed active-nav contrast via new `--color-primary-emphasis` token; fixed header overflow at ~785px)
 - [x] 2026-12-05 — P8 mobile: Playwright at 375×812 — **13/13 pages no horizontal overflow**, tables scroll in their own containers, hamburger + 281px drawer verified, reports form select fixed
 - [x] 2026-12-05 — Bug: `Number("৭")` → NaN → `Column 'quantity' cannot be null` (HTTP 500). Fixed at the source (`parseNum`) **and** hardened 7 server guards (`NaN <= 0` is false, so unguarded checks passed NaN straight to the DB)
+- [x] 2026-12-05 — P9 **layer-3 READ guards**: every feature page guarded only its WRITE permission, so revoking `agent.read` hid the nav link but `/agents` still rendered. New `requirePagePermission()` added to 16 pages; E2E proves agent_handler bounces from `/bn/registers`, becomes readable on grant, bounces again on revoke
+- [x] 2026-12-05 — P9 RBAC tests (13): catalog coherence, PLAN §6 matrix pinned (counts, admin=all, viewer read-only, no auto `report.export`), and a source scanner proving every guard references a real code + every permission is enforced somewhere
+- [x] 2026-12-05 — P9 CI (`.github/workflows/ci.yml`): eslint → tsc → vitest → `next build` (dummy env, so a page doing DB work at build time fails loudly) → `pnpm audit --prod --audit-level high`
+- [x] 2026-12-05 — P9 dependency audit 3 → 1: overrode `effect` (high, ReDoS in prisma CLI) and `uuid` in `pnpm-workspace.yaml`, verified Excel write/read round-trip + `prisma validate` + seed; `glob` accepted (unreachable, and forcing v14 would break archiver's v7 API)
+- [x] 2026-12-05 — P9 `/health` liveness (always 200) + `?deep=1` DB probe (503 when down), throttled 1 query/10s so an unauthenticated flood can't drain the pool. **Verified by stopping MariaDB**: deep → 503, liveness → 200, restored → 200
+- [x] 2026-12-05 — P9 `scripts/backup-db.sh` (ShellCheck clean): daily `mysqldump --single-transaction` + gzip integrity check + 7-day rotation, `restore` gated behind `CONFIRM_RESTORE=yes`; `docs/deployment.md` with env vars, cron, UptimeRobot, restore drill and go-live checklist
 - [x] P1 first login working (done 2026-12-04)
 - [ ] **Client demo build** (P10)
 - [ ] UAT sessions complete
@@ -69,6 +76,10 @@
 | 2026-12-05 | Locale: `as-needed` + browser `Accept-Language` was silently flipping Bengali deep links to English for the session. Auth gate now preserves the `bn` prefix (which pins `NEXT_LOCALE=bn`), so `/bn/…` round-trips stay Bengali while `/en/…` stays English |
 | 2026-12-05 | `parseNum("")` returns **NaN, never 0** (an empty field must not silently become a zero quantity); all server guards use `Number.isFinite`, since `NaN <= 0` is `false` and would otherwise reach MariaDB as NULL |
 | 2026-12-05 | New token `--color-primary-emphasis`: `primary` fails WCAG AA (4.5:1) as small text on a `primary/15` pill, so active nav links use a darkened (light mode) / lightened (dark mode) variant |
+| 2026-12-05 | **UAT runs locally, no second hosting slot** (client call). Premium = 3 sites / 80 NPROC and one Next.js ≈ 11 threads; a second app would double deploys. Client tests a local build with a seeded synthetic week, parallel-run compares against the spreadsheet before anything ships |
+| 2026-12-05 | Page-level READ guards added (`requirePagePermission` → redirect to /dashboard). Reads redirect rather than throw, because a throw during a page render surfaces as a 500 while a server action should fail loudly |
+| 2026-12-05 | Dependency overrides live in `pnpm-workspace.yaml` (pnpm 12 ignores `package.json#pnpm`). `effect` + `uuid` overridden; **`glob` deliberately not** - forcing v14 would break `archiver`/`rimraf` which need the v7 callback API, and the path is unreachable from `writeBuffer()` |
+| 2026-12-05 | Two UptimeRobot monitors instead of one: `/health` (dependency-free, "app dead") and `/health?deep=1` (503 on DB failure). The deep probe is throttled to 1 query/10s because it is unauthenticated |
 
 ## Blockers / open questions
 

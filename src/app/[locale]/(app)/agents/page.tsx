@@ -3,7 +3,7 @@ import { getTranslations } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 
 import { auth } from "@/lib/auth";
-import { hasPermission } from "@/lib/permissions";
+import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { prisma } from "@/lib/db";
 
 import { CreateAgentDialog } from "../registers/create-agent-dialog";
@@ -11,6 +11,8 @@ import { CreateAgentDialog } from "../registers/create-agent-dialog";
 export const metadata = { robots: { index: false, follow: false } };
 
 export default async function AgentsPage() {
+  await requirePagePermission("agent.read");
+
   const t = await getTranslations("Agents");
   const session = await auth();
   const userId = session?.user?.id ?? "";

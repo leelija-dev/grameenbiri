@@ -1,4 +1,5 @@
 import { getTranslations } from "next-intl/server";
+import { requirePagePermission } from "@/lib/permissions";
 
 import { prisma } from "@/lib/db";
 
@@ -11,6 +12,8 @@ export default async function AdminSettingsPage({
 }: {
   searchParams: Promise<{ msg?: string }>;
 }) {
+  await requirePagePermission("settings.manage");
+
   const t = await getTranslations("Admin");
   const { msg } = await searchParams;
   const settings = await prisma.appSetting.findUnique({ where: { id: "singleton" } });
