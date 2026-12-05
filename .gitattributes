@@ -1,0 +1,19 @@
+# Normalise text to LF in the repo; working copies follow the attributes
+# below rather than the global core.autocrlf setting.
+* text=auto
+
+# Bash must stay LF on every checkout. With core.autocrlf=true (the Windows
+# default) this file would otherwise come back CRLF and fail on Hostinger's
+# Linux with `$'\r': command not found` - i.e. backups silently never run.
+*.sh text eol=lf
+
+# GitHub Actions parses `run:` blocks with bash; a stray \r breaks them.
+*.yml text eol=lf
+*.yaml text eol=lf
+
+# Binary - never normalise.
+*.png binary
+*.jpg binary
+*.ttf binary
+*.xlsx binary
+*.pdf binary
