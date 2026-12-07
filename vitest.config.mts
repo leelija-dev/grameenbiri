@@ -35,6 +35,10 @@ export default defineConfig({
     alias: [
       // Exact match only: `next-intl/server` must keep resolving normally.
       { find: /^next-intl$/, replacement: path.resolve(rootDir, "vitest.next-intl-mock.ts") },
+      // Marker package; not installed (Next ships its own) and pointless here.
+      { find: "server-only", replacement: path.resolve(rootDir, "test/server-only-stub.ts") },
+      // test/ lives outside src, so the "@" alias cannot reach it.
+      { find: "@test/", replacement: path.resolve(rootDir, "test") + "/" },
       { find: "@", replacement: path.resolve(rootDir, "src") },
     ],
   },

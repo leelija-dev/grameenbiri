@@ -109,6 +109,10 @@ export async function correctPackagingEntry(
   if (!current) throw new PackagingError("missing");
 
   const entryDate = patch.entryDateIso ? new Date(patch.entryDateIso) : current.entryDate;
+  // Same guard as createPackagingEntry: without it an unparseable date in a
+  // correction reaches Prisma as an Invalid Date and surfaces as a 500
+  // instead of the err=date the action already knows how to report.
+  if (Number.isNaN(entryDate.getTime())) throw new PackagingError("bad_date");
   const bindu = patch.bindu ?? Number(current.bindu);
   const gram = patch.gram ?? Number(current.gram);
   const filter = patch.filter ?? Number(current.filter);

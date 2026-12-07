@@ -98,6 +98,10 @@ export type PreparedMovement = {
 /** Load + validate + sum OUTSIDE the transaction (reads don't need locks). */
 export async function prepareMovement(input: CreateMovementInput): Promise<PreparedMovement> {
   const direction = DIRECTION[input.kind];
+  // An unknown kind would otherwise reach applyMovement with direction
+  // undefined (taking the signed branch) and only fail when the database
+  // rejected the enum value - a 500 instead of a usable error.
+  if (!direction) throw new StockError("bad_qty");
 
   const item = await prisma.stockItem.findFirst({
     where: { id: input.stockItemId, deletedAt: null },

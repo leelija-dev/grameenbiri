@@ -237,6 +237,18 @@ export async function seedFixtures(): Promise<void> {
     },
   });
 
+  // Server-action tests run the REAL requirePermission() against this user,
+  // so it needs a role. Admin gives it every permission in the catalog;
+  // tests that must be denied use actAs() with a different (role-less) user.
+  const adminRole = await prisma.role.findUnique({ where: { code: "admin" } });
+  if (adminRole) {
+    await prisma.userRole.upsert({
+      where: { userId_roleId: { userId: FIX.userId, roleId: adminRole.id } },
+      update: {},
+      create: { userId: FIX.userId, roleId: adminRole.id },
+    });
+  }
+
   await prisma.user.upsert({
     where: { id: FIX.ownerId },
     update: { name: "Service Owner", deletedAt: null, isActive: true },
