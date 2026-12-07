@@ -27,6 +27,9 @@ export const FIX = {
   warehouseCode: "SVC-WH-1",
   itemId: "svc-item-1",
   itemCode: "SVC-RAW-1",
+  /** Second item: lets a test dispatch one item successfully and another not. */
+  itemId2: "svc-item-2",
+  itemCode2: "SVC-RAW-2",
   /** A UoM with no conversion path to anything - for no_path assertions. */
   orphanUomId: "svc-uom-orphan",
   orphanUomCode: "SVC-ORPHAN",
@@ -70,7 +73,7 @@ export async function cleanPayments(): Promise<void> {
 export async function cleanFixtures(): Promise<void> {
   await cleanPayments();
   await prisma.stockBalance.deleteMany({
-    where: { stockItemId: FIX.itemId, warehouseId: FIX.warehouseId },
+    where: { stockItemId: { in: [FIX.itemId, FIX.itemId2] }, warehouseId: FIX.warehouseId },
   });
   // Item and warehouse are deliberately NOT deleted: stock_movement rows are
   // append-only and reference them forever, so deleting would violate the FK.
@@ -78,6 +81,9 @@ export async function cleanFixtures(): Promise<void> {
   // catalog: created once, then reused by every run.
   await prisma.weeklyRecord.deleteMany({ where: { id: FIX.recordId } });
   await prisma.registerBook.deleteMany({ where: { id: FIX.bookId } });
+  // Dispatches reference the agent, so they have to go first.
+  await prisma.agentDispatchItem.deleteMany({});
+  await prisma.agentDispatch.deleteMany({});
   await prisma.agent.deleteMany({ where: { id: FIX.agentId } });
   await prisma.uom.deleteMany({ where: { id: FIX.orphanUomId } });
   // The user stays too: append-only stock_movement and audit_log rows point
@@ -127,8 +133,17 @@ async function ensureGlobalConversion(fromCode: string, toCode: string, factor: 
  */
 export async function resetBalances(): Promise<void> {
   await prisma.stockBalance.updateMany({
-    where: { stockItemId: FIX.itemId, warehouseId: FIX.warehouseId },
+    where: { stockItemId: { in: [FIX.itemId, FIX.itemId2] }, warehouseId: FIX.warehouseId },
     data: { quantity: 0 },
+  });
+  // item 2 usually has no balance row at all (it exists to be the item that
+  // FAILS a dispatch), so make sure one exists at zero.
+  await prisma.stockBalance.upsert({
+    where: {
+      stockItemId_warehouseId: { stockItemId: FIX.itemId2, warehouseId: FIX.warehouseId },
+    },
+    update: { quantity: 0 },
+    create: { stockItemId: FIX.itemId2, warehouseId: FIX.warehouseId, quantity: 0 },
   });
 }
 
@@ -218,6 +233,19 @@ export async function seedFixtures(): Promise<void> {
     },
     update: { quantity: 0 },
     create: { stockItemId: FIX.itemId, warehouseId: FIX.warehouseId, quantity: 0 },
+  });
+
+  await prisma.stockItem.upsert({
+    where: { id: FIX.itemId2 },
+    update: { code: FIX.itemCode2 },
+    create: {
+      id: FIX.itemId2,
+      code: FIX.itemCode2,
+      nameBn: "কাঁচা পাতা",
+      nameEn: "Raw Leaf",
+      uomId: UOM.gram,
+      kind: "raw",
+    },
   });
 
   await ensureGlobalConversion("bag", "gram", 1000);
