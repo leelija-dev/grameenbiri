@@ -20,7 +20,7 @@
 | P8 UX polish (PWA, dark mode, locale digits, mobile) | ✅ done | 2026-12-04 | 2026-12-05 | manifest + SW + icons, dashboard KPI cards, Bengali digits end-to-end (type ৭ → stored 7), locale-pinned login/deep links, Lighthouse 100/100/100 both themes, 13/13 pages no overflow at 375px |
 | P9 Hardening (headers, rate limits, cron, backups, UptimeRobot, UAT env) | ✅ done | 2026-12-05 | 2026-12-05 | CI gates (lint/tsc/vitest/build/audit), **page-level READ guards** (layer 3 gap closed), RBAC permission-matrix tests, /health liveness + ?deep=1 DB probe, backup-db.sh + restore drill, docs/deployment.md, audit 3→1 (accepted), UAT = local only |
 | P9 Hardening (headers, rate limits, cron, backups, UptimeRobot, UAT env) | ⬜ not started | | | parallel |
-| P10 Tests to bar + **client demo** | ⬜ not started | | | ≥85% business logic |
+| P10 Tests to bar + **client demo** | 🔄 in progress | 2026-12-07 | | **business logic bar MET: `src/server` 89.25% (≥85%)** · overall 65.29% (≥75% target) · 455 tests · remaining: overall bar (src/lib + UI), i18n parity lint, 10 Playwright journeys, client demo |
 | P11 UAT → feedback fixes → **parallel-run week** → sign-off | ⬜ not started | | | launch gate |
 | P12 Launch (hPanel deploy, cron, monitoring, docs) | ⬜ not started | | | |
 
@@ -58,6 +58,10 @@
 - [x] 2026-12-07 — **P10 service-test harness**: third database `grameenbiri_service_test` (migrate + seed, idempotent) + `vitest.service.config.mts`, because mocked Prisma cannot prove the append-only triggers, transaction rollback or the atomic oversell guard. `pnpm test` stays DB-free; `pnpm test:service` / `pnpm coverage` run unit+service together so coverage adds up
 - [x] 2026-12-07 — P10 service tests: payments (17), movements (20), items (13), packaging (21) — **177 tests total**, `src/server` coverage **12.46% → 30.3%**. Includes a test that the append-only triggers really reject UPDATE/DELETE, that a rejected oversell leaves the balance untouched, and that a packaging correction cascades to later days atomically
 - [x] 2026-12-07 — Fixture lessons baked into `test/service-fixtures.ts`: item/warehouse/user are permanent (append-only rows reference them), balances reset per test (movements cannot be deleted), audit rows are asserted by entityId rather than cleaned
+- [x] 2026-12-07 — **P10 server-action harness**: `vitest.setup.ts` mocks only `auth()` (switchable session), `redirect()` (capture target, then throw — same control flow) and `getLocale()`; the permission check and the DB write stay REAL. Covers all 12 action files (login excluded — E2E covers it)
+- [x] 2026-12-07 — P10 action suites: packaging, payments, warehouses, movements, registers (all ten), agents, items, recipes, reports, settings, sign-out, admin/users — **455 tests, overall 15.06% → 65.29%**, `src/server` 89.25%
+- [x] 2026-12-07 — Three more product bugs found by the action suites: (1) a dispatch **oversell** threw `StockError`, which `mapErr` did not handle → 500 instead of `errDispatchQty`; (2) `stock/items` actions used `Number()` on raw input — a P8 gap — so Bengali digits became NaN → Invalid Decimal → 500; (3) `createItem`/`updateItem` skipped `isFinite`, so typing "abc" into a rate field was a 500 (message widened to "enter a valid non-negative number" since it now covers both cases)
+- [x] 2026-12-07 — Cross-suite leakage found: the items suites only cleaned in `beforeEach`, so the last test's raw-with-rate survived into the settlement suite and `footerMaterials`' fallback counted it (1 material → 2). Fixed with `afterAll` in both suites **and** stray-`SVC-*` cleanup inside `seedFixtures`, which runs before every suite
 - [x] P1 first login working (done 2026-12-04)
 - [ ] **Client demo build** (P10)
 - [ ] UAT sessions complete
@@ -89,6 +93,8 @@
 | 2026-12-05 | **Tester access = a second local stack** (client call): :3005 + `grameenbiri_test` + `.next-test`, separate secrets. Rationale: my ~15 rebuilds/day and DB experiments would otherwise break their session, and irreversible actions by testers (close week, final save, change week-start) would break my P4/P5 fixtures. Testers get **both** an admin and a staff account |
 | 2026-12-05 | **PWA install testing deferred to the live HTTPS domain** (client call): Chrome only registers a service workers in a secure context, so "Add to home screen" cannot be verified over `http://LAN`. Everything else is testable on LAN |
 | 2026-12-05 | `TRUSTED_PROXY=1` is **opt-in** and defaults off: forgetting it costs rate-limit granularity, never security. Untrusted clients are keyed per target account instead of per IP, which also removes the shared-`unknown` bucket |
+| 2026-12-07 | **Test strategy for actions** (client call): business logic bar first — `src/server` at 89.25% — then reassess the separate "overall ≥75%" bar, which needs ~763 statements mostly in 16 action files and React UI primitives. Actions chosen next because they hold the permission gates and input parsing; React component coverage deferred and to be documented as an explicit exception if it stays uncovered |
+| 2026-12-07 | Action tests mock exactly three things (`auth`, `redirect`, `getLocale`) in `vitest.setup.ts`, never the service layer: the redirect target IS the action's user-visible contract, while the permission check and the database write must stay real to mean anything |
 
 ## Blockers / open questions
 
