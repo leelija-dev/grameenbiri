@@ -9,6 +9,8 @@
     "lint": "eslint",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:service": "tsx scripts/ensure-service-db.ts && vitest run --config vitest.service.config.mts",
+    "coverage": "tsx scripts/ensure-service-db.ts && vitest run --config vitest.service.config.mts --coverage",
     "audit:prod": "pnpm audit --prod --audit-level high"
   },
   "dependencies": {
@@ -51,6 +53,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "^6.3.1",
+    "@vitest/coverage-v8": "5.1.2",
     "eslint": "^10",
     "eslint-config-next": "16.4.5",
     "jsdom": "^31.0.1",

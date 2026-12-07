@@ -1,0 +1,224 @@
+/**
+ * Shared fixtures for SERVICE tests (pnpm test:service).
+ *
+ * Fixed ids + codes so every run is deterministic and re-runnable: `seed()`
+ * starts by cleaning, so a crashed previous run cannot leave debris that makes
+ * the next one fail for the wrong reason.
+ *
+ * Test files run sequentially (vitest.service.config.mts, fileParallelism:
+ * false) and all share this one world - a file that needs extra entities
+ * should create them itself with its own `svc-` prefixed ids.
+ *
+ * Lives outside src/ on purpose - it is test-only code and must not count
+ * towards the coverage numbers it helps produce.
+ */
+import { prisma } from "@/lib/db";
+
+/** Fixed identifiers. Anything a service test writes should reference these. */
+export const FIX = {
+  userId: "svc-user-1",
+  userEmail: "svc-fixture@grameenbiri.local",
+  agentId: "svc-agent-1",
+  agentCode: "SVC-AG-01",
+  bookId: "svc-book-1",
+  bookCode: "SVC-BOOK-1",
+  recordId: "svc-record-1",
+  warehouseId: "svc-wh-1",
+  warehouseCode: "SVC-WH-1",
+  itemId: "svc-item-1",
+  itemCode: "SVC-RAW-1",
+  /** A UoM with no conversion path to anything - for no_path assertions. */
+  orphanUomId: "svc-uom-orphan",
+  orphanUomCode: "SVC-ORPHAN",
+  /** A Monday, matching the app's configurable week start. */
+  weekStart: "2026-11-30",
+  weekEnd: "2026-12-06",
+} as const;
+
+/**
+ * Resolved by seedFixtures(): the seeded UoM ids (the catalog comes from
+ * prisma/seed.ts, so they are cuids we cannot hard-code).
+ */
+export const UOM: Record<string, string> = {
+  gram: "",
+  bag: "",
+  pic: "",
+  packet: "",
+  piece: "",
+};
+
+/**
+ * Remove everything a service test may have created. Children first.
+ *
+ * StockMovement is deliberately absent: it is append-only (a DB trigger
+ * rejects UPDATE and DELETE), so movements accumulate in this disposable
+ * database forever. Tests must assert on the movement a call RETURNS rather
+ * than on global list lengths. Balances, which have no trigger, are reset to
+ * zero instead - see seedFixtures().
+ */
+export async function cleanPayments(): Promise<void> {
+  await prisma.paymentRecord.deleteMany({
+    where: {
+      OR: [
+        { recordedById: FIX.userId },
+        { partyId: { in: [FIX.agentId, FIX.recordId, FIX.userId] } },
+      ],
+    },
+  });
+}
+
+export async function cleanFixtures(): Promise<void> {
+  await cleanPayments();
+  await prisma.stockBalance.deleteMany({
+    where: { stockItemId: FIX.itemId, warehouseId: FIX.warehouseId },
+  });
+  // Item and warehouse are deliberately NOT deleted: stock_movement rows are
+  // append-only and reference them forever, so deleting would violate the FK.
+  // seedFixtures() upserts them instead - they behave like the seeded UoM
+  // catalog: created once, then reused by every run.
+  await prisma.weeklyRecord.deleteMany({ where: { id: FIX.recordId } });
+  await prisma.registerBook.deleteMany({ where: { id: FIX.bookId } });
+  await prisma.agent.deleteMany({ where: { id: FIX.agentId } });
+  await prisma.uom.deleteMany({ where: { id: FIX.orphanUomId } });
+  // The user stays too: append-only stock_movement and audit_log rows point
+  // at enteredById/accountId forever. seedFixtures() upserts it.
+}
+
+/**
+ * One row used to prove the append-only triggers are actually installed.
+ * Reused across runs because it can never be deleted.
+ */
+export const APPEND_ONLY_PROBE_ID = "svc-append-only-probe";
+
+export async function ensureAppendOnlyProbe(): Promise<{ id: string }> {
+  const existing = await prisma.auditLog.findUnique({
+    where: { id: APPEND_ONLY_PROBE_ID },
+    select: { id: true },
+  });
+  if (existing) return existing;
+  return prisma.auditLog.create({
+    data: { id: APPEND_ONLY_PROBE_ID, action: "append_only_probe", entity: "svc" },
+    select: { id: true },
+  });
+}
+
+/** Global bag -> gram conversion, mirroring the dev database. */
+async function ensureGlobalConversion(fromCode: string, toCode: string, factor: number): Promise<void> {
+  const from = await prisma.uom.findUnique({ where: { code: fromCode } });
+  const to = await prisma.uom.findUnique({ where: { code: toCode } });
+  if (!from || !to) throw new Error(`seed is missing UoM ${fromCode}/${toCode}`);
+
+  const existing = await prisma.uomConversion.findFirst({
+    where: { stockItemId: null, fromUomId: from.id, toUomId: to.id },
+  });
+  if (existing) {
+    await prisma.uomConversion.update({ where: { id: existing.id }, data: { factor } });
+  } else {
+    await prisma.uomConversion.create({
+      data: { fromUomId: from.id, toUomId: to.id, factor, stockItemId: null },
+    });
+  }
+}
+
+/**
+ * Reset the fixture balance to zero. Used as `beforeEach` so every test starts
+ * from a known state even though StockMovement rows (which caused the balance)
+ * can never be deleted.
+ */
+export async function resetBalances(): Promise<void> {
+  await prisma.stockBalance.updateMany({
+    where: { stockItemId: FIX.itemId, warehouseId: FIX.warehouseId },
+    data: { quantity: 0 },
+  });
+}
+
+/** Create the minimal world most service tests need. */
+export async function seedFixtures(): Promise<void> {
+  await cleanFixtures();
+
+  for (const code of Object.keys(UOM)) {
+    const u = await prisma.uom.findUnique({ where: { code } });
+    if (u) UOM[code] = u.id;
+  }
+  if (!UOM.gram) throw new Error("UoM catalog missing - did ensure-service-db seed run?");
+
+  // A UoM with no conversion edges, for no_path assertions.
+  await prisma.uom.upsert({
+    where: { id: FIX.orphanUomId },
+    update: { code: FIX.orphanUomCode },
+    create: {
+      id: FIX.orphanUomId,
+      code: FIX.orphanUomCode,
+      nameBn: "একক",
+      nameEn: "Orphan",
+      kind: "count",
+    },
+  });
+
+  await prisma.user.upsert({
+    where: { id: FIX.userId },
+    update: { name: "Service Fixture", deletedAt: null, isActive: true },
+    create: {
+      id: FIX.userId,
+      email: FIX.userEmail,
+      name: "Service Fixture",
+      // Not a usable password - service tests never sign in as this user.
+      passwordHash: "not-a-real-hash",
+      locale: "bn",
+    },
+  });
+
+  await prisma.agent.create({
+    data: { id: FIX.agentId, code: FIX.agentCode, name: "Service Agent", payPerBiri: 0.21 },
+  });
+
+  await prisma.registerBook.create({
+    data: { id: FIX.bookId, code: FIX.bookCode, name: "Service Book" },
+  });
+
+  await prisma.weeklyRecord.create({
+    data: {
+      id: FIX.recordId,
+      recordCode: "1",
+      registerBookId: FIX.bookId,
+      agentId: FIX.agentId,
+      weekStart: new Date(FIX.weekStart),
+      weekEnd: new Date(FIX.weekEnd),
+      openingSource: "manual",
+      status: "open",
+    },
+  });
+
+  // Upserts: append-only stock_movement rows reference both forever.
+  await prisma.warehouse.upsert({
+    where: { id: FIX.warehouseId },
+    update: { code: FIX.warehouseCode },
+    create: { id: FIX.warehouseId, code: FIX.warehouseCode, nameBn: "গুদাম", nameEn: "Main" },
+  });
+
+  await prisma.stockItem.upsert({
+    where: { id: FIX.itemId },
+    update: { code: FIX.itemCode },
+    create: {
+      id: FIX.itemId,
+      code: FIX.itemCode,
+      nameBn: "কাঁচা তামাক",
+      nameEn: "Raw Tobacco",
+      uomId: UOM.gram,
+      kind: "raw",
+      consumptionPerPic: 0.44,
+    },
+  });
+
+  // Known starting balance: every test begins from zero regardless of what
+  // the previous run left behind (movements themselves cannot be removed).
+  await prisma.stockBalance.upsert({
+    where: {
+      stockItemId_warehouseId: { stockItemId: FIX.itemId, warehouseId: FIX.warehouseId },
+    },
+    update: { quantity: 0 },
+    create: { stockItemId: FIX.itemId, warehouseId: FIX.warehouseId, quantity: 0 },
+  });
+
+  await ensureGlobalConversion("bag", "gram", 1000);
+}
