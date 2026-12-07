@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { prisma } from "@/lib/db";
 import { ItemError, createItem, getRateHistory, listItems, updateItem } from "@/server/stock/items";
@@ -20,6 +20,12 @@ beforeEach(async () => {
   // Test items carry no append-only references (no movements are created
   // here), so they can be cleared between tests. FIX.itemId cannot - see
   // test/service-fixtures.ts.
+  await prisma.stockItem.deleteMany({ where: { code: { startsWith: PREFIX } } });
+});
+
+// Also after the last test: a leftover raw with a rate is picked up by
+// footerMaterials' fallback in a LATER suite and changes its material count.
+afterAll(async () => {
   await prisma.stockItem.deleteMany({ where: { code: { startsWith: PREFIX } } });
 });
 

@@ -253,7 +253,7 @@
     "errCode": "Code is required.",
     "errDup": "An item with that code already exists.",
     "errNames": "Both names are required.",
-    "errRate": "Rate cannot be negative.",
+    "errRate": "Enter a valid non-negative number.",
     "movementsTitle": "Movements",
     "movementsSubtitle": "Every stock change, append-only.",
     "recordMovement": "Record movement",

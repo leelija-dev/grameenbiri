@@ -211,6 +211,20 @@ export async function seedFixtures(): Promise<void> {
   }
   if (!UOM.gram) throw new Error("UoM catalog missing - did ensure-service-db seed run?");
 
+  // Stray test items from EARLIER runs (or from a suite that has not run its
+  // own afterAll yet) must not leak into this suite: footerMaterials treats
+  // every active raw with a rate as a settlement material, so one leftover
+  // item silently changes another suite's material count.
+  const strays = await prisma.stockItem.findMany({
+    where: { code: { startsWith: "SVC-" }, id: { notIn: [FIX.itemId, FIX.itemId2] } },
+    select: { id: true },
+  });
+  const strayIds = strays.map((s) => s.id);
+  if (strayIds.length > 0) {
+    await prisma.stockBalance.deleteMany({ where: { stockItemId: { in: strayIds } } });
+    await prisma.stockItem.deleteMany({ where: { id: { in: strayIds } } });
+  }
+
   // A UoM with no conversion edges, for no_path assertions.
   await prisma.uom.upsert({
     where: { id: FIX.orphanUomId },

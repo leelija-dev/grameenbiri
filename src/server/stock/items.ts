@@ -39,6 +39,15 @@ export async function createItem(input: CreateItemInput) {
 
   const uom = await prisma.uom.findUnique({ where: { id: input.uomId } });
   if (!uom) throw new ItemError("bad_uom");
+  // isFinite BEFORE the sign check: NaN fails every comparison, so a
+  // non-numeric entry would otherwise reach Prisma as an Invalid Decimal and
+  // surface as a 500 instead of err=rate.
+  if (input.reorderLevel != null && !Number.isFinite(input.reorderLevel)) {
+    throw new ItemError("bad_rate");
+  }
+  if (input.consumptionPerPic != null && !Number.isFinite(input.consumptionPerPic)) {
+    throw new ItemError("bad_rate");
+  }
   if (input.consumptionPerPic != null && input.consumptionPerPic < 0) throw new ItemError("bad_rate");
 
   const item = await prisma.$transaction(async (tx) => {
@@ -92,6 +101,12 @@ export async function updateItem(input: UpdateItemInput) {
     select: { id: true, code: true, consumptionPerPic: true },
   });
   if (!current) throw new ItemError("missing");
+  if (input.reorderLevel != null && !Number.isFinite(input.reorderLevel)) {
+    throw new ItemError("bad_rate");
+  }
+  if (input.consumptionPerPic != null && !Number.isFinite(input.consumptionPerPic)) {
+    throw new ItemError("bad_rate");
+  }
   if (input.consumptionPerPic != null && input.consumptionPerPic < 0) throw new ItemError("bad_rate");
 
   const rateChanged =

@@ -6,6 +6,7 @@ import { getLocale } from "next-intl/server";
 import { auth } from "@/lib/auth";
 import { requirePermission } from "@/lib/permissions";
 import { localizeHref } from "@/i18n/routing";
+import { parseNum } from "@/lib/format";
 import type { StockItemKind } from "@/generated/prisma/client";
 import { createItem, ItemError, updateItem } from "@/server/stock/items";
 
@@ -44,8 +45,8 @@ export async function createItemAction(formData: FormData): Promise<void> {
       nameEn,
       uomId,
       kind,
-      reorderLevel: reorderRaw ? Number(reorderRaw) : null,
-      consumptionPerPic: rateRaw ? Number(rateRaw) : null,
+      reorderLevel: reorderRaw ? parseNum(reorderRaw) : null,
+      consumptionPerPic: rateRaw ? parseNum(rateRaw) : null,
       actorId: session.user.id,
     });
   } catch (e) {
@@ -73,8 +74,8 @@ export async function updateItemAction(formData: FormData): Promise<void> {
       id,
       nameBn,
       nameEn,
-      reorderLevel: reorderRaw ? Number(reorderRaw) : null,
-      consumptionPerPic: rateRaw ? Number(rateRaw) : null,
+      reorderLevel: reorderRaw ? parseNum(reorderRaw) : null,
+      consumptionPerPic: rateRaw ? parseNum(rateRaw) : null,
       isActive: active,
       actorId: session.user.id,
     });

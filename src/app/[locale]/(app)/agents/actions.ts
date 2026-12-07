@@ -9,6 +9,7 @@ import { requirePermission } from "@/lib/permissions";
 import { localizeHref } from "@/i18n/routing";
 import { DispatchError, createDispatch, recordMaterialReturn } from "@/server/agents/dispatches";
 import { SettlementError, settleAgent } from "@/server/agents/settlement";
+import { StockError } from "@/server/stock/movements";
 
 async function requireCtx(perm: string) {
   const session = await auth();
@@ -23,6 +24,10 @@ function mapErr(e: unknown): string {
     if (e.code === "bad_qty") return "errDispatchQty";
     return "errDispatchQty";
   }
+  // The stock layer's own errors. Dispatching more than the warehouse holds
+  // throws StockError("insufficient") from the atomic guard, and a return can
+  // throw no_path/bad_qty - without this branch they escaped as a 500.
+  if (e instanceof StockError) return "errDispatchQty";
   if (e instanceof SettlementError) {
     if (e.code === "not_closed") return "errNotClosed";
     if (e.code === "earlier_open") return "errEarlierOpen";
