@@ -15,7 +15,9 @@
  * DATABASE_URL at grameenbiri_service_test.
  */
 
-export type TestSession = { user: { id: string; name?: string } } | null;
+export type TestSession = {
+  user: { id: string; name?: string; sessionId?: string };
+} | null;
 
 /** Default: the fixture user, which seedFixtures() gives the admin role. */
 export const actionContext: { session: TestSession } = {
