@@ -13,7 +13,9 @@ const SESSION_COOKIES = ["authjs.session-token", "__Secure-authjs.session-token"
  * Next 16 renamed the middleware convention to `proxy`.
  *
  * Two jobs, cheapest first:
- *  1. Locale negotiation (bn default, /en prefix) via next-intl.
+ *  1. Locale handling (bn default, /en prefix) via next-intl. Locale
+ *     detection is OFF (see i18n/routing.ts), so a bare path is always bn
+ *     and an explicit /en prefix always wins.
  *  2. Auth gate: no session cookie on a protected path -> bounce to /login.
  *     This is a fast presence check ONLY - authoritative validation (registry
  *     row, revocation, permissions) happens in the (app) layout via auth().

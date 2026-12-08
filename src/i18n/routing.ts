@@ -13,6 +13,13 @@ export const routing = defineRouting({
    * English is prefixed (`/en/login`).
    */
   localePrefix: "as-needed",
+  /**
+   * Never negotiate from `Accept-Language`. The client's primary language is
+   * Bengali, and a browser set to `en-US` would otherwise land on `/en/...`
+   * and stay there (this is exactly what happened on grameenbiri.in).
+   * English is reached only by an explicit `/en/...` URL or the picker.
+   */
+  localeDetection: false,
 });
 
 /** Endonyms - each language in its own script; never translated. */
