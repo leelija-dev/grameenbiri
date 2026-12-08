@@ -32,7 +32,7 @@ gitignored); never print them in logs.
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `DATABASE_URL` | ✅ | `mariadb://USER:PASS@HOST:3306/DBNAME` — Prisma + driver adapter |
+| `DATABASE_URL` | ✅ | `mysql://USER:PASS@HOST:3306/DBNAME` — Prisma + driver adapter. **Use `mysql://`, not `mariadb://`**: the runtime driver accepts both, but `prisma migrate deploy` / `prisma db seed` reject `mariadb://`. URL-encode any special characters in the password (`@` → `%40`, `#` → `%23`) |
 | `AUTH_SECRET` | ✅ | Auth.js JWT signing key. Generate: `openssl rand -base64 32`. Rotating it signs everyone out |
 | `CRON_SECRET` | ✅ | Shared secret for `/api/cron/*`. Long random string; rotating it just needs the cron URL updated |
 | `TRUSTED_PROXY` | recommended | Set to `1` on Hostinger. Only then is `X-Forwarded-For` believed for login rate limiting (their reverse proxy is the only thing that can reach the app). Left unset, rate limiting keys on the account being targeted instead — see `src/lib/client-identity.ts` |
@@ -43,14 +43,27 @@ gitignored); never print them in logs.
 `NODE_ENV=production` is set by the host. `AUTH_URL` is not needed
 (`trustHost: true`).
 
+> hPanel applies environment variables to the **next** build/run. After adding
+> or changing any of them, redeploy (hPanel → Deployments → redeploy) — editing
+> them alone does not restart the running app.
+
 ### First run
 
+Environment variables are read by the **app runtime**, not by an SSH shell, so
+export the same value before running the CLI (or put it in a `.env` next to
+`prisma7.config.ts`, which loads `dotenv/config`):
+
 ```bash
-pnpm exec prisma migrate deploy   # applies prisma/migrations
-pnpm exec prisma db seed          # 25 permissions, 5 roles, 5 UoMs, admin
+cd /path/to/app                 # the directory hPanel → Files shows
+export DATABASE_URL='mysql://USER:PASS@127.0.0.1:3306/DBNAME'
+npx prisma migrate deploy       # applies prisma/migrations
+npx prisma db seed              # 25 permissions, 5 roles, 5 UoMs, admin
 ```
 
 The seed is idempotent and only creates the admin when **no user exists yet**.
+`DATABASE_URL` must be reachable as `127.0.0.1:3306` (or `localhost`) from the
+app — if `/health?deep=1` answers `503` after this, the credentials or the
+database name in `DATABASE_URL` are wrong.
 
 ---
 
