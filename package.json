@@ -11,6 +11,8 @@
     "test:watch": "vitest",
     "test:service": "tsx scripts/ensure-service-db.ts && vitest run --config vitest.service.config.mts",
     "coverage": "tsx scripts/ensure-service-db.ts && vitest run --config vitest.service.config.mts --coverage",
+    "test:e2e": "playwright test --project=desktop",
+    "test:e2e:mobile": "powershell -ExecutionPolicy Bypass -File scripts/e2e-stack.ps1 -Fresh && set E2E_KEEP_DB=1&& playwright test --project=mobile",
     "audit:prod": "pnpm audit --prod --audit-level high"
   },
   "dependencies": {
