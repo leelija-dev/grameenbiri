@@ -207,7 +207,10 @@ describe("queries", () => {
   // stock_movement is append-only, so rows from earlier runs are still there.
   // Assert on identity and ordering, never on absolute counts.
   it("filters movements by kind", async () => {
-    const opening = await createMovement({ ...move(100, "opening"), occurredAt: new Date(1_700_000_000_000) });
+    // Stamped "now" (not a fixed past date): modern opening rows accumulate
+    // every run, and the default take window would eventually crowd a
+    // fixed-date row out. The newest row is always inside the window.
+    const opening = await createMovement({ ...move(100, "opening"), occurredAt: new Date() });
 
     const rows = await listMovements({ kind: "opening", stockItemId: FIX.itemId });
     expect(rows.every((r) => r.kind === "opening")).toBe(true);
@@ -215,20 +218,27 @@ describe("queries", () => {
   });
 
   it("returns newest first and honours take", async () => {
-    await createMovement({ ...move(100, "opening"), occurredAt: new Date(1_700_000_000_000) });
-    const latest = await createMovement({ ...move(50, "purchase"), occurredAt: new Date(1_800_000_000_000) });
+    // Scoped to from_agent: older runs stamped `purchase` rows far into the
+    // future (2027) and stock_movement is append-only, so those rows are
+    // permanent and would outrank anything stamped "now". from_agent has no
+    // future-dated rows, so "now" is genuinely newest and the assertion is
+    // deterministic rather than a tie-break on insert order. It is also an
+    // INFLOW, so it does not need a balance to exist.
+    const latest = await createMovement(move(50, "from_agent"));
 
-    const rows = await listMovements({ stockItemId: FIX.itemId, take: 2 });
-    expect(rows).toHaveLength(2);
+    const rows = await listMovements({ kind: "from_agent", stockItemId: FIX.itemId, take: 2 });
+    expect(rows).toHaveLength(2); // 270+ exist; take caps the window
     expect(rows[0].id).toBe(latest.movementId);
     expect(Number(rows[0].quantity)).toBe(50);
   });
 
   it("joins the item, warehouse and actor for display", async () => {
-    const { movementId } = await createMovement(move(10));
-    // take must be generous: earlier tests stamp future dates, so this
-    // movement is not necessarily the newest row.
-    const rows = await listMovements({ stockItemId: FIX.itemId, take: 50 });
+    // Scoped to from_agent for the same reason as the test above: the 50
+    // permanent future-dated `purchase` rows would otherwise fill the whole
+    // take window (they outnumber it) and crowd this row out. All from_agent
+    // rows are stamped at creation time, so the newest one is this row.
+    const { movementId } = await createMovement(move(10, "from_agent"));
+    const rows = await listMovements({ stockItemId: FIX.itemId, kind: "from_agent", take: 50 });
     const mine = rows.find((r) => r.id === movementId);
     expect(mine).toBeDefined();
     expect(mine!.stockItem.code).toBe(FIX.itemCode);

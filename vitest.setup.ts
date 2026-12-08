@@ -15,12 +15,16 @@ import { vi } from "vitest";
 
 // A real session object, switchable per test via actAs(). signIn/signOut/
 // handlers are exported because some modules import them alongside auth.
+// signIn is a vi.fn so the login action tests can vary what Auth.js "returns"
+// (a URL, an error URL, a throw) without re-mocking the module.
+// src/lib/auth.service.test.ts calls vi.unmock() to opt OUT of this - it
+// tests the real credential verifier, not the HTTP glue.
 vi.mock("@/lib/auth", async () => {
   const { actionContext } = await import("@test/action-context");
   return {
     auth: async () => actionContext.session,
-    signIn: async () => null,
-    signOut: async () => undefined,
+    signIn: vi.fn(async () => null),
+    signOut: vi.fn(async () => undefined),
     handlers: {},
   };
 });

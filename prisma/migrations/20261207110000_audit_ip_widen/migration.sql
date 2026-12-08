@@ -1,0 +1,12 @@
+-- audit_log.ip holds the login rate-limit key, not just an address.
+--
+-- For a proxied client that key is an IP (short). For a DIRECT client it is
+-- `account:<identifier>` (see src/lib/client-identity.ts), which is longer
+-- than VARCHAR(45) for anything but a short email: the INSERT failed with a
+-- length mismatch, recordAudit swallowed it (it only logs), and the rate
+-- limiter - which COUNTS these rows - therefore never fired for those
+-- accounts. Silent loss of brute-force protection, so widen it.
+--
+-- 191 is Prisma's convention for indexed utf8mb4 strings (764 bytes, well
+-- inside InnoDB's 3072-byte index key limit for the [ip, createdAt] index).
+ALTER TABLE `AuditLog` MODIFY `ip` VARCHAR(191) NULL;

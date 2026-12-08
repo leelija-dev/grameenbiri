@@ -42,6 +42,10 @@ export default defineConfig({
     fileParallelism: false,
     testTimeout: 30_000,
     hookTimeout: 60_000,
+    // next-auth and next-intl both import `next/server` bare, which Node's ESM
+    // resolver rejects (next/package.json has no such subpath export).
+    // Inlining them lets Vite apply the alias below instead.
+    server: { deps: { inline: [/next-auth/, /@auth/, /next-intl/] } },
     coverage: {
       provider: "v8",
       reporter: ["text-summary", "text"],
@@ -62,6 +66,11 @@ export default defineConfig({
     alias: [
       // Exact match only: `next-intl/server` must keep resolving normally.
       { find: /^next-intl$/, replacement: path.resolve(rootDir, "vitest.next-intl-mock.ts") },
+      // next/package.json has no "./server" subpath export, so Node's ESM
+      // resolver cannot load `next/server` (bundlers can, which is why the app
+      // itself works). next-auth's env.js imports it, which broke every test
+      // that loaded src/lib/auth.ts.
+      { find: /^next\/server$/, replacement: path.resolve(rootDir, "node_modules/next/server.js") },
       // Marker package; not installed (Next ships its own) and pointless here.
       { find: "server-only", replacement: path.resolve(rootDir, "test/server-only-stub.ts") },
       { find: "@test/", replacement: path.resolve(rootDir, "test") + "/" },

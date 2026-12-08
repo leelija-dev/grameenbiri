@@ -141,7 +141,11 @@ model AuditLog {
   entityId   String?  @db.VarChar(64)
   before     Json?
   after      Json?
-  ip         String?  @db.VarChar(45)
+  /// Holds the login rate-limit key, which is an address when proxied but
+  /// `account:<identifier>` for a direct client - longer than an IP, and
+  /// VARCHAR(45) made those INSERTs fail (swallowed by recordAudit), which
+  /// silently disabled the rate limit for anyone with a long email.
+  ip         String?  @db.VarChar(191)
   requestId  String?  @db.VarChar(64)
   createdAt  DateTime @default(now())
 

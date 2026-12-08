@@ -37,7 +37,7 @@ async function getSettings(): Promise<Settings> {
   return value;
 }
 
-const config: NextAuthConfig = {
+export const config: NextAuthConfig = {
   trustHost: true,
   session: {
     strategy: "jwt",
@@ -252,3 +252,28 @@ const config: NextAuthConfig = {
 };
 
 export const { handlers, auth, signIn, signOut } = NextAuth(config);
+
+/**
+ * The credential verifier behind the login form, exposed so service tests can
+ * drive the lockout, rate-limit and session-registry paths directly instead
+ * of making them go through Auth.js's HTTP layer.
+ *
+ * Auth.js's `Credentials()` ships a stub `authorize` and keeps the real one on
+ * `options`, hence the two-step lookup - both shapes are handled so a future
+ * Auth.js upgrade cannot silently degrade this into a function that always
+ * returns null (the tests would catch that, but a clear error is better).
+ */
+export async function authorizeCredentials(
+  credentials: Record<string, string | undefined> | undefined,
+  request: Request,
+): Promise<unknown> {
+  const provider = config.providers[0] as
+    | {
+        authorize?: (c: unknown, r: Request) => unknown;
+        options?: { authorize?: (c: unknown, r: Request) => unknown };
+      }
+    | undefined;
+  const fn = provider?.options?.authorize ?? provider?.authorize;
+  if (typeof fn !== "function") throw new Error("credentials provider has no authorize()");
+  return fn(credentials, request);
+}
