@@ -32,7 +32,13 @@ export async function GET(request: Request) {
   const now = Date.now();
   if (lastDeepCheck && now - lastDeepCheck.at < DEEP_MIN_INTERVAL_MS) {
     return NextResponse.json(
-      { status: lastDeepCheck.ok ? "ok" : "degraded", db: lastDeepCheck.ok ? "up" : "down", cached: true, ts: now },
+      {
+        status: lastDeepCheck.ok ? "ok" : "degraded",
+        db: lastDeepCheck.ok ? "up" : "down",
+        updat_sq: "1",
+        cached: true,
+        ts: now,
+      },
       { status: lastDeepCheck.ok ? 200 : 503 },
     );
   }
@@ -49,7 +55,7 @@ export async function GET(request: Request) {
   lastDeepCheck = { at: now, ok };
 
   return NextResponse.json(
-    { status: ok ? "ok" : "degraded", db: ok ? "up" : "down", ts: now },
+    { status: ok ? "ok" : "degraded", db: ok ? "up" : "down", updat_sq: "1", ts: now },
     { status: ok ? 200 : 503 },
   );
 }
