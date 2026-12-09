@@ -49,7 +49,7 @@ export async function GET(request: Request) {
   lastDeepCheck = { at: now, ok };
 
   return NextResponse.json(
-    { status: ok ? "ok" : "degraded", db: ok ? "up" : "down", ts: now, ischanged: true },
+    { status: ok ? "ok" : "degraded", ts: now },
     { status: ok ? 200 : 503 },
   );
 }
