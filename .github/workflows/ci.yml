@@ -35,6 +35,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # Belt-and-braces: postinstall already runs `prisma generate`, but the
+      # generated client (src/generated/prisma, gitignored) must exist before
+      # typecheck/tests import it - a skipped install script must not break CI.
+      - name: Generate Prisma client
+        run: pnpm exec prisma generate
+
       - name: Lint
         run: pnpm exec eslint .
 

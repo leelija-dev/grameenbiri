@@ -6,6 +6,7 @@
     "dev": "next dev",
     "build": "node -e \"console.log('DB_URL at build:', !!process.env.DATABASE_URL)\" && prisma generate && next build --webpack",
     "start": "next start",
+    "postinstall": "prisma generate",
     "lint": "eslint",
     "test": "vitest run",
     "test:watch": "vitest",
