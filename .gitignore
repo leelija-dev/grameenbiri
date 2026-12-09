@@ -18,6 +18,7 @@ coverage/
 .env
 .env.*
 !.env.example
+prod.env
 
 # Python (future tooling)
 __pycache__/
