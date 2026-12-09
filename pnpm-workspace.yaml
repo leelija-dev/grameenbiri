@@ -19,6 +19,10 @@ allowBuilds:
 # - glob (MODERATE) is deliberately NOT overridden: it sits behind
 #   archiver/rimraf whose v7 API glob@14 does not share, and exceljs's
 #   writeBuffer path never reaches it. Accepted risk - see docs/deployment.md.
+# - unzipper: HIGH (Zip Slip arbitrary file write, GHSA-2756-j7rr-9464) via
+#   exceljs -> unzipper ^0.10.11, a range with no patched release (fix is
+#   >=0.12.4). exceljs only uses Open/Parse, which 0.12 keeps.
 overrides:
   effect: ^3.22.1
   uuid: ^11.1.1
+  unzipper: ^0.12.4
