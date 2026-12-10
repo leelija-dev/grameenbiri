@@ -17,6 +17,10 @@ import { NextResponse } from "next/server";
  * connection pool and take the app down while trying to prove it is up. The
  * cache window is far shorter than UptimeRobot's 5-minute interval, so
  * monitoring still sees fresh data.
+ *
+ * `updat_sq` is the deep-probe payload marker: both the fresh and the
+ * throttled path must return the same value ("2") so a cached response is
+ * indistinguishable from a real probe. Bump it only in step with the tests.
  */
 const DEEP_MIN_INTERVAL_MS = 10_000;
 
