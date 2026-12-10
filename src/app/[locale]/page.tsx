@@ -1,17 +1,14 @@
-import { getTranslations, setRequestLocale } from "next-intl/server";
+import { redirect } from "@/i18n/navigation";
 
+/**
+ * Root path = the PWA start URL, and what a bookmarked `/` resolves to.
+ *
+ * The proxy has already bounced signed-out visitors to /login, so anyone who
+ * reaches this component is authenticated: send them into the app instead of
+ * the old P0 scaffold placeholder (which was hardcoded English on a
+ * bilingual product).
+ */
 export default async function HomePage({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
-  setRequestLocale(locale);
-  const t = await getTranslations("Auth");
-
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8">
-      <h1 className="text-3xl font-semibold tracking-tight">Grameen Biri</h1>
-      <p className="text-muted-foreground">{t("heroTagline")}</p>
-      <p className="text-sm text-muted-foreground">
-        P0 scaffold — login and dashboards arrive with P1.
-      </p>
-    </div>
-  );
+  return redirect({ href: "/dashboard", locale });
 }

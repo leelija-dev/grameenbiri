@@ -1,6 +1,7 @@
 "use client";
 
 import { cn } from "cn";
+import { useTranslations } from "next-intl";
 import { LogOutIcon } from "lucide-react";
 
 import { Avatar, AvatarFallback } from "../ui/avatar";
@@ -42,6 +43,7 @@ function UserCard({
   showThemeToggle = false,
   className,
 }: UserCardProps) {
+  const t = useTranslations("Chrome");
   const initials = initialsOf(user.name);
 
   if (collapsed) {
@@ -74,7 +76,7 @@ function UserCard({
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={() => void signOut(new FormData())}>
               <LogOutIcon aria-hidden="true" />
-              <span>Sign out</span>
+              <span>{t("signOut")}</span>
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -94,7 +96,7 @@ function UserCard({
       {showThemeToggle ? <ThemeToggle /> : null}
       {/* A real form keeps sign-out working without JavaScript. */}
       <form action={signOut}>
-        <Button type="submit" variant="ghost" size="icon-sm" aria-label="Sign out">
+        <Button type="submit" variant="ghost" size="icon-sm" aria-label={t("signOut")}>
           <LogOutIcon aria-hidden="true" />
         </Button>
       </form>
