@@ -35,7 +35,7 @@ export async function GET(request: Request) {
       {
         status: lastDeepCheck.ok ? "ok" : "degraded",
         db: lastDeepCheck.ok ? "up" : "down",
-        updat_sq: "1",
+        updat_sq: "2",
         cached: true,
         ts: now,
       },
