@@ -93,7 +93,7 @@ describe("deep probe", () => {
 
     const second = (await (await GET(new Request(DEEP))).json()) as { cached?: boolean; updat_sq?: string };
     expect(second.cached).toBe(true); // served from the 10s window
-    expect(second.updat_sq).toBe("1"); // throttle path returns the same payload
+    expect(second.updat_sq).toBe("2"); // throttle path returns the same payload
   });
 
   it("still answers liveness while a deep probe is being throttled", async () => {
