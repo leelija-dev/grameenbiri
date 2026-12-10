@@ -165,6 +165,36 @@ export async function listItems(opts: { includeInactive?: boolean } = {}) {
   });
 }
 
+/** Active, non-deleted items. Used to tell "no items" from "no warehouse". */
+export async function countActiveItems(): Promise<number> {
+  return prisma.stockItem.count({ where: { deletedAt: null, isActive: true } });
+}
+
+/**
+ * Items at/below their reorder level (dashboard KPI).
+ *
+ * An item is LOW when its SMALLEST warehouse balance is at or below the
+ * level - the same rule as the per-row badge on /stock and in the exports,
+ * counted once per item instead of once per item x warehouse row.
+ *
+ * An item with NO balance row yet counts as stock 0: a brand-new item with a
+ * reorder level is low stock until its first movement, which is what
+ * listBalances() already shows on the page (0-filled matrix).
+ */
+export async function countLowStockItems(): Promise<number> {
+  const rows = await prisma.$queryRaw<[{ c: bigint }]>`
+    SELECT COUNT(*) AS c
+    FROM StockItem si
+    WHERE si.reorderLevel IS NOT NULL
+      AND si.deletedAt IS NULL
+      AND si.isActive = 1
+      AND COALESCE(
+        (SELECT MIN(sb.quantity) FROM StockBalance sb WHERE sb.stockItemId = si.id),
+        0
+      ) <= si.reorderLevel`;
+  return Number(rows[0]?.c ?? 0);
+}
+
 export async function getRateHistory(stockItemId: string) {
   return prisma.stockItemRate.findMany({
     where: { stockItemId },

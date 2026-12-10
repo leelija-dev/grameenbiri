@@ -1,7 +1,15 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { prisma } from "@/lib/db";
-import { ItemError, createItem, getRateHistory, listItems, updateItem } from "@/server/stock/items";
+import {
+  ItemError,
+  countActiveItems,
+  countLowStockItems,
+  createItem,
+  getRateHistory,
+  listItems,
+  updateItem,
+} from "@/server/stock/items";
 
 import { FIX, UOM, seedFixtures } from "../../../test/service-fixtures";
 
@@ -19,13 +27,17 @@ beforeAll(seedFixtures);
 beforeEach(async () => {
   // Test items carry no append-only references (no movements are created
   // here), so they can be cleared between tests. FIX.itemId cannot - see
-  // test/service-fixtures.ts.
+  // test/service-fixtures.ts. Balances go first: StockBalance restricts the
+  // item delete, and the low-stock tests write balance rows directly (a
+  // movement would be append-only and leave the item undeletable).
+  await prisma.stockBalance.deleteMany({ where: { stockItem: { code: { startsWith: PREFIX } } } });
   await prisma.stockItem.deleteMany({ where: { code: { startsWith: PREFIX } } });
 });
 
 // Also after the last test: a leftover raw with a rate is picked up by
 // footerMaterials' fallback in a LATER suite and changes its material count.
 afterAll(async () => {
+  await prisma.stockBalance.deleteMany({ where: { stockItem: { code: { startsWith: PREFIX } } } });
   await prisma.stockItem.deleteMany({ where: { code: { startsWith: PREFIX } } });
 });
 
@@ -202,5 +214,73 @@ describe("getRateHistory", () => {
 
   it("returns nothing for an item with no history", async () => {
     expect(await getRateHistory("no-such-item")).toEqual([]);
+  });
+});
+
+describe("countActiveItems", () => {
+  it("counts active items and ignores deactivated ones", async () => {
+    const before = await countActiveItems();
+    const created = await createItem(item());
+    expect(await countActiveItems()).toBe(before + 1);
+
+    await updateItem({ id: created.id, isActive: false });
+    expect(await countActiveItems()).toBe(before);
+  });
+});
+
+/**
+ * The dashboard's "Items at/below reorder level" KPI. The point of these
+ * cases is the one a JOIN gets wrong: an item that has never had a balance
+ * row is stock 0, not stock that doesn't exist.
+ */
+describe("countLowStockItems", () => {
+  it("counts a new item with a reorder level and no balance row yet", async () => {
+    const before = await countLowStockItems();
+    await createItem(item({ reorderLevel: 100 }));
+    expect(await countLowStockItems()).toBe(before + 1);
+  });
+
+  it("ignores an item without a reorder level", async () => {
+    const before = await countLowStockItems();
+    await createItem(item());
+    expect(await countLowStockItems()).toBe(before);
+  });
+
+  it("drops the item once its balance rises above the level", async () => {
+    const before = await countLowStockItems();
+    const created = await createItem(item({ reorderLevel: 100 }));
+    expect(await countLowStockItems()).toBe(before + 1);
+
+    await prisma.stockBalance.create({
+      data: { stockItemId: created.id, warehouseId: FIX.warehouseId, quantity: 500 },
+    });
+    expect(await countLowStockItems()).toBe(before);
+  });
+
+  it("keeps the item while its balance sits exactly at the level", async () => {
+    const before = await countLowStockItems();
+    const created = await createItem(item({ reorderLevel: 100 }));
+    await prisma.stockBalance.create({
+      data: { stockItemId: created.id, warehouseId: FIX.warehouseId, quantity: 100 },
+    });
+    expect(await countLowStockItems()).toBe(before + 1);
+  });
+
+  it("ignores an item that has been deactivated", async () => {
+    const before = await countLowStockItems();
+    const created = await createItem(item({ reorderLevel: 100 }));
+    expect(await countLowStockItems()).toBe(before + 1);
+
+    await updateItem({ id: created.id, isActive: false });
+    expect(await countLowStockItems()).toBe(before);
+  });
+
+  it("ignores an item that has been soft-deleted", async () => {
+    const before = await countLowStockItems();
+    const created = await createItem(item({ reorderLevel: 100 }));
+    expect(await countLowStockItems()).toBe(before + 1);
+
+    await prisma.stockItem.update({ where: { id: created.id }, data: { deletedAt: new Date() } });
+    expect(await countLowStockItems()).toBe(before);
   });
 });

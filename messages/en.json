@@ -231,6 +231,8 @@
     "kindPackaging": "Packaging material",
     "lowStock": "Low stock",
     "noBalances": "No items yet - create items first.",
+    "noWarehouse": "No active warehouse yet - create one to track balances.",
+    "noWarehouseAction": "Create warehouse",
     "itemsTitle": "Items",
     "itemsSubtitle": "Stock items, their base unit and consumption rate.",
     "createItem": "Create item",

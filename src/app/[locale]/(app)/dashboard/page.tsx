@@ -5,6 +5,7 @@ import { getTranslations } from "next-intl/server";
 import { prisma } from "@/lib/db";
 import { auth } from "@/lib/auth";
 import { getEffectivePermissions } from "@/lib/permissions";
+import { countLowStockItems } from "@/server/stock/items";
 import { Link } from "@/i18n/navigation";
 import { Num } from "@/components/num";
 
@@ -18,18 +19,12 @@ export default async function DashboardPage() {
   const userId = session?.user?.id ?? "";
   if (!userId) redirect("/login");
 
-  const [perms, openWeeks, lowStock, weekNet, weekPic] = await Promise.all([
+  const [perms, openWeeks, low, weekNet, weekPic] = await Promise.all([
     getEffectivePermissions(userId),
     prisma.weeklyRecord.count({ where: { status: "open" } }),
-    // Low stock: balances at/below the item's reorder level.
-    prisma.$queryRaw<[{ c: bigint }]>`
-        SELECT COUNT(*) AS c
-        FROM StockBalance sb
-        JOIN StockItem si ON si.id = sb.stockItemId
-        WHERE si.reorderLevel IS NOT NULL
-          AND si.deletedAt IS NULL
-          AND si.isActive = 1
-          AND sb.quantity <= si.reorderLevel`,
+    // Low stock: items at/below their reorder level. Items with no balance
+    // row yet count as stock 0 - see countLowStockItems().
+    countLowStockItems(),
     // This week's production (net) across all books.
     (async () => {
       const now = new Date();
@@ -57,7 +52,6 @@ export default async function DashboardPage() {
   ]);
 
   const can = (code: string) => perms.has(code);
-  const low = Number(lowStock[0]?.c ?? 0);
 
   const cards = [
     { label: t("kpiOpenWeeks"), value: <Num value={openWeeks} />, href: can("register.read") ? "/registers" : null, danger: false },
