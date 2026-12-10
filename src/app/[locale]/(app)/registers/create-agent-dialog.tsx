@@ -40,7 +40,7 @@ export function CreateAgentDialog({ items }: { items: RawItem[] }) {
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="ag-phone">Phone</Label>
+              <Label htmlFor="ag-phone">{t("fieldPhone")}</Label>
               <Input id="ag-phone" name="phone" type="tel" autoComplete="off" />
             </div>
             <div className="flex flex-col gap-1.5">

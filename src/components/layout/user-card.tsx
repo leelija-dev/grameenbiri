@@ -56,7 +56,7 @@ function UserCard({
                 variant="ghost"
                 size="icon"
                 className="rounded-full"
-                aria-label={`${user.name} account menu`}
+                aria-label={t("accountMenu", { name: user.name })}
               />
             }
           >

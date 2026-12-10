@@ -101,7 +101,7 @@ export default async function RegistersPage({
             canAssign={canAssign}
             users={users}
             labels={{
-              open: "Open",
+              open: t("openRecord"),
               assign: t("fieldAssignTo"),
               unassigned: t("unassigned"),
               count: t("entriesCount"),
