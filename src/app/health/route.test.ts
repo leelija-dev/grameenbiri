@@ -63,7 +63,7 @@ describe("deep probe", () => {
     const res = await GET(new Request(DEEP));
     expect(res.status).toBe(200);
     const body = (await res.json()) as { status: string; db: string; updat_sq: string };
-    expect(body).toMatchObject({ status: "ok", db: "up", updat_sq: "1" });
+    expect(body).toMatchObject({ status: "ok", db: "up", updat_sq: "2" });
   });
 
   it("answers 503 when the database is unreachable", async () => {
@@ -73,7 +73,7 @@ describe("deep probe", () => {
     const res = await GET(new Request(DEEP));
     expect(res.status).toBe(503);
     const body = (await res.json()) as { status: string; db: string; updat_sq: string };
-    expect(body).toMatchObject({ status: "degraded", db: "down", updat_sq: "1" });
+    expect(body).toMatchObject({ status: "degraded", db: "down", updat_sq: "2" });
   });
 
   it("never leaks the driver error to an unauthenticated caller", async () => {
