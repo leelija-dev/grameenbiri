@@ -4,8 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build:prod": "prisma migrate deploy && prisma generate && next build --webpack",
-    "build": "prisma migrate deploy && prisma db seed && prisma generate && next build --webpack",
+    "build": "prisma migrate deploy && prisma generate && next build --webpack",
+    "build:seed": "prisma migrate deploy && prisma db seed && prisma generate && next build --webpack",
     "build:probe": "node -e \"console.log('DB_URL at build:', !!process.env.DATABASE_URL)\" && prisma generate && next build --webpack",
     "start": "next start",
     "postinstall": "prisma generate",
