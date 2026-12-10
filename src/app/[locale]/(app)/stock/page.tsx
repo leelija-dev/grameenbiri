@@ -1,8 +1,10 @@
-import { Badge } from "@/components";
+import { Badge, buttonVariants } from "@/components";
 import { requirePagePermission } from "@/lib/permissions";
 import { Num } from "@/components/num";
 import { getTranslations } from "next-intl/server";
 
+import { Link } from "@/i18n/navigation";
+import { countActiveItems } from "@/server/stock/items";
 import { listBalances } from "@/server/stock/movements";
 
 export const metadata = { robots: { index: false, follow: false } };
@@ -10,12 +12,20 @@ export const metadata = { robots: { index: false, follow: false } };
 /**
  * Stock balances (PLAN M3): item × warehouse matrix, low-stock rows
  * highlighted against the item's reorder level.
+ *
+ * The matrix needs at least one active warehouse to have rows at all, so the
+ * empty state distinguishes "no items" from "no warehouse" instead of always
+ * claiming there are no items.
  */
 export default async function StockBalancesPage() {
   await requirePagePermission("stock.read");
 
   const t = await getTranslations("Stock");
   const rows = await listBalances();
+  // The matrix is item x warehouse, so an empty table means either "no items"
+  // or "no warehouse to join against" - the two need different messages.
+  // Only worth the extra query when the table is actually empty.
+  const activeItems = rows.length === 0 ? await countActiveItems() : 0;
 
   const kindLabel = (kind: string) =>
     kind === "raw"
@@ -36,7 +46,16 @@ export default async function StockBalancesPage() {
       </div>
 
       {rows.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t("noBalances")}</p>
+        activeItems === 0 ? (
+          <p className="text-sm text-muted-foreground">{t("noBalances")}</p>
+        ) : (
+          <div className="flex flex-col items-start gap-3 rounded-2xl border border-border bg-card p-5">
+            <p className="text-sm text-muted-foreground">{t("noWarehouse")}</p>
+            <Link href="/stock/warehouses" className={buttonVariants()}>
+              {t("noWarehouseAction")}
+            </Link>
+          </div>
+        )
       ) : (
         <div className="overflow-x-auto rounded-2xl border border-border bg-card">
           <table className="w-full text-sm">
