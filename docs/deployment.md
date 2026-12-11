@@ -187,15 +187,29 @@ in [`tracking/STATUS.md`](../planning/tracking/STATUS.md).
 
 `pnpm audit` reports **1 moderate** that we deliberately do not override:
 
-- `glob <=14.0.5` via `exceljs → archiver/unzipper → rimraf`. It is only
-  reachable if a caller passes an ignore pattern containing `{}` alongside a
-  attacker-controlled `cwd`; our writer calls `writeBuffer()` and never
-  touches those paths. Forcing `glob@14` would break `archiver`/`rimraf`,
-  which still use the v7 callback API — a real breakage to fix a non-issue.
+- `glob <=14.0.5` (GHSA-c6wh-w8c3-cv3g / CVE-2026-144291, **Moderate**)
+  via `exceljs → archiver → archiver-utils`. Verified not exploitable here:
 
-`effect` (high) and `uuid` (moderate) **are** overridden in
-`pnpm-workspace.yaml`; Excel generation and `prisma validate`/`db seed` are
-verified after the bump.
+  1. **The vulnerable code is not in our version.** The bug lives in the v9+
+     `src/ignore.ts` (`escape(root, { windowsPathsNoEscape })`, the `Ignore`
+     class, `slashRoot`). None of those markers exist in `glob@7.2.3` — the
+     advisory's `<=14.0.5` range over-includes v7.
+  2. **It is unreachable.** Zero `glob` references in `src/`, `scripts/` or
+     `prisma/`; `archiver-utils` only exposes it through `.glob()` /
+     `.directory()`, which we never call — exceljs uses `writeBuffer()`.
+  3. **CI is unaffected.** `pnpm audit --prod --audit-level high` exits 0;
+     this is the single `moderate` the full audit reports.
+  4. **The suggested fix is wrong.** `archiver-utils` declares `^7.1.4` and
+     `^7.2.3`, so forcing 14 crosses a major and breaks `archiver`/`rimraf`
+     — Excel and PDF report generation — to fix a non-issue. And `14.0.6` is
+     itself already superseded by **GHSA-hp5p-9wvv-f553** (incomplete fix,
+     patched in `14.0.8`), so "upgrade to 14.0.6" would land on a version
+     that is still flagged.
+
+`effect` (high), `uuid` (moderate), `unzipper` (high), `mysql2` (critical)
+and `undici` (high) **are** overridden in `pnpm-workspace.yaml` — the last
+two parent-scoped, since each major needs its own patch release. Excel
+generation and `prisma validate`/`db seed` are verified after every bump.
 
 ---
 
