@@ -22,7 +22,16 @@ allowBuilds:
 # - unzipper: HIGH (Zip Slip arbitrary file write, GHSA-2756-j7rr-9464) via
 #   exceljs -> unzipper ^0.10.11, a range with no patched release (fix is
 #   >=0.12.4). exceljs only uses Open/Parse, which 0.12 keeps.
+# - mysql2: CRITICAL (SQL injection in query() on non-UTF-8 charsets,
+#   GHSA-jxvc-9hcf-fw42) - shipped by prisma@7.10.1 but never loaded: our
+#   source has zero mysql2 imports, queries go through @prisma/adapter-mariadb
+#   (the `mariadb` driver), the Prisma CLI build has no mysql2 reference, and
+#   the database is utf8mb4 which the advisory lists as a safe control.
+#   Overridden anyway so hPanel stops reporting a Critical on the client's
+#   security review, and so pnpm cannot start failing the CI audit gate if it
+#   adopts this advisory later. Verified with migrate deploy + db seed.
 overrides:
   effect: ^3.22.1
   uuid: ^11.1.1
   unzipper: ^0.12.4
+  mysql2: ^3.26.0
