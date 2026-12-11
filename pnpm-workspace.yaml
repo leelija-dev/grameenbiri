@@ -30,8 +30,24 @@ allowBuilds:
 #   Overridden anyway so hPanel stops reporting a Critical on the client's
 #   security review, and so pnpm cannot start failing the CI audit gate if it
 #   adopts this advisory later. Verified with migrate deploy + db seed.
+# - undici: HIGH x several (GHSA batch published 2026-12-04 - cache-driven DoS,
+#   cache poisoning via `//` redirect paths, TLS servername reuse on
+#   cross-origin redirects, EnvHttpProxyAgent dropping target TLS options,
+#   HTTP/2 reconnect DoS, dump/retry process exit). Two majors are present
+#   and each needs its OWN patch release, so these are parent-scoped: a bare
+#   `undici: ^8.14.1` would drag the production copy from 7.x to 8.x across
+#   @dotenvx/dotenvx (^7.11.0) and shadcn (^7.30.1). Neither copy is loaded -
+#   our source has zero undici/shadcn/dotenvx imports - and every one of
+#   these advisories needs a composed interceptor (cache/redirect/retry/dump)
+#   or ProxyAgent; the advisories state the default fetch() and request paths
+#   are unaffected. Overridden to clear the High findings from hPanel and to
+#   keep pnpm from failing the CI audit gate if it adopts them later.
 overrides:
   effect: ^3.22.1
   uuid: ^11.1.1
   unzipper: ^0.12.4
-  mysql2: ^3.26.0
+  mysql2: ^3.26.5
+  "jsdom>undici": ^8.14.1
+  "@dotenvx/dotenvx>undici": ^7.30.4
+  "shadcn>undici": ^7.30.4
+  "@shadcn/registry>undici": ^7.30.4
