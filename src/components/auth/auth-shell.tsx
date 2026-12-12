@@ -149,7 +149,16 @@ export async function AuthShell({
           <div className="mt-10 w-full">
             <div className="h-px w-full bg-border" />
             <div className="mt-6 text-center text-sm text-muted-foreground">
-              {footer ?? t("poweredBy")}
+              {footer ?? (
+                <a
+                  href="https://leelija.com/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline-offset-4 hover:text-foreground hover:underline"
+                >
+                  {t("poweredBy")}
+                </a>
+              )}
             </div>
           </div>
         </div>

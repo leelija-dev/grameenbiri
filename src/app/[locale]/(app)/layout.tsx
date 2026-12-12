@@ -20,8 +20,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     redirect("/login");
   }
 
-  const [t, perms] = await Promise.all([
+  const [t, authT, perms] = await Promise.all([
     getTranslations("Chrome"),
+    getTranslations("Auth"),
     getEffectivePermissions(session.user.id),
   ]);
 
@@ -36,6 +37,16 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       signOut={signOutAction}
       brandHref="/dashboard"
       language={<AppLanguageSwitcher />}
+      footerNote={
+        <a
+          href="https://leelija.com/"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline-offset-4 hover:text-foreground hover:underline"
+        >
+          {authT("poweredBy")}
+        </a>
+      }
     >
       {children}
     </AppShell>

@@ -29,7 +29,7 @@ export async function generateMetadata({
   const t = await getTranslations({ locale, namespace: "Auth" });
   return {
     title: { default: "Grameen Biri", template: "%s | Grameen Biri" },
-    description: t("poweredBy"),
+    description: t("metaDescription"),
   };
 }
 
