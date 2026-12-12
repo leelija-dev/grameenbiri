@@ -3,7 +3,7 @@ import "@testing-library/jest-dom/vitest";
 
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { BuildingIcon, UsersIcon } from "lucide-react";
+import { BoxesIcon, UsersIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -15,7 +15,7 @@ vi.mock("next/link", () => ({
 }));
 
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/admin/employees",
+  usePathname: () => "/registers",
   useRouter: () => ({ push: vi.fn() }),
 }));
 
@@ -35,13 +35,13 @@ beforeEach(() => {
 });
 
 const NAV: SidebarNavItem[] = [
-  { href: "/admin/employees", label: "Employees", icon: UsersIcon },
+  { href: "/registers", label: "Registers", icon: UsersIcon },
   {
-    label: "Company",
-    icon: BuildingIcon,
+    label: "Stock",
+    icon: BoxesIcon,
     children: [
-      { href: "/admin/company/profile", label: "Company Profile", icon: BuildingIcon },
-      { href: "/admin/company/branches", label: "Branches", icon: BuildingIcon },
+      { href: "/stock/items", label: "Items", icon: BoxesIcon },
+      { href: "/stock/warehouses", label: "Warehouses", icon: BoxesIcon },
     ],
   },
 ];
@@ -53,13 +53,13 @@ const NOTIFICATIONS = {
   items: [
     {
       id: "n1",
-      title: "Leave request approved",
-      body: "Your leave for next week was approved.",
+      title: "Stock balances report ready",
+      body: "Your stock balances report is ready to download.",
       createdAt: "2026-10-01T09:00:00.000Z",
       read: false,
     },
   ],
-  viewAllHref: "/employee/notifications",
+  viewAllHref: "/reports",
   onMarkAllRead: async () => {},
 };
 
@@ -83,8 +83,8 @@ describe("AppShell", () => {
     const sidebar = screen.getByRole("complementary");
 
     expect(within(sidebar).getByText("Grameen Biri")).toBeInTheDocument();
-    expect(within(sidebar).getByRole("link", { name: "Employees" })).toBeInTheDocument();
-    expect(within(sidebar).getByRole("button", { name: /company/i })).toBeInTheDocument();
+    expect(within(sidebar).getByRole("link", { name: "Registers" })).toBeInTheDocument();
+    expect(within(sidebar).getByRole("button", { name: /stock/i })).toBeInTheDocument();
     expect(screen.getByPlaceholderText(/search units/i)).toBeInTheDocument();
     // Name + role appear in the sidebar footer and the header user menu.
     expect(screen.getAllByText(USER.name).length).toBeGreaterThan(0);
@@ -108,7 +108,7 @@ describe("AppShell", () => {
 
     expect(input).toHaveFocus();
     expect(screen.getByRole("listbox")).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: /employees/i })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /registers/i })).toBeInTheDocument();
   });
 
   it("reveals nested destinations when a group is expanded", async () => {
@@ -116,12 +116,12 @@ describe("AppShell", () => {
     render(<Shell />);
     const sidebar = screen.getByRole("complementary");
 
-    expect(within(sidebar).queryByText("Company Profile")).not.toBeInTheDocument();
+    expect(within(sidebar).queryByText("Items")).not.toBeInTheDocument();
 
-    await user.click(within(sidebar).getByRole("button", { name: /company/i }));
+    await user.click(within(sidebar).getByRole("button", { name: /stock/i }));
 
-    expect(within(sidebar).getByRole("link", { name: "Company Profile" })).toBeInTheDocument();
-    expect(within(sidebar).getByRole("link", { name: "Branches" })).toBeInTheDocument();
+    expect(within(sidebar).getByRole("link", { name: "Items" })).toBeInTheDocument();
+    expect(within(sidebar).getByRole("link", { name: "Warehouses" })).toBeInTheDocument();
   });
 
   it("collapses to the icon rail and back", async () => {
@@ -134,7 +134,7 @@ describe("AppShell", () => {
     // Compact mode drops the wordmark and exposes the expand control.
     expect(within(sidebar).queryByText("Grameen Biri")).not.toBeInTheDocument();
     expect(within(sidebar).getByRole("button", { name: "Expand sidebar" })).toBeInTheDocument();
-    expect(within(sidebar).getByRole("link", { name: "Employees" })).toBeInTheDocument();
+    expect(within(sidebar).getByRole("link", { name: "Registers" })).toBeInTheDocument();
   });
 
   it("opens the group flyout from the icon rail", async () => {
@@ -143,9 +143,9 @@ describe("AppShell", () => {
     const sidebar = screen.getByRole("complementary");
 
     await user.click(within(sidebar).getByRole("button", { name: "Collapse sidebar" }));
-    await user.click(within(sidebar).getByRole("button", { name: /company/i }));
+    await user.click(within(sidebar).getByRole("button", { name: /stock/i }));
 
-    expect(await screen.findByRole("menuitem", { name: /company profile/i })).toBeInTheDocument();
+    expect(await screen.findByRole("menuitem", { name: /items/i })).toBeInTheDocument();
   });
 
   it("opens the header account menu", async () => {
@@ -174,11 +174,11 @@ describe("AppShell", () => {
 
     await user.click(screen.getByRole("button", { name: /notifications/i }));
 
-    expect(await screen.findByText("Leave request approved")).toBeInTheDocument();
+    expect(await screen.findByText("Stock balances report ready")).toBeInTheDocument();
     expect(screen.getByText("Mark all read")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "View all" })).toHaveAttribute(
       "href",
-      "/employee/notifications",
+      "/reports",
     );
   });
 

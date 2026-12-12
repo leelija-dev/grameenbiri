@@ -19,7 +19,7 @@ import type { NavSearchItem } from "./nav-utils";
 type AppSearchProps = {
   items: NavSearchItem[];
   className?: string;
-  /** Override the default "Search employees..." placeholder (per-app copy). */
+  /** Override the default search placeholder (per-app copy). */
   placeholder?: string;
 };
 
@@ -28,7 +28,7 @@ const MAX_RESULTS = 8;
 /**
  * Header search — a jump-to palette over the navigation destinations.
  *
- * Entity search (employees, logs, devices) has no backend endpoint yet; when
+ * Entity search (registers, batches, payments) has no backend endpoint yet; when
  * one ships, swap the result source here without touching the header layout.
  */
 function AppSearch({ items, className, placeholder }: AppSearchProps) {

@@ -4,54 +4,54 @@ import { flattenNav, isGroupActive, isItemActive, tabBarEntries } from "./nav-ut
 import type { SidebarNavItem } from "./types";
 
 const NAV: SidebarNavItem[] = [
-  { href: "/admin/employees", label: "Employees" },
-  { href: "/admin", label: "Home", exact: true },
+  { href: "/registers", label: "Registers" },
+  { href: "/dashboard", label: "Home", exact: true },
   {
-    label: "Company",
+    label: "Stock",
     children: [
-      { href: "/admin/company/profile", label: "Company Profile" },
-      { href: "/admin/company/branches", label: "Branches" },
+      { href: "/stock/items", label: "Items" },
+      { href: "/stock/warehouses", label: "Warehouses" },
     ],
   },
 ];
 
 describe("isItemActive", () => {
   it("matches section prefixes but not sibling prefixes", () => {
-    expect(isItemActive("/admin/employees/42", NAV[0] as SidebarNavItem)).toBe(true);
-    expect(isItemActive("/admin/employees", NAV[0] as SidebarNavItem)).toBe(true);
-    expect(isItemActive("/admin/employees-archive", NAV[0] as SidebarNavItem)).toBe(false);
-    expect(isItemActive("/admin/payroll", NAV[0] as SidebarNavItem)).toBe(false);
+    expect(isItemActive("/registers/abc/def", NAV[0] as SidebarNavItem)).toBe(true);
+    expect(isItemActive("/registers", NAV[0] as SidebarNavItem)).toBe(true);
+    expect(isItemActive("/registers-archive", NAV[0] as SidebarNavItem)).toBe(false);
+    expect(isItemActive("/stock", NAV[0] as SidebarNavItem)).toBe(false);
   });
 
   it("honours the exact flag", () => {
-    expect(isItemActive("/admin", NAV[1] as SidebarNavItem)).toBe(true);
-    expect(isItemActive("/admin/employees", NAV[1] as SidebarNavItem)).toBe(false);
+    expect(isItemActive("/dashboard", NAV[1] as SidebarNavItem)).toBe(true);
+    expect(isItemActive("/registers", NAV[1] as SidebarNavItem)).toBe(false);
   });
 
   it("is false for href-less group headers", () => {
-    expect(isItemActive("/admin/company/profile", NAV[2] as SidebarNavItem)).toBe(false);
+    expect(isItemActive("/stock/items", NAV[2] as SidebarNavItem)).toBe(false);
   });
 });
 
 describe("isGroupActive", () => {
   it("is true when any child matches", () => {
-    expect(isGroupActive("/admin/company/branches", NAV[2] as SidebarNavItem)).toBe(true);
-    expect(isGroupActive("/admin/payroll", NAV[2] as SidebarNavItem)).toBe(false);
+    expect(isGroupActive("/stock/warehouses", NAV[2] as SidebarNavItem)).toBe(true);
+    expect(isGroupActive("/registers", NAV[2] as SidebarNavItem)).toBe(false);
   });
 });
 
 describe("flattenNav", () => {
   it("flattens groups depth-first with a section label", () => {
     expect(flattenNav(NAV)).toEqual([
-      { href: "/admin/employees", label: "Employees", icon: undefined },
-      { href: "/admin", label: "Home", icon: undefined },
+      { href: "/registers", label: "Registers", icon: undefined },
+      { href: "/dashboard", label: "Home", icon: undefined },
       {
-        href: "/admin/company/profile",
-        label: "Company Profile",
+        href: "/stock/items",
+        label: "Items",
         icon: undefined,
-        section: "Company",
+        section: "Stock",
       },
-      { href: "/admin/company/branches", label: "Branches", icon: undefined, section: "Company" },
+      { href: "/stock/warehouses", label: "Warehouses", icon: undefined, section: "Stock" },
     ]);
   });
 
@@ -78,7 +78,7 @@ describe("tabBarEntries", () => {
   });
 
   it("never shows groups as tabs", () => {
-    const { tabs, hasMore } = tabBarEntries([{ label: "Company", children: flat(2) }, ...flat(3)]);
+    const { tabs, hasMore } = tabBarEntries([{ label: "Stock", children: flat(2) }, ...flat(3)]);
     expect(hasMore).toBe(true);
     expect(tabs).toHaveLength(3);
   });
