@@ -6,6 +6,13 @@ type DayRow = { iso: string; label: string; net: number | null; scrap: number | 
 /**
  * The sheet's 7 day rows (PLAN M5). Server form: values prefilled from the
  * DB; rows submitted with 0/0 delete their saved entry (draft phase only).
+ *
+ * Responsive rather than dual-rendered: this is a FORM, so rendering a second
+ * copy of the inputs for mobile would duplicate every `name`/`aria-label` and
+ * submit whichever copy `formData.get()` happens to read first. Instead the
+ * same `<table>` flips to a stacked card-per-day layout below `md` — thead
+ * hidden, each row a block, each cell a label/value pair. One set of inputs,
+ * so the Playwright selectors and the server action are untouched.
  */
 export function DailyEntriesForm({
   recordId,
@@ -24,8 +31,8 @@ export function DailyEntriesForm({
     <form action={saveEntriesAction} className="overflow-x-auto px-5 py-4">
       <input type="hidden" name="recordId" value={recordId} />
       <input type="hidden" name="bookId" value={bookId} />
-      <table className="w-full min-w-[480px] text-sm">
-        <thead>
+      <table className="w-full text-sm md:min-w-[480px]">
+        <thead className="hidden md:table-header-group">
           <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
             <th className="py-2 pr-3">{labels.date}</th>
             <th className="py-2 pr-3 text-right">{labels.net}</th>
@@ -35,12 +42,21 @@ export function DailyEntriesForm({
         </thead>
         <tbody>
           {days.map((d) => (
-            <tr key={d.iso} className="border-b border-border/40 last:border-0">
-              <td className="py-2 pr-3">
-                <input type="hidden" name="date" value={d.iso} />
+            <tr
+              key={d.iso}
+              className="block border-b border-border/40 py-1.5 last:border-0 md:table-row md:border-b md:py-0"
+            >
+              <td className="flex items-center justify-between gap-3 py-1 text-left md:table-cell md:py-2 md:pr-3 md:text-right">
+                <span className="text-xs font-medium text-muted-foreground md:hidden">
+                  {labels.date}
+                </span>
                 <span className="whitespace-nowrap text-muted-foreground">{d.label}</span>
+                <input type="hidden" name="date" value={d.iso} />
               </td>
-              <td className="py-2 pr-3 text-right">
+              <td className="flex items-center justify-between gap-3 py-1 text-left md:table-cell md:py-2 md:pr-3 md:text-right">
+                <span className="text-xs font-medium text-muted-foreground md:hidden">
+                  {labels.net}
+                </span>
                 <input
                   name="net"
                   type="text" inputMode="decimal"
@@ -49,10 +65,13 @@ export function DailyEntriesForm({
                   defaultValue={d.net ?? ""}
                   disabled={!canEdit}
                   aria-label={`${labels.net} ${d.iso}`}
-                  className="h-9 w-28 rounded-md border border-input bg-background px-2 text-right font-mono disabled:opacity-60"
+                  className="h-9 w-28 shrink-0 rounded-md border border-input bg-background px-2 text-right font-mono disabled:opacity-60"
                 />
               </td>
-              <td className="py-2 pr-3 text-right">
+              <td className="flex items-center justify-between gap-3 py-1 text-left md:table-cell md:py-2 md:pr-3 md:text-right">
+                <span className="text-xs font-medium text-muted-foreground md:hidden">
+                  {labels.scrap}
+                </span>
                 <input
                   name="scrap"
                   type="text" inputMode="decimal"
@@ -61,10 +80,13 @@ export function DailyEntriesForm({
                   defaultValue={d.scrap ?? ""}
                   disabled={!canEdit}
                   aria-label={`${labels.scrap} ${d.iso}`}
-                  className="h-9 w-28 rounded-md border border-input bg-background px-2 text-right font-mono disabled:opacity-60"
+                  className="h-9 w-28 shrink-0 rounded-md border border-input bg-background px-2 text-right font-mono disabled:opacity-60"
                 />
               </td>
-              <td className="py-2 text-right font-mono">
+              <td className="flex items-center justify-between gap-3 py-1 text-left font-mono md:table-cell md:py-2 md:text-right">
+                <span className="text-xs font-medium text-muted-foreground md:hidden">
+                  {labels.total}
+                </span>
                 {d.total !== null ? <Num value={d.total} /> : "—"}
               </td>
             </tr>

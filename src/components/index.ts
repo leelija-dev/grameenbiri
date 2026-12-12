@@ -16,6 +16,7 @@ export * from "./layout/app-sidebar";
 export * from "./layout/empty-state";
 export * from "./layout/language-switcher";
 export * from "./layout/loading-state";
+export * from "./layout/mobile-card";
 export * from "./layout/mobile-nav";
 export * from "./layout/nav-brand";
 export * from "./layout/nav-utils";

@@ -1,4 +1,5 @@
 import { getTranslations } from "next-intl/server";
+import { MobileCard } from "@/components";
 import { Num } from "@/components/num";
 
 import { auth } from "@/lib/auth";
@@ -27,6 +28,22 @@ export default async function PackagingPage({
 
   const entries = await listPackagingEntries(90);
 
+  /** Edit-dialog payload, built once so the table row and the mobile card
+      can never drift apart. */
+  const dialogEntry = (e: (typeof entries)[number]) => ({
+    id: e.id,
+    entryDate: e.entryDate.toISOString().slice(0, 10),
+    bindu: String(Number(e.bindu)),
+    gram: String(Number(e.gram)),
+    filter: String(Number(e.filter)),
+    other: String(Number(e.other)),
+    bag: String(Number(e.bag)),
+    work: String(Number(e.work)),
+    payDate: e.payDate ? e.payDate.toISOString().slice(0, 10) : null,
+    payAmount: String(Number(e.payAmount)),
+    remarks: e.remarks,
+  });
+
   const msgText =
     msg === "created" ? t("entryCreated") : msg === "corrected" ? t("entryCorrected") : null;
   const errText = err === "date" ? t("errDate") : err === "qty" ? t("errQty") : null;
@@ -50,7 +67,7 @@ export default async function PackagingPage({
         </div>
       ) : null}
 
-      <div className="overflow-x-auto rounded-2xl border border-border bg-card">
+      <div className="hidden overflow-x-auto rounded-2xl border border-border bg-card md:block">
         <table className="w-full min-w-[1000px] text-sm">
           <thead>
             <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
@@ -92,31 +109,46 @@ export default async function PackagingPage({
                 </td>
                 {canCorrect ? (
                   <td className="px-3 py-2.5 text-right">
-                    <PackagingDialog
-                      entry={{
-                        id: e.id,
-                        entryDate: e.entryDate.toISOString().slice(0, 10),
-                        bindu: String(Number(e.bindu)),
-                        gram: String(Number(e.gram)),
-                        filter: String(Number(e.filter)),
-                        other: String(Number(e.other)),
-                        bag: String(Number(e.bag)),
-                        work: String(Number(e.work)),
-                        payDate: e.payDate ? e.payDate.toISOString().slice(0, 10) : null,
-                        payAmount: String(Number(e.payAmount)),
-                        remarks: e.remarks,
-                      }}
-                    />
+                    <PackagingDialog entry={dialogEntry(e)} />
                   </td>
                 ) : null}
               </tr>
             ))}
           </tbody>
         </table>
-        {entries.length === 0 ? (
-          <p className="px-4 py-6 text-sm text-muted-foreground">{t("noEntries")}</p>
-        ) : null}
       </div>
+
+      {entries.length === 0 ? (
+        <p className="rounded-2xl border border-border bg-card px-4 py-6 text-sm text-muted-foreground">
+          {t("noEntries")}
+        </p>
+      ) : (
+        <ul className="flex flex-col gap-3 md:hidden">
+          {entries.map((e) => (
+            <MobileCard
+              key={e.id}
+              title={e.entryDate.toISOString().slice(0, 10)}
+              fields={[
+                { label: t("colBindu"), value: <Num value={Number(e.bindu)} /> },
+                { label: t("colGram"), value: <Num value={Number(e.gram)} /> },
+                { label: t("colFilter"), value: <Num value={Number(e.filter)} /> },
+                { label: t("colOther"), value: <Num value={Number(e.other)} /> },
+                { label: t("colTotalPic"), value: <Num value={Number(e.totalPic)} /> },
+                { label: t("colBag"), value: <Num value={Number(e.bag)} /> },
+                { label: t("colWork"), value: <>৳<Num value={Number(e.work)} /></> },
+                {
+                  label: t("colPayDate"),
+                  value: e.payDate ? e.payDate.toISOString().slice(0, 10) : "—",
+                },
+                { label: t("colPay"), value: <>৳<Num value={Number(e.payAmount)} /></> },
+                { label: t("colBalance"), value: <>৳<Num value={Number(e.balance)} /></> },
+                { label: t("colRemarks"), value: e.remarks ?? "—", full: true },
+              ]}
+              actions={canCorrect ? <PackagingDialog entry={dialogEntry(e)} /> : undefined}
+            />
+          ))}
+        </ul>
+      )}
 
       {entries.length > 0 ? (
         <p className="text-xs text-muted-foreground">

@@ -1,4 +1,4 @@
-import { Badge, buttonVariants } from "@/components";
+import { Badge, buttonVariants, MobileCard } from "@/components";
 import { requirePagePermission } from "@/lib/permissions";
 import { Num } from "@/components/num";
 import { getTranslations } from "next-intl/server";
@@ -57,7 +57,8 @@ export default async function StockBalancesPage() {
           </div>
         )
       ) : (
-        <div className="overflow-x-auto rounded-2xl border border-border bg-card">
+        <>
+        <div className="hidden overflow-x-auto rounded-2xl border border-border bg-card md:block">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
@@ -99,6 +100,44 @@ export default async function StockBalancesPage() {
             </tbody>
           </table>
         </div>
+        <ul className="flex flex-col gap-3 md:hidden">
+          {rows.map((r) => {
+            const low = r.reorderLevel !== null && r.quantity <= r.reorderLevel;
+            return (
+              <MobileCard
+                key={`${r.stockItemId}>${r.warehouseId}`}
+                title={r.itemNameEn}
+                meta={<span className="font-mono">{r.itemCode}</span>}
+                badge={low ? <Badge variant="destructive">{t("lowStock")}</Badge> : undefined}
+                fields={[
+                  {
+                    label: t("colQuantity"),
+                    value: (
+                      <>
+                        <span className={low ? "font-semibold text-destructive" : ""}>
+                          <Num value={r.quantity} />
+                        </span>{" "}
+                        <span className="text-xs font-normal text-muted-foreground">
+                          {r.uomCode}
+                        </span>
+                      </>
+                    ),
+                  },
+                  {
+                    label: t("colWarehouse"),
+                    value: <span className="font-mono">{r.warehouseCode}</span>,
+                  },
+                  { label: t("colKind"), value: kindLabel(r.kind) },
+                  {
+                    label: t("colReorder"),
+                    value: r.reorderLevel !== null ? <Num value={r.reorderLevel} /> : "—",
+                  },
+                ]}
+              />
+            );
+          })}
+        </ul>
+        </>
       )}
     </div>
   );

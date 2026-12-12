@@ -100,8 +100,10 @@ function MobileTabBar({ items, onOpenMore }: MobileTabBarProps) {
             href={item.href ?? "#"}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "flex min-w-0 flex-1 flex-col items-center gap-0.5 px-1 py-2 text-[10px] font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-              active ? "text-primary-emphasis" : "text-muted-foreground hover:text-foreground",
+              "flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-lg px-1 py-2 text-[10px] font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+              active
+                ? "bg-primary text-primary-foreground"
+                : "text-muted-foreground hover:text-foreground",
             )}
           >
             {Icon ? <Icon className="size-5" aria-hidden="true" /> : null}

@@ -21,10 +21,13 @@ test("a packaging entry computes Total Pic and the running Balance", async ({ pa
   await dialog.getByRole("button", { name: "নতুন প্যাকেজিং এন্ট্রি" }).click();
   await expect(page.getByText("এন্ট্রি সেভ হয়েছে।")).toBeVisible();
 
-  const row = page.locator("tbody tr", { hasText: "2026-11-01" });
+  // Below md the row renders as a card, so assert on the values as text
+  // rather than by cell index - a card has no `td` to index into.
+  const row = page
+    .locator("tbody tr:visible, li:visible")
+    .filter({ hasText: "2026-11-01" });
   await expect(row).toBeVisible();
-  const cells = row.locator("td");
-  await expect(cells.nth(0)).toHaveText("2026-11-01");
-  await expect(cells.nth(5)).toHaveText("৪০"); // 10 + 20 + 5 + 5 (bag excluded)
-  await expect(cells.nth(10)).toHaveText("৳৩০০"); // 0 + 500 − 200
+  await expect(row).toContainText("2026-11-01");
+  await expect(row).toContainText("৪০"); // 10 + 20 + 5 + 5 (bag excluded)
+  await expect(row).toContainText("৳৩০০"); // 0 + 500 − 200
 });

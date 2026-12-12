@@ -35,8 +35,14 @@ const LINK_CLASSES =
   "flex items-center gap-3 rounded-lg px-3 text-sm font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50";
 
 function linkTone(active: boolean): string {
+  // Solid brand pill rather than the old bg-primary/15 + text-primary-emphasis
+  // tint. White on --color-primary measures ~6:1 (oklch L .546 -> Y ~.125),
+  // comfortably above WCAG AA at 14px - the tokens.css warning about `primary`
+  // failing AA is about blue TEXT on a pale pill, a different pairing.
+  // One function covers the expanded sidebar, the collapsed icon rail, the
+  // CollapsedGroup flyout trigger and the mobile drawer (all reuse it).
   return active
-    ? "bg-primary/15 text-primary-emphasis"
+    ? "bg-primary text-primary-foreground"
     : "text-muted-foreground hover:bg-muted hover:text-foreground";
 }
 
