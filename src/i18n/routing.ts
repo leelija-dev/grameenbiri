@@ -20,6 +20,20 @@ export const routing = defineRouting({
    * English is reached only by an explicit `/en/...` URL or the picker.
    */
   localeDetection: false,
+  /**
+   * No `NEXT_LOCALE` cookie.
+   *
+   * With `localeDetection: false` above, `resolveLocale` never READS this
+   * cookie (both Prio 2 and Prio 3 are gated on the flag), so writing it
+   * buys nothing - but `syncCookie` still calls
+   * `getAcceptLanguageLocale()` to decide whether to set it, and that call
+   * is NOT gated. It is the one remaining path into
+   * `@formatjs/intl-localematcher`'s O(n^2) accept-language matching, which
+   * a long `Accept-Language` header turns into a cheap DoS (fixed upstream
+   * in next-intl 4.16.3 / intl-localematcher 0.10). Disabling the cookie
+   * removes the call site outright.
+   */
+  localeCookie: false,
 });
 
 /** Endonyms - each language in its own script; never translated. */
