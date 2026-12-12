@@ -1,4 +1,4 @@
-import { Badge } from "@/components";
+import { Badge, MobileCard } from "@/components";
 import { Num } from "@/components/num";
 import { getTranslations } from "next-intl/server";
 import { redirect } from "next/navigation";
@@ -290,7 +290,8 @@ export default async function AgentDetailPage({
         {settlements.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t("noSettlements")}</p>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
@@ -318,6 +319,22 @@ export default async function AgentDetailPage({
               </tbody>
             </table>
           </div>
+          <ul className="flex flex-col gap-3 md:hidden">
+            {settlements.map((s) => (
+              <MobileCard
+                key={s.id}
+                title={<span className="font-mono">{s.periodStart.toISOString().slice(0, 10)}</span>}
+                fields={[
+                  { label: t("colExpected"), value: <Num value={Number(s.expectedBiri)} /> },
+                  { label: t("colActual"), value: <Num value={Number(s.actualBiri)} /> },
+                  { label: t("colCarry"), value: <Num value={Number(s.carryOutShortfall)} /> },
+                  { label: t("settlementHapta"), value: <>৳<Num value={Number(s.amount)} /></> },
+                  { label: t("settlementDues"), value: <>৳<Num value={Number(s.dues)} /></> },
+                ]}
+              />
+            ))}
+          </ul>
+          </>
         )}
       </section>
     </div>

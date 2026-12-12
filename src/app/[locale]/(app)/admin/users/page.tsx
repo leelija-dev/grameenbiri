@@ -1,4 +1,4 @@
-import { Badge, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components";
+import { Badge, MobileCard, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components";
 import { requirePagePermission } from "@/lib/permissions";
 import { getTranslations } from "next-intl/server";
 
@@ -52,6 +52,42 @@ export default async function AdminUsersPage({
     msg && msg in MESSAGE_KEYS ? t(MESSAGE_KEYS[msg as keyof typeof MESSAGE_KEYS]) : null;
   const error = err && err in ERROR_KEYS ? t(ERROR_KEYS[err as keyof typeof ERROR_KEYS]) : null;
 
+  /** Shared by the table row and the mobile card so the two cannot drift. */
+  const renderActions = (user: (typeof users)[number], isSelf: boolean) => (
+    <UserRowActions
+      user={{
+        id: user.id,
+        name: user.name,
+        isActive: user.isActive,
+        roleIds: user.roles.map((r) => r.roleId),
+        hasRegisterRead: user.permissionOverrides.some(
+          (o) => o.permission.code === "register.read" && o.granted,
+        ),
+        hasReportExport: user.permissionOverrides.some(
+          (o) => o.permission.code === "report.export" && o.granted,
+        ),
+      }}
+      roles={roles.map((r) => ({ id: r.id, nameEn: r.nameEn }))}
+      isSelf={isSelf}
+      labels={{
+        manageRoles: t("manageRoles"),
+        permissionToggles: t("permissionToggles"),
+        toggleRegisterRead: t("toggleRegisterRead"),
+        toggleReportExport: t("toggleReportExport"),
+        toggleHint: t("toggleHint"),
+        deactivate: t("deactivate"),
+        activate: t("activate"),
+        resetPassword: t("resetPassword"),
+        resetPasswordTitle: t("resetPasswordTitle"),
+        newPassword: t("newPassword"),
+        cancel: t("cancel"),
+        save: t("saveChanges"),
+        errorPasswordShort: t("errorPasswordShort"),
+        errorRolesRequired: t("errorRolesRequired"),
+      }}
+    />
+  );
+
   return (
     <div className="flex flex-1 flex-col gap-6 p-6 lg:p-8">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -73,7 +109,7 @@ export default async function AdminUsersPage({
         </div>
       ) : null}
 
-      <div className="overflow-x-auto rounded-2xl border border-border bg-card">
+      <div className="hidden overflow-x-auto rounded-2xl border border-border bg-card md:block">
         <Table>
           <TableHeader>
             <TableRow>
@@ -118,38 +154,7 @@ export default async function AdminUsersPage({
                     {user.lastLoginAt ? user.lastLoginAt.toLocaleString() : t("neverLoggedIn")}
                   </TableCell>
                   <TableCell className="text-right">
-                    <UserRowActions
-                      user={{
-                        id: user.id,
-                        name: user.name,
-                        isActive: user.isActive,
-                        roleIds: user.roles.map((r) => r.roleId),
-                        hasRegisterRead: user.permissionOverrides.some(
-                          (o) => o.permission.code === "register.read" && o.granted,
-                        ),
-                        hasReportExport: user.permissionOverrides.some(
-                          (o) => o.permission.code === "report.export" && o.granted,
-                        ),
-                      }}
-                      roles={roles.map((r) => ({ id: r.id, nameEn: r.nameEn }))}
-                      isSelf={isSelf}
-                      labels={{
-                        manageRoles: t("manageRoles"),
-                        permissionToggles: t("permissionToggles"),
-                        toggleRegisterRead: t("toggleRegisterRead"),
-                        toggleReportExport: t("toggleReportExport"),
-                        toggleHint: t("toggleHint"),
-                        deactivate: t("deactivate"),
-                        activate: t("activate"),
-                        resetPassword: t("resetPassword"),
-                        resetPasswordTitle: t("resetPasswordTitle"),
-                        newPassword: t("newPassword"),
-                        cancel: t("cancel"),
-                        save: t("saveChanges"),
-                        errorPasswordShort: t("errorPasswordShort"),
-                        errorRolesRequired: t("errorRolesRequired"),
-                      }}
-                    />
+                    {renderActions(user, isSelf)}
                   </TableCell>
                 </TableRow>
               );
@@ -157,6 +162,58 @@ export default async function AdminUsersPage({
           </TableBody>
         </Table>
       </div>
+
+      {users.length > 0 ? (
+        <ul className="flex flex-col gap-3 md:hidden">
+          {users.map((user) => {
+            const isSelf = user.id === session?.user?.id;
+            const contact = [user.email ?? "—", user.phone].filter(Boolean).join(" · ");
+            return (
+              <MobileCard
+                key={user.id}
+                title={
+                  <>
+                    {user.name}
+                    {isSelf ? (
+                      <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+                        {t("colUserSelf")}
+                      </span>
+                    ) : null}
+                  </>
+                }
+                meta={contact || undefined}
+                badge={
+                  <Badge variant={user.isActive ? "default" : "destructive"}>
+                    {user.isActive ? t("statusActive") : t("statusInactive")}
+                  </Badge>
+                }
+                fields={[
+                  {
+                    label: t("colRoles"),
+                    value: (
+                      <div className="flex flex-wrap gap-1.5">
+                        {user.roles.map((ur) => (
+                          <Badge key={ur.roleId} variant="secondary">
+                            {ur.role.nameEn}
+                          </Badge>
+                        ))}
+                      </div>
+                    ),
+                  },
+                  {
+                    label: t("colLastLogin"),
+                    value: user.lastLoginAt
+                      ? user.lastLoginAt.toLocaleString()
+                      : t("neverLoggedIn"),
+                  },
+                ]}
+                actions={renderActions(user, isSelf)}
+              />
+            );
+          })}
+        </ul>
+      ) : null}
+
       {users.length === 0 ? <p className="text-sm text-muted-foreground">{t("noUsers")}</p> : null}
     </div>
   );

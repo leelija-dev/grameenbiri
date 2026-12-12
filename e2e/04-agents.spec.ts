@@ -57,7 +57,12 @@ test("dispatch, record a return, then settle the closed week", async ({ page }) 
 
   // The history row's last cell is the DUE that was snapshotted: it must be
   // the same number the live statement showed.
-  const history = page.locator("table").last().locator("tbody tr").last();
-  const snapshotDue = (await history.locator("td").last().innerText()).trim();
-  expect(snapshotDue).toBe(dueBefore);
+  // `:visible` picks the table at md+ and the mobile card below it; the DUE
+  // is the last taka amount in either rendering, so compare against the
+  // statement tile rather than by cell index.
+  const history = page
+    .locator("tbody tr:visible, li:visible")
+    .filter({ hasText: "৳" })
+    .last();
+  await expect(history).toContainText(dueBefore);
 });

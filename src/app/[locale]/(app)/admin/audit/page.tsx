@@ -1,4 +1,4 @@
-import { Badge, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components";
+import { Badge, MobileCard, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components";
 import { requirePagePermission } from "@/lib/permissions";
 import { getTranslations } from "next-intl/server";
 
@@ -97,7 +97,7 @@ export default async function AdminAuditPage({
         </button>
       </form>
 
-      <div className="overflow-x-auto rounded-2xl border border-border bg-card">
+      <div className="hidden overflow-x-auto rounded-2xl border border-border bg-card md:block">
         <Table>
           <TableHeader>
             <TableRow>
@@ -131,6 +131,46 @@ export default async function AdminAuditPage({
           </TableBody>
         </Table>
       </div>
+
+      {entries.length > 0 ? (
+        <ul className="flex flex-col gap-3 md:hidden">
+          {entries.map((e) => (
+            <MobileCard
+              key={e.id}
+              title={e.account?.name ?? "—"}
+              meta={e.createdAt.toLocaleString()}
+              badge={
+                <Badge
+                  variant={
+                    e.action.includes("failed") || e.action.includes("locked")
+                      ? "destructive"
+                      : "secondary"
+                  }
+                >
+                  {e.action}
+                </Badge>
+              }
+              fields={[
+                { label: t("filterEntity"), value: e.entity },
+                {
+                  label: t("colIp"),
+                  value: <span className="font-mono">{e.ip ?? "—"}</span>,
+                },
+                {
+                  label: t("colDetail"),
+                  value: (
+                    <span className="break-all font-mono text-xs font-normal text-muted-foreground">
+                      {e.after ? JSON.stringify(e.after) : e.before ? JSON.stringify(e.before) : "—"}
+                    </span>
+                  ),
+                  full: true,
+                },
+              ]}
+            />
+          ))}
+        </ul>
+      ) : null}
+
       {entries.length === 0 ? <p className="text-sm text-muted-foreground">{t("noAudit")}</p> : null}
     </div>
   );

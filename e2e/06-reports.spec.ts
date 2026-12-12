@@ -13,10 +13,17 @@ test("queues a report and serves the generated file", async ({ page }) => {
   await expect(page.getByText("রিপোর্ট কিউতে")).toBeVisible();
 
   // The action drains the queue inline, so poll for the finished row.
-  const ready = page.getByText("প্রস্তুত", { exact: true });
-  await expect(ready).toBeVisible({ timeout: 30_000 });
+  // Scope to the row: below md the job renders as a card too, so the status
+  // badge and the download link exist twice in the DOM (table + card) and an
+  // unscoped getByText trips Playwright's strict mode. `:visible` picks the
+  // table at md+ and the card below it.
+  const row = page
+    .locator("tbody tr:visible, li:visible")
+    .filter({ hasText: "স্টক ব্যালান্স" });
+  await expect(row).toBeVisible();
+  await expect(row.getByText("প্রস্তুত", { exact: true })).toBeVisible({ timeout: 30_000 });
 
-  const link = page.locator('a[href^="/reports/download/"]').first();
+  const link = row.locator('a[href^="/reports/download/"]');
   await expect(link).toBeVisible();
   await expect(link).toHaveText(/ডাউনলোড/);
 

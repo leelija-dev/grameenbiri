@@ -1,4 +1,4 @@
-import { Badge } from "@/components";
+import { Badge, MobileCard } from "@/components";
 import { getTranslations } from "next-intl/server";
 
 import { prisma } from "@/lib/db";
@@ -70,7 +70,7 @@ export default async function ItemsPage({
         </div>
       ) : null}
 
-      <div className="overflow-x-auto rounded-2xl border border-border bg-card">
+      <div className="hidden overflow-x-auto rounded-2xl border border-border bg-card md:block">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
@@ -133,10 +133,67 @@ export default async function ItemsPage({
             ))}
           </tbody>
         </table>
-        {items.length === 0 ? (
-          <p className="px-4 py-6 text-sm text-muted-foreground">{t("noBalances")}</p>
-        ) : null}
       </div>
+
+      {items.length === 0 ? (
+        <p className="rounded-2xl border border-border bg-card px-4 py-6 text-sm text-muted-foreground">
+          {t("noBalances")}
+        </p>
+      ) : (
+        <ul className="flex flex-col gap-3 md:hidden">
+          {items.map((item) => (
+            <MobileCard
+              key={item.id}
+              title={item.nameEn}
+              meta={
+                <>
+                  <span className="font-mono">{item.code}</span> · {item.nameBn}
+                </>
+              }
+              badge={
+                <>
+                  <Badge variant="outline">{kindLabel(item.kind)}</Badge>
+                  {!item.isActive ? (
+                    <Badge variant="destructive">{t("kindFinished")}</Badge>
+                  ) : null}
+                </>
+              }
+              fields={[
+                { label: t("colUom"), value: <span className="font-mono">{item.uom.code}</span> },
+                {
+                  label: t("fieldRate"),
+                  value:
+                    item.consumptionPerPic !== null ? (
+                      <span className="font-mono">{Number(item.consumptionPerPic)}</span>
+                    ) : (
+                      "—"
+                    ),
+                },
+                { label: t("rateHistory"), value: <RateHistory rates={item.rates} />, full: true },
+              ]}
+              actions={
+                canManage ? (
+                  <ItemDialog
+                    uoms={uoms}
+                    item={{
+                      id: item.id,
+                      code: item.code,
+                      nameBn: item.nameBn,
+                      nameEn: item.nameEn,
+                      uomId: item.uomId,
+                      kind: item.kind,
+                      reorderLevel: item.reorderLevel === null ? null : Number(item.reorderLevel),
+                      consumptionPerPic:
+                        item.consumptionPerPic === null ? null : Number(item.consumptionPerPic),
+                      isActive: item.isActive,
+                    }}
+                  />
+                ) : undefined
+              }
+            />
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

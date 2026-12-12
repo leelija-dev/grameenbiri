@@ -1,4 +1,4 @@
-import { Badge } from "@/components";
+import { Badge, MobileCard } from "@/components";
 import { getTranslations } from "next-intl/server";
 
 import { Link } from "@/i18n/navigation";
@@ -108,7 +108,8 @@ export default async function ReportsPage({
         {jobs.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t("noJobs")}</p>
         ) : (
-          <div className="overflow-x-auto rounded-2xl border border-border bg-card">
+          <>
+          <div className="hidden overflow-x-auto rounded-2xl border border-border bg-card md:block">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
@@ -173,6 +174,62 @@ export default async function ReportsPage({
               </tbody>
             </table>
           </div>
+          <ul className="flex flex-col gap-3 md:hidden">
+            {jobs.map((j) => {
+              const p = j.params as { labelBn?: string; label?: string; format?: string };
+              const expired = j.resultExpiresAt !== null && j.resultExpiresAt < new Date();
+              return (
+                <MobileCard
+                  key={j.id}
+                  title={p.labelBn ?? p.label ?? j.kind}
+                  meta={
+                    p.format || j.error ? (
+                      <>
+                        {p.format ? <span className="uppercase">{p.format}</span> : null}
+                        {p.format && j.error ? " · " : null}
+                        {j.error ? <span className="text-destructive">{j.error}</span> : null}
+                      </>
+                    ) : undefined
+                  }
+                  badge={
+                    <Badge
+                      variant={
+                        j.status === "done"
+                          ? "default"
+                          : j.status === "failed"
+                            ? "destructive"
+                            : "secondary"
+                      }
+                    >
+                      {statusLabel(j.status)}
+                    </Badge>
+                  }
+                  fields={[
+                    {
+                      label: t("colCreated"),
+                      value: (
+                        <span className="text-xs font-normal text-muted-foreground">
+                          {j.createdAt.toISOString().slice(0, 16).replace("T", " ")}
+                        </span>
+                      ),
+                    },
+                    { label: t("colBy2"), value: j.requestedBy?.name ?? "—" },
+                  ]}
+                  actions={
+                    j.status === "done" && !expired && canExport ? (
+                      <Link
+                        href={`/reports/download/${j.id}`}
+                        className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+                      >
+                        {t("download")}
+                      </Link>
+                    ) : undefined
+                  }
+                />
+              );
+            })}
+          </ul>
+          </>
         )}
         <p className="mt-2 text-xs text-muted-foreground">{t("expiredNote")}</p>
       </div>

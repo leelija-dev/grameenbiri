@@ -1,4 +1,4 @@
-import { Badge } from "@/components";
+import { Badge, MobileCard } from "@/components";
 import { Num } from "@/components/num";
 import { getTranslations } from "next-intl/server";
 
@@ -142,7 +142,7 @@ export default async function PaymentsPage({
         </div>
       ) : null}
 
-      <div className="overflow-x-auto rounded-2xl border border-border bg-card">
+      <div className="hidden overflow-x-auto rounded-2xl border border-border bg-card md:block">
         <table className="w-full min-w-[800px] text-sm">
           <thead>
             <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
@@ -177,10 +177,45 @@ export default async function PaymentsPage({
             ))}
           </tbody>
         </table>
-        {payments.length === 0 ? (
-          <p className="px-4 py-6 text-sm text-muted-foreground">{t("noPayments2")}</p>
-        ) : null}
       </div>
+
+      {payments.length === 0 ? (
+        <p className="rounded-2xl border border-border bg-card px-4 py-6 text-sm text-muted-foreground">
+          {t("noPayments2")}
+        </p>
+      ) : (
+        <ul className="flex flex-col gap-3 md:hidden">
+          {payments.map((p) => (
+            <MobileCard
+              key={p.id}
+              title={<>৳<Num value={Number(p.amount)} /></>}
+              meta={p.paidOn.toISOString().slice(0, 10)}
+              badge={
+                <>
+                  <Badge variant="outline">
+                    {t((TYPE_LABEL[p.partyType] ?? "partyAgent") as "partyAgent")}
+                  </Badge>
+                  <Badge variant="secondary">
+                    {t((KIND_LABEL[p.kind] ?? "kindPaymentP") as "kindPaymentP")}
+                  </Badge>
+                </>
+              }
+              fields={[
+                {
+                  label: t("colMethod"),
+                  value: t((METHOD_LABEL[p.method] ?? "methodOther") as "methodOther"),
+                },
+                { label: t("colParty"), value: <span className="font-mono">{p.partyId}</span> },
+                {
+                  label: t("colRemarks"),
+                  value: p.note ?? p.recordedBy?.name ?? "—",
+                  full: true,
+                },
+              ]}
+            />
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { Badge } from "@/components";
+import { Badge, MobileCard } from "@/components";
 import { Num } from "@/components/num";
 import { getTranslations } from "next-intl/server";
 
@@ -153,7 +153,8 @@ export default async function RecipesPage({
         {batches.length === 0 ? (
           <p className="mt-2 text-sm text-muted-foreground">{t("noBatches")}</p>
         ) : (
-          <div className="mt-3 overflow-x-auto rounded-2xl border border-border bg-card">
+          <>
+          <div className="mt-3 hidden overflow-x-auto rounded-2xl border border-border bg-card md:block">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
@@ -188,6 +189,34 @@ export default async function RecipesPage({
               </tbody>
             </table>
           </div>
+          <ul className="mt-3 flex flex-col gap-3 md:hidden">
+            {batches.map((b) => {
+              const input = Number(b.inputQty);
+              const yieldPct = input > 0 ? ((Number(b.outputQty) / input) * 100).toFixed(1) : "0";
+              return (
+                <MobileCard
+                  key={b.id}
+                  title={<span className="font-mono">{b.batchNo}</span>}
+                  meta={
+                    <>
+                      <span className="font-mono">{b.recipe.code}</span> — {b.recipe.nameEn}
+                    </>
+                  }
+                  fields={[
+                    {
+                      label: t("colWarehouse"),
+                      value: <span className="font-mono">{b.warehouse.code}</span>,
+                    },
+                    { label: t("colInput"), value: <Num value={input} /> },
+                    { label: t("colOutput"), value: <Num value={Number(b.outputQty)} /> },
+                    { label: t("colLoss"), value: <Num value={Number(b.lossQty)} /> },
+                    { label: t("colYield"), value: `${yieldPct}%` },
+                  ]}
+                />
+              );
+            })}
+          </ul>
+          </>
         )}
       </div>
     </div>
