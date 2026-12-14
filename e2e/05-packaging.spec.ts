@@ -29,5 +29,5 @@ test("a packaging entry computes Total Pic and the running Balance", async ({ pa
   await expect(row).toBeVisible();
   await expect(row).toContainText("2026-11-01");
   await expect(row).toContainText("৪০"); // 10 + 20 + 5 + 5 (bag excluded)
-  await expect(row).toContainText("৳৩০০"); // 0 + 500 − 200
+  await expect(row).toContainText("₹৩০০"); // 0 + 500 − 200
 });

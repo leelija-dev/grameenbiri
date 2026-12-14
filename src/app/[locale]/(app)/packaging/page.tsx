@@ -98,12 +98,12 @@ export default async function PackagingPage({
                   {<Num value={Number(e.totalPic)} />}
                 </td>
                 <td className="px-3 py-2.5 text-right font-mono">{<Num value={Number(e.bag)} />}</td>
-                <td className="px-3 py-2.5 text-right font-mono">৳{<Num value={Number(e.work)} />}</td>
+                <td className="px-3 py-2.5 text-right font-mono">₹{<Num value={Number(e.work)} />}</td>
                 <td className="px-3 py-2.5 text-xs text-muted-foreground">
                   {e.payDate ? e.payDate.toISOString().slice(0, 10) : "—"}
                 </td>
-                <td className="px-3 py-2.5 text-right font-mono">৳{<Num value={Number(e.payAmount)} />}</td>
-                <td className="px-3 py-2.5 text-right font-mono">৳{<Num value={Number(e.balance)} />}</td>
+                <td className="px-3 py-2.5 text-right font-mono">₹{<Num value={Number(e.payAmount)} />}</td>
+                <td className="px-3 py-2.5 text-right font-mono">₹{<Num value={Number(e.balance)} />}</td>
                 <td className="max-w-40 truncate px-3 py-2.5 text-xs text-muted-foreground">
                   {e.remarks ?? "—"}
                 </td>
@@ -135,13 +135,13 @@ export default async function PackagingPage({
                 { label: t("colOther"), value: <Num value={Number(e.other)} /> },
                 { label: t("colTotalPic"), value: <Num value={Number(e.totalPic)} /> },
                 { label: t("colBag"), value: <Num value={Number(e.bag)} /> },
-                { label: t("colWork"), value: <>৳<Num value={Number(e.work)} /></> },
+                { label: t("colWork"), value: <>₹<Num value={Number(e.work)} /></> },
                 {
                   label: t("colPayDate"),
                   value: e.payDate ? e.payDate.toISOString().slice(0, 10) : "—",
                 },
-                { label: t("colPay"), value: <>৳<Num value={Number(e.payAmount)} /></> },
-                { label: t("colBalance"), value: <>৳<Num value={Number(e.balance)} /></> },
+                { label: t("colPay"), value: <>₹<Num value={Number(e.payAmount)} /></> },
+                { label: t("colBalance"), value: <>₹<Num value={Number(e.balance)} /></> },
                 { label: t("colRemarks"), value: e.remarks ?? "—", full: true },
               ]}
               actions={canCorrect ? <PackagingDialog entry={dialogEntry(e)} /> : undefined}

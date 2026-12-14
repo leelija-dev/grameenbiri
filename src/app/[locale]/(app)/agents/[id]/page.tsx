@@ -180,10 +180,10 @@ export default async function AgentDetailPage({
                 value={<Num value={settlement.excessBiri} />}
                 danger={settlement.excessBiri > 0}
               />
-              <Stat label={t("settlementHapta")} value={<>৳<Num value={settlement.hapta} /></>} />
+              <Stat label={t("settlementHapta")} value={<>₹<Num value={settlement.hapta} /></>} />
               <Stat
                 label={t("settlementDues")}
-                value={<>৳<Num value={settlement.dues} /></>}
+                value={<>₹<Num value={settlement.dues} /></>}
                 danger={settlement.dues < 0}
               />
             </div>
@@ -312,8 +312,8 @@ export default async function AgentDetailPage({
                     <td className="py-2 pr-3 text-right font-mono">{<Num value={Number(s.expectedBiri)} />}</td>
                     <td className="py-2 pr-3 text-right font-mono">{<Num value={Number(s.actualBiri)} />}</td>
                     <td className="py-2 pr-3 text-right font-mono">{<Num value={Number(s.carryOutShortfall)} />}</td>
-                    <td className="py-2 pr-3 text-right font-mono">৳{<Num value={Number(s.amount)} />}</td>
-                    <td className="py-2 text-right font-mono">৳{<Num value={Number(s.dues)} />}</td>
+                    <td className="py-2 pr-3 text-right font-mono">₹{<Num value={Number(s.amount)} />}</td>
+                    <td className="py-2 text-right font-mono">₹{<Num value={Number(s.dues)} />}</td>
                   </tr>
                 ))}
               </tbody>
@@ -328,8 +328,8 @@ export default async function AgentDetailPage({
                   { label: t("colExpected"), value: <Num value={Number(s.expectedBiri)} /> },
                   { label: t("colActual"), value: <Num value={Number(s.actualBiri)} /> },
                   { label: t("colCarry"), value: <Num value={Number(s.carryOutShortfall)} /> },
-                  { label: t("settlementHapta"), value: <>৳<Num value={Number(s.amount)} /></> },
-                  { label: t("settlementDues"), value: <>৳<Num value={Number(s.dues)} /></> },
+                  { label: t("settlementHapta"), value: <>₹<Num value={Number(s.amount)} /></> },
+                  { label: t("settlementDues"), value: <>₹<Num value={Number(s.dues)} /></> },
                 ]}
               />
             ))}

@@ -132,7 +132,7 @@ export default async function PaymentsPage({
                 {t((KIND_LABEL[row.kind] ?? "kindPaymentP") as "kindPaymentP")}
               </div>
               <div className="mt-1 font-mono text-lg font-semibold">
-                ৳{<Num value={row.total} />}
+                ₹{<Num value={row.total} />}
                 <span className="ml-2 text-xs font-normal text-muted-foreground">
                   {row.count} {t("colCount")}
                 </span>
@@ -165,7 +165,7 @@ export default async function PaymentsPage({
                 <td className="px-4 py-2.5">
                   <Badge variant="secondary">{t((KIND_LABEL[p.kind] ?? "kindPaymentP") as "kindPaymentP")}</Badge>
                 </td>
-                <td className="px-4 py-2.5 text-right font-mono">৳{<Num value={Number(p.amount)} />}</td>
+                <td className="px-4 py-2.5 text-right font-mono">₹{<Num value={Number(p.amount)} />}</td>
                 <td className="px-4 py-2.5 text-muted-foreground">
                   {t((METHOD_LABEL[p.method] ?? "methodOther") as "methodOther")}
                 </td>
@@ -188,7 +188,7 @@ export default async function PaymentsPage({
           {payments.map((p) => (
             <MobileCard
               key={p.id}
-              title={<>৳<Num value={Number(p.amount)} /></>}
+              title={<>₹<Num value={Number(p.amount)} /></>}
               meta={p.paidOn.toISOString().slice(0, 10)}
               badge={
                 <>

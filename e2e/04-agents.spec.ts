@@ -62,7 +62,7 @@ test("dispatch, record a return, then settle the closed week", async ({ page }) 
   // statement tile rather than by cell index.
   const history = page
     .locator("tbody tr:visible, li:visible")
-    .filter({ hasText: "৳" })
+    .filter({ hasText: "₹" })
     .last();
   await expect(history).toContainText(dueBefore);
 });

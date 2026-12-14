@@ -223,7 +223,7 @@ export default async function RecordSheetPage({
                     </Badge>
                     <span className="text-xs text-muted-foreground">{p.paidOn.toISOString().slice(0, 10)}</span>
                   </span>
-                  <span className="font-mono">৳{<Num value={p.amount} />}</span>
+                  <span className="font-mono">₹{<Num value={p.amount} />}</span>
                 </li>
               ))}
             </ul>
@@ -247,11 +247,11 @@ export default async function RecordSheetPage({
           <Stat label={t("fNet")} value={<Num value={footer.netTotal} />} />
           <Stat label={t("fScrap")} value={<Num value={footer.scrapTotal} />} />
           <Stat label={t("fScrapPct")} value={<><Num value={footer.scrapPct} />%</>} />
-          <Stat label={t("fHapta")} value={<>৳<Num value={footer.hapta} /></>} />
-          <Stat label={t("fTotalPay")} value={<>৳<Num value={footer.totalPay} /></>} />
+          <Stat label={t("fHapta")} value={<>₹<Num value={footer.hapta} /></>} />
+          <Stat label={t("fTotalPay")} value={<>₹<Num value={footer.totalPay} /></>} />
           <Stat
             label={t("fDue")}
-            value={<>৳<Num value={footer.due} /></>}
+            value={<>₹<Num value={footer.due} /></>}
             danger={footer.due < 0}
           />
         </div>
