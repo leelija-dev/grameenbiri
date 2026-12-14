@@ -1,4 +1,5 @@
-import { Badge, buttonVariants, MobileCard } from "@/components";
+import { Badge, buttonVariants, MobileCard, Pagination } from "@/components";
+import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
 import { requirePagePermission } from "@/lib/permissions";
 import { Num } from "@/components/num";
 import { getTranslations } from "next-intl/server";
@@ -17,15 +18,25 @@ export const metadata = { robots: { index: false, follow: false } };
  * empty state distinguishes "no items" from "no warehouse" instead of always
  * claiming there are no items.
  */
-export default async function StockBalancesPage() {
+export default async function StockBalancesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: string }>;
+}) {
   await requirePagePermission("stock.read");
 
   const t = await getTranslations("Stock");
-  const rows = await listBalances();
+  const sp = await searchParams;
+  const page = pageNum(sp);
+
+  // listBalances builds the matrix in a stable order (items by code, then
+  // warehouses by code), so paging is a plain slice of it - no extra query.
+  const allRows = await listBalances();
+  const rows = allRows.slice(skipFor(page), skipFor(page) + PAGE_SIZE);
   // The matrix is item x warehouse, so an empty table means either "no items"
   // or "no warehouse to join against" - the two need different messages.
   // Only worth the extra query when the table is actually empty.
-  const activeItems = rows.length === 0 ? await countActiveItems() : 0;
+  const activeItems = allRows.length === 0 ? await countActiveItems() : 0;
 
   const kindLabel = (kind: string) =>
     kind === "raw"
@@ -45,7 +56,7 @@ export default async function StockBalancesPage() {
         <p className="text-sm text-muted-foreground">{t("stockSubtitle")}</p>
       </div>
 
-      {rows.length === 0 ? (
+      {allRows.length === 0 ? (
         activeItems === 0 ? (
           <p className="text-sm text-muted-foreground">{t("noBalances")}</p>
         ) : (
@@ -137,6 +148,7 @@ export default async function StockBalancesPage() {
             );
           })}
         </ul>
+        <Pagination page={page} total={allRows.length} pageSize={PAGE_SIZE} params={sp} />
         </>
       )}
     </div>

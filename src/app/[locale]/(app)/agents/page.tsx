@@ -1,8 +1,9 @@
-import { Badge } from "@/components";
+import { Badge, Pagination } from "@/components";
 import { getTranslations } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 
 import { auth } from "@/lib/auth";
+import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
 import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { prisma } from "@/lib/db";
 
@@ -10,18 +11,26 @@ import { CreateAgentDialog } from "../registers/create-agent-dialog";
 
 export const metadata = { robots: { index: false, follow: false } };
 
-export default async function AgentsPage() {
+export default async function AgentsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: string }>;
+}) {
   await requirePagePermission("agent.read");
 
   const t = await getTranslations("Agents");
+  const sp = await searchParams;
+  const page = pageNum(sp);
   const session = await auth();
   const userId = session?.user?.id ?? "";
   const canManage = await hasPermission(userId, "agent.manage");
 
-  const [agents, rawItems] = await Promise.all([
+  const [agents, rawItems, agentCount] = await Promise.all([
     prisma.agent.findMany({
       where: { deletedAt: null },
       orderBy: { code: "asc" },
+      skip: skipFor(page),
+      take: PAGE_SIZE,
       include: {
         materials: { include: { stockItem: { select: { code: true, nameEn: true } } } },
         _count: { select: { dispatches: true, settlements: true } },
@@ -33,6 +42,7 @@ export default async function AgentsPage() {
           select: { id: true, code: true, nameEn: true },
         })
       : Promise.resolve([]),
+    prisma.agent.count({ where: { deletedAt: null } }),
   ]);
 
   return (
@@ -80,6 +90,8 @@ export default async function AgentsPage() {
           ))}
         </div>
       )}
+
+      <Pagination page={page} total={agentCount} pageSize={PAGE_SIZE} params={sp} />
     </div>
   );
 }

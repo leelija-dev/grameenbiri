@@ -1,11 +1,12 @@
-import { Badge } from "@/components";
+import { Badge, Pagination } from "@/components";
 import { getTranslations } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 
 import { auth } from "@/lib/auth";
+import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
 import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { prisma } from "@/lib/db";
-import { listBooks } from "@/server/registers/books";
+import { bookVisibilityWhere, listBooks } from "@/server/registers/books";
 
 import { AssignBookForm } from "./assign-book-form";
 import { CreateAgentDialog } from "./create-agent-dialog";
@@ -32,12 +33,14 @@ const ERR: Record<string, string> = {
 export default async function RegistersPage({
   searchParams,
 }: {
-  searchParams: Promise<{ msg?: string; err?: string }>;
+  searchParams: Promise<{ msg?: string; err?: string; page?: string }>;
 }) {
   await requirePagePermission("register.read");
 
   const t = await getTranslations("Registers");
-  const { msg, err } = await searchParams;
+  const sp = await searchParams;
+  const { msg, err } = sp;
+  const page = pageNum(sp);
   const session = await auth();
   const userId = session?.user?.id ?? "";
 
@@ -60,7 +63,14 @@ export default async function RegistersPage({
         })
       : Promise.resolve([]),
   ]);
-  const books = await listBooks(userId, canAssign);
+  const [books, bookCount] = await Promise.all([
+    listBooks(userId, canAssign, PAGE_SIZE, skipFor(page)),
+    // Same visibility scope as listBooks, or the pager would count books the
+    // caller cannot see.
+    prisma.registerBook.count({
+      where: { deletedAt: null, ...bookVisibilityWhere(userId, canAssign) },
+    }),
+  ]);
   const agents = canCreateAgent
     ? await prisma.agent.findMany({
         where: { deletedAt: null },
@@ -110,6 +120,8 @@ export default async function RegistersPage({
         ))}
       </div>
       {books.length === 0 ? <p className="text-sm text-muted-foreground">{t("noRecords")}</p> : null}
+
+      <Pagination page={page} total={bookCount} pageSize={PAGE_SIZE} params={sp} />
 
       {agents.length > 0 ? (
         <div className="rounded-2xl border border-border bg-card p-5">

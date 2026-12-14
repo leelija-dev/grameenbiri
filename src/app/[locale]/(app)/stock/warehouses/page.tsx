@@ -1,8 +1,9 @@
-import { Badge } from "@/components";
+import { Badge, Pagination } from "@/components";
 import { getTranslations } from "next-intl/server";
 
 import { prisma } from "@/lib/db";
 import { hasPermission, requirePagePermission } from "@/lib/permissions";
+import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
 import { auth } from "@/lib/auth";
 
 import { CreateWarehouseDialog } from "./create-warehouse-dialog";
@@ -12,22 +13,29 @@ export const metadata = { robots: { index: false, follow: false } };
 export default async function WarehousesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ msg?: string; err?: string }>;
+  searchParams: Promise<{ msg?: string; err?: string; page?: string }>;
 }) {
   await requirePagePermission("stock.read");
 
   const t = await getTranslations("Stock");
-  const { msg, err } = await searchParams;
+  const sp = await searchParams;
+  const { msg, err } = sp;
+  const page = pageNum(sp);
   const session = await auth();
   const canManage = session?.user?.id
     ? await hasPermission(session.user.id, "warehouse.manage")
     : false;
 
-  const warehouses = await prisma.warehouse.findMany({
-    where: { deletedAt: null },
-    orderBy: { code: "asc" },
-    include: { _count: { select: { balances: true } } },
-  });
+  const [warehouses, warehouseCount] = await Promise.all([
+    prisma.warehouse.findMany({
+      where: { deletedAt: null },
+      orderBy: { code: "asc" },
+      skip: skipFor(page),
+      take: PAGE_SIZE,
+      include: { _count: { select: { balances: true } } },
+    }),
+    prisma.warehouse.count({ where: { deletedAt: null } }),
+  ]);
 
   return (
     <div className="flex flex-1 flex-col gap-6 p-6 lg:p-8">
@@ -89,6 +97,8 @@ export default async function WarehousesPage({
           ))}
         </div>
       )}
+
+      <Pagination page={page} total={warehouseCount} pageSize={PAGE_SIZE} params={sp} />
     </div>
   );
 }

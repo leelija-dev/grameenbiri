@@ -1,10 +1,11 @@
-import { Badge, MobileCard } from "@/components";
+import { Badge, MobileCard, Pagination } from "@/components";
 import { Num } from "@/components/num";
 import { getTranslations } from "next-intl/server";
 
 import { prisma } from "@/lib/db";
 import { auth } from "@/lib/auth";
 import { hasPermission, requirePagePermission } from "@/lib/permissions";
+import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
 import { listMovements } from "@/server/stock/movements";
 
 import { MovementForm } from "./movement-form";
@@ -35,16 +36,18 @@ const KIND_LABEL: Record<string, string> = {
 export default async function MovementsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ msg?: string; err?: string }>;
+  searchParams: Promise<{ msg?: string; err?: string; page?: string }>;
 }) {
   await requirePagePermission("stock.read");
 
   const t = await getTranslations("Stock");
-  const { msg, err } = await searchParams;
+  const sp = await searchParams;
+  const { msg, err } = sp;
+  const page = pageNum(sp);
   const session = await auth();
   const canWrite = session?.user?.id ? await hasPermission(session.user.id, "stock.write") : false;
 
-  const [items, warehouses, uoms, edges, movements] = await Promise.all([
+  const [items, warehouses, uoms, edges, movements, movementTotal] = await Promise.all([
     prisma.stockItem.findMany({
       where: { deletedAt: null, isActive: true },
       orderBy: { code: "asc" },
@@ -59,7 +62,8 @@ export default async function MovementsPage({
     prisma.uomConversion.findMany({
       select: { stockItemId: true, fromUomId: true, toUomId: true, factor: true },
     }),
-    listMovements({ take: 100 }),
+    listMovements({ take: PAGE_SIZE, skip: skipFor(page) }),
+    prisma.stockMovement.count(),
   ]);
 
   const balances: Record<string, number> = {};
@@ -190,6 +194,8 @@ export default async function MovementsPage({
           ))}
         </ul>
       )}
+
+      <Pagination page={page} total={movementTotal} pageSize={PAGE_SIZE} params={sp} />
     </div>
   );
 }

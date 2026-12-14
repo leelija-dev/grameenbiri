@@ -1,8 +1,9 @@
-import { Badge, MobileCard } from "@/components";
+import { Badge, MobileCard, Pagination } from "@/components";
 import { getTranslations } from "next-intl/server";
 
 import { prisma } from "@/lib/db";
 import { hasPermission, requirePagePermission } from "@/lib/permissions";
+import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
 import { auth } from "@/lib/auth";
 
 import { ItemDialog } from "./item-dialog";
@@ -13,27 +14,32 @@ export const metadata = { robots: { index: false, follow: false } };
 export default async function ItemsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ msg?: string; err?: string }>;
+  searchParams: Promise<{ msg?: string; err?: string; page?: string }>;
 }) {
   await requirePagePermission("stock.read");
 
   const t = await getTranslations("Stock");
-  const { msg, err } = await searchParams;
+  const sp = await searchParams;
+  const { msg, err } = sp;
+  const page = pageNum(sp);
   const session = await auth();
   const canManage = session?.user?.id
     ? await hasPermission(session.user.id, "warehouse.manage")
     : false;
 
-  const [items, uoms] = await Promise.all([
+  const [items, uoms, itemCount] = await Promise.all([
     prisma.stockItem.findMany({
       where: { deletedAt: null },
       orderBy: { code: "asc" },
+      skip: skipFor(page),
+      take: PAGE_SIZE,
       include: {
         uom: { select: { id: true, code: true } },
         rates: { orderBy: { effectiveFrom: "desc" }, take: 1 },
       },
     }),
     prisma.uom.findMany({ orderBy: { code: "asc" } }),
+    prisma.stockItem.count({ where: { deletedAt: null } }),
   ]);
 
   const errText =
@@ -194,6 +200,8 @@ export default async function ItemsPage({
           ))}
         </ul>
       )}
+
+      <Pagination page={page} total={itemCount} pageSize={PAGE_SIZE} params={sp} />
     </div>
   );
 }

@@ -1,4 +1,5 @@
-import { Badge, MobileCard, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components";
+import { Badge, MobileCard, Pagination, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components";
+import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
 import { requirePagePermission } from "@/lib/permissions";
 import { getTranslations } from "next-intl/server";
 
@@ -29,23 +30,28 @@ const ERROR_KEYS = {
 export default async function AdminUsersPage({
   searchParams,
 }: {
-  searchParams: Promise<{ msg?: string; err?: string }>;
+  searchParams: Promise<{ msg?: string; err?: string; page?: string }>;
 }) {
   await requirePagePermission("user.manage");
 
   const t = await getTranslations("Admin");
-  const { msg, err } = await searchParams;
+  const sp = await searchParams;
+  const { msg, err } = sp;
+  const page = pageNum(sp);
   const session = await auth();
 
-  const [users, roles] = await Promise.all([
+  const [users, roles, userCount] = await Promise.all([
     prisma.user.findMany({
       orderBy: { createdAt: "asc" },
+      skip: skipFor(page),
+      take: PAGE_SIZE,
       include: {
         roles: { include: { role: true } },
         permissionOverrides: { include: { permission: true } },
       },
     }),
     prisma.role.findMany({ orderBy: { code: "asc" } }),
+    prisma.user.count(),
   ]);
 
   const message =
@@ -215,6 +221,8 @@ export default async function AdminUsersPage({
       ) : null}
 
       {users.length === 0 ? <p className="text-sm text-muted-foreground">{t("noUsers")}</p> : null}
+
+      <Pagination page={page} total={userCount} pageSize={PAGE_SIZE} params={sp} />
     </div>
   );
 }

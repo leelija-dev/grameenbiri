@@ -22,6 +22,7 @@ export * from "./layout/nav-brand";
 export * from "./layout/nav-utils";
 export * from "./layout/notification-bell";
 export * from "./layout/page-header";
+export * from "./layout/pagination";
 export * from "./layout/sidebar-nav";
 export * from "./layout/stat-card";
 export * from "./layout/types";

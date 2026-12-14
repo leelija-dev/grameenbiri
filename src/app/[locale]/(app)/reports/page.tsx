@@ -1,9 +1,10 @@
-import { Badge, MobileCard } from "@/components";
+import { Badge, MobileCard, Pagination } from "@/components";
 import { getTranslations } from "next-intl/server";
 
 import { Link } from "@/i18n/navigation";
 import { auth } from "@/lib/auth";
 import { hasPermission, requirePagePermission } from "@/lib/permissions";
+import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
 import { prisma } from "@/lib/db";
 import { listReportJobs } from "@/server/jobs";
 import { REPORTS } from "@/server/reports";
@@ -15,12 +16,14 @@ export const metadata = { robots: { index: false, follow: false } };
 export default async function ReportsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ msg?: string; err?: string }>;
+  searchParams: Promise<{ msg?: string; err?: string; page?: string }>;
 }) {
   await requirePagePermission("report.read");
 
   const t = await getTranslations("Reports");
-  const { msg, err } = await searchParams;
+  const sp = await searchParams;
+  const { msg, err } = sp;
+  const page = pageNum(sp);
   const session = await auth();
   const userId = session?.user?.id ?? "";
   const [canExport, canRead] = await Promise.all([
@@ -28,8 +31,8 @@ export default async function ReportsPage({
     hasPermission(userId, "report.read"),
   ]);
 
-  const [jobs, records, agents] = await Promise.all([
-    listReportJobs(30),
+  const [jobs, records, agents, jobCount] = await Promise.all([
+    listReportJobs(PAGE_SIZE, skipFor(page)),
     prisma.weeklyRecord.findMany({
       orderBy: { weekStart: "desc" },
       take: 100,
@@ -40,6 +43,7 @@ export default async function ReportsPage({
       orderBy: { code: "asc" },
       select: { id: true, code: true, name: true },
     }),
+    prisma.jobQueue.count({ where: { kind: "report" } }),
   ]);
 
   const msgText = msg === "queued" ? t("requested") : null;
@@ -233,6 +237,8 @@ export default async function ReportsPage({
         )}
         <p className="mt-2 text-xs text-muted-foreground">{t("expiredNote")}</p>
       </div>
+
+      <Pagination page={page} total={jobCount} pageSize={PAGE_SIZE} params={sp} />
     </div>
   );
 }

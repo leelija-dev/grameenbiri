@@ -1,9 +1,11 @@
 import { getTranslations } from "next-intl/server";
-import { MobileCard } from "@/components";
+import { MobileCard, Pagination } from "@/components";
 import { Num } from "@/components/num";
 
+import { prisma } from "@/lib/db";
 import { auth } from "@/lib/auth";
 import { hasPermission, requirePagePermission } from "@/lib/permissions";
+import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
 import { listPackagingEntries } from "@/server/packaging";
 
 import { PackagingDialog } from "./packaging-form";
@@ -13,12 +15,14 @@ export const metadata = { robots: { index: false, follow: false } };
 export default async function PackagingPage({
   searchParams,
 }: {
-  searchParams: Promise<{ msg?: string; err?: string }>;
+  searchParams: Promise<{ msg?: string; err?: string; page?: string }>;
 }) {
   await requirePagePermission("packaging.read");
 
   const t = await getTranslations("Packaging");
-  const { msg, err } = await searchParams;
+  const sp = await searchParams;
+  const { msg, err } = sp;
+  const page = pageNum(sp);
   const session = await auth();
   const userId = session?.user?.id ?? "";
   const [canEntry, canCorrect] = await Promise.all([
@@ -26,7 +30,10 @@ export default async function PackagingPage({
     hasPermission(userId, "data.correct"),
   ]);
 
-  const entries = await listPackagingEntries(90);
+  const [entries, entryCount] = await Promise.all([
+    listPackagingEntries(PAGE_SIZE, skipFor(page)),
+    prisma.packagingEntry.count(),
+  ]);
 
   /** Edit-dialog payload, built once so the table row and the mobile card
       can never drift apart. */
@@ -156,6 +163,8 @@ export default async function PackagingPage({
           {canCorrect ? ` · ${t("edit")}: admin only (data.correct)` : ""}
         </p>
       ) : null}
+
+      <Pagination page={page} total={entryCount} pageSize={PAGE_SIZE} params={sp} />
     </div>
   );
 }

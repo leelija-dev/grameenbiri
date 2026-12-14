@@ -134,11 +134,12 @@ export async function cleanupExpiredJobs(): Promise<number> {
   return res.count;
 }
 
-export async function listReportJobs(take = 30) {
+export async function listReportJobs(take = 30, skip = 0) {
   return prisma.jobQueue.findMany({
     where: { kind: "report" },
     orderBy: { createdAt: "desc" },
     take,
+    skip,
     include: { requestedBy: { select: { name: true } } },
   });
 }

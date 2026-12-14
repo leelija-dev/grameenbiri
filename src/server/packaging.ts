@@ -91,10 +91,11 @@ export async function createPackagingEntry(input: PackagingInput) {
   return entry;
 }
 
-export async function listPackagingEntries(take = 60) {
+export async function listPackagingEntries(take = 60, skip = 0) {
   return prisma.packagingEntry.findMany({
     orderBy: { entryDate: "desc" },
     take,
+    skip,
     include: { enteredBy: { select: { name: true } } },
   });
 }

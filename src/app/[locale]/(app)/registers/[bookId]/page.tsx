@@ -1,8 +1,9 @@
-import { Badge } from "@/components";
+import { Badge, Pagination } from "@/components";
 import { getTranslations } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 
 import { auth } from "@/lib/auth";
+import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
 import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { prisma } from "@/lib/db";
 import { getBook } from "@/server/registers/books";
@@ -23,13 +24,15 @@ export default async function BookPage({
   searchParams,
 }: {
   params: Promise<{ bookId: string }>;
-  searchParams: Promise<{ week?: string; msg?: string; err?: string }>;
+  searchParams: Promise<{ week?: string; msg?: string; err?: string; page?: string }>;
 }) {
   await requirePagePermission("register.read");
 
   const t = await getTranslations("Registers");
   const { bookId } = await params;
-  const { week, msg, err } = await searchParams;
+  const sp = await searchParams;
+  const { week, msg, err } = sp;
+  const page = pageNum(sp);
   const session = await auth();
   const userId = session?.user?.id ?? "";
   const canAssign = await hasPermission(userId, "register.assign_books");
@@ -39,6 +42,11 @@ export default async function BookPage({
   const weeks = await listWeeks(bookId, { userId, canAssign });
   const activeWeek = week && weeks.some((w) => w.weekStart === week) ? week : weeks[weeks.length - 1]?.weekStart;
   const records = activeWeek ? await listRecordsForWeek(bookId, activeWeek, { userId, canAssign }) : [];
+  // `creatableAgents` needs the WHOLE week (an agent with a record on page 2
+  // must not be offered a second one), so the list is fetched in full and
+  // only the rendering is paged - listRecordsForWeek sorts by recordCode, so
+  // a plain slice keeps a stable order.
+  const pageRows = records.slice(skipFor(page), skipFor(page) + PAGE_SIZE);
   const agents = await prisma.agent.findMany({
     where: { deletedAt: null },
     orderBy: { code: "asc" },
@@ -112,7 +120,7 @@ export default async function BookPage({
           <p className="px-5 py-6 text-sm text-muted-foreground">{t("noRecords")}</p>
         ) : (
           <ul className="divide-y divide-border/50">
-            {records.map((r) => (
+            {pageRows.map((r) => (
               <li key={r.id} className="flex items-center justify-between gap-3 px-5 py-3">
                 <div className="flex items-center gap-3">
                   <Badge variant={r.status === "closed" ? "outline" : "secondary"}>
@@ -139,6 +147,8 @@ export default async function BookPage({
           </ul>
         )}
       </div>
+
+      <Pagination page={page} total={records.length} pageSize={PAGE_SIZE} params={sp} />
     </div>
   );
 }

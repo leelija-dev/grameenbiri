@@ -1,4 +1,5 @@
-import { Badge, MobileCard, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components";
+import { Badge, MobileCard, Pagination, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components";
+import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
 import { requirePagePermission } from "@/lib/permissions";
 import { getTranslations } from "next-intl/server";
 
@@ -8,28 +9,30 @@ export const metadata = { robots: { index: false, follow: false } };
 
 /**
  * Audit log viewer (PLAN M10): read-only, admin-gated by the layout
- * (audit.read is an admin permission). Latest 200 entries - the log is
- * append-only and grows forever; deep search/pagination comes with P7
- * reports if needed.
+ * (audit.read is an admin permission). Server-side pages of 25 - the log is
+ * append-only and grows forever, so the list is paginated rather than capped.
  */
 export default async function AdminAuditPage({
   searchParams,
 }: {
-  searchParams: Promise<{ action?: string; entity?: string }>;
+  searchParams: Promise<{ action?: string; entity?: string; page?: string }>;
 }) {
   await requirePagePermission("audit.read");
 
   const t = await getTranslations("Admin");
-  const { action, entity } = await searchParams;
+  const sp = await searchParams;
+  const { action, entity } = sp;
+  const page = pageNum(sp);
 
-  const [entries, actions, entities] = await Promise.all([
+  const [entries, actions, entities, entryCount] = await Promise.all([
     prisma.auditLog.findMany({
       where: {
         ...(action ? { action } : {}),
         ...(entity ? { entity } : {}),
       },
       orderBy: { createdAt: "desc" },
-      take: 200,
+      skip: skipFor(page),
+      take: PAGE_SIZE,
       include: { account: { select: { name: true } } },
     }),
     prisma.auditLog.findMany({
@@ -41,6 +44,12 @@ export default async function AdminAuditPage({
       distinct: ["entity"],
       select: { entity: true },
       orderBy: { entity: "asc" },
+    }),
+    prisma.auditLog.count({
+      where: {
+        ...(action ? { action } : {}),
+        ...(entity ? { entity } : {}),
+      },
     }),
   ]);
 
@@ -172,6 +181,8 @@ export default async function AdminAuditPage({
       ) : null}
 
       {entries.length === 0 ? <p className="text-sm text-muted-foreground">{t("noAudit")}</p> : null}
+
+      <Pagination page={page} total={entryCount} pageSize={PAGE_SIZE} params={sp} />
     </div>
   );
 }

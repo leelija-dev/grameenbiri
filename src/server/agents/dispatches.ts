@@ -166,11 +166,12 @@ export async function recordMaterialReturn(
   return result;
 }
 
-export async function listDispatches(agentId?: string, take = 50) {
+export async function listDispatches(agentId?: string, take = 50, skip = 0) {
   return prisma.agentDispatch.findMany({
     where: agentId ? { agentId } : {},
     orderBy: { dispatchedAt: "desc" },
     take,
+    skip,
     include: {
       agent: { select: { code: true, name: true } },
       items: {

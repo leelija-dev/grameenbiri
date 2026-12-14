@@ -237,6 +237,7 @@ export type MovementFilters = {
   warehouseId?: string;
   kind?: StockMovementKind;
   take?: number;
+  skip?: number;
 };
 
 export async function listMovements(filters: MovementFilters = {}) {
@@ -248,6 +249,7 @@ export async function listMovements(filters: MovementFilters = {}) {
     },
     orderBy: { occurredAt: "desc" },
     take: filters.take ?? 100,
+    skip: filters.skip ?? 0,
     include: {
       stockItem: { select: { code: true, nameEn: true, nameBn: true, uom: { select: { code: true } } } },
       warehouse: { select: { code: true } },

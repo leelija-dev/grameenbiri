@@ -62,10 +62,15 @@ export function computeBatchRequirements(
   return result;
 }
 
-export async function listRecipes() {
+export async function listRecipes(take?: number, skip = 0) {
   return prisma.recipe.findMany({
     where: { deletedAt: null },
     orderBy: [{ code: "asc" }, { version: "desc" }],
+    // Unbounded by default: the unit test (and anything that wants the whole
+    // catalog) calls listRecipes() with no args. The recipes PAGE passes a
+    // take, which is the only caller that needs it.
+    skip,
+    ...(take === undefined ? {} : { take }),
     include: {
       items: { include: { stockItem: { select: { code: true, nameEn: true, uom: { select: { code: true } } } } } },
       outputStockItem: { select: { code: true, nameEn: true, uom: { select: { code: true } } } },
@@ -265,10 +270,11 @@ function startOfUtcDay(): Date {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 }
 
-export async function listBatches(take = 50) {
+export async function listBatches(take = 50, skip = 0) {
   return prisma.productionBatch.findMany({
     orderBy: { producedAt: "desc" },
     take,
+    skip,
     include: {
       recipe: { select: { code: true, nameEn: true } },
       warehouse: { select: { code: true } },

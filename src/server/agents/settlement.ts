@@ -233,11 +233,12 @@ export async function settleAgent(
   return result;
 }
 
-export async function listSettlements(agentId?: string, take = 26) {
+export async function listSettlements(agentId?: string, take = 26, skip = 0) {
   return prisma.agentSettlement.findMany({
     where: agentId ? { agentId } : {},
     orderBy: { periodStart: "desc" },
     take,
+    skip,
     include: { agent: { select: { code: true, name: true } } },
   });
 }

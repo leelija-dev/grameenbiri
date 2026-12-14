@@ -25,10 +25,14 @@ export function canMutateBook(book: { staffAccountId: string | null }, userId: s
   return canAssign || book.staffAccountId === userId;
 }
 
-export async function listBooks(userId: string, canAssign: boolean) {
+export async function listBooks(userId: string, canAssign: boolean, take?: number, skip = 0) {
   return prisma.registerBook.findMany({
     where: { deletedAt: null, ...bookVisibilityWhere(userId, canAssign) },
     orderBy: { code: "asc" },
+    // Unbounded by default: the visibility tests want the whole set. Only the
+    // registers page pages it.
+    skip,
+    ...(take === undefined ? {} : { take }),
     include: {
       staffAccount: { select: { id: true, name: true } },
       _count: { select: { weeklyRecords: true } },

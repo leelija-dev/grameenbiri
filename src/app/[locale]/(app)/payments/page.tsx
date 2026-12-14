@@ -1,10 +1,11 @@
-import { Badge, MobileCard } from "@/components";
+import { Badge, MobileCard, Pagination } from "@/components";
 import { Num } from "@/components/num";
 import { getTranslations } from "next-intl/server";
 
 import { Link } from "@/i18n/navigation";
 import { auth } from "@/lib/auth";
 import { hasPermission, requirePagePermission } from "@/lib/permissions";
+import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
 import { prisma } from "@/lib/db";
 import { listPayments, paymentTotals } from "@/server/payments";
 
@@ -34,21 +35,24 @@ const METHOD_LABEL: Record<string, string> = {
 export default async function PaymentsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ partyType?: string; kind?: string; msg?: string; err?: string }>;
+  searchParams: Promise<{ partyType?: string; kind?: string; msg?: string; err?: string; page?: string }>;
 }) {
   await requirePagePermission("payment.read");
 
   const t = await getTranslations("Payments");
-  const { partyType, kind, msg, err } = await searchParams;
+  const sp = await searchParams;
+  const { partyType, kind, msg, err } = sp;
+  const page = pageNum(sp);
   const session = await auth();
   const userId = session?.user?.id ?? "";
   const canWrite = await hasPermission(userId, "payment.write");
 
-  const [payments, totals, agents, records, staff] = await Promise.all([
+  const [payments, totals, agents, records, staff, paymentCount] = await Promise.all([
     listPayments({
       partyType: (partyType as never) || undefined,
       kind: (kind as never) || undefined,
-      take: 100,
+      take: PAGE_SIZE,
+      skip: skipFor(page),
     }),
     paymentTotals((partyType as never) || undefined),
     prisma.agent.findMany({
@@ -65,6 +69,12 @@ export default async function PaymentsPage({
       where: { isActive: true, deletedAt: null },
       orderBy: { name: "asc" },
       select: { id: true, name: true },
+    }),
+    prisma.paymentRecord.count({
+      where: {
+        ...(partyType ? { partyType: partyType as never } : {}),
+        ...(kind ? { kind: kind as never } : {}),
+      },
     }),
   ]);
 
@@ -216,6 +226,8 @@ export default async function PaymentsPage({
           ))}
         </ul>
       )}
+
+      <Pagination page={page} total={paymentCount} pageSize={PAGE_SIZE} params={sp} />
     </div>
   );
 }

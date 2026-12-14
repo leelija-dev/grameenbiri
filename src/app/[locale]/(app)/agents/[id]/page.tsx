@@ -1,10 +1,11 @@
-import { Badge, MobileCard } from "@/components";
+import { Badge, MobileCard, Pagination } from "@/components";
 import { Num } from "@/components/num";
 import { getTranslations } from "next-intl/server";
 import { redirect } from "next/navigation";
 import { Link } from "@/i18n/navigation";
 
 import { auth } from "@/lib/auth";
+import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
 import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { prisma } from "@/lib/db";
 import {
@@ -39,13 +40,18 @@ export default async function AgentDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ week?: string; msg?: string; err?: string }>;
+  searchParams: Promise<{ week?: string; msg?: string; err?: string; page?: string; spage?: string }>;
 }) {
   await requirePagePermission("agent.read");
 
   const t = await getTranslations("Agents");
   const { id } = await params;
-  const { week, msg, err } = await searchParams;
+  const sp = await searchParams;
+  const { week, msg, err } = sp;
+  // Dispatches and settlements are two independent lists on one page, so they
+  // get two keys: `page` and `spage`.
+  const page = pageNum(sp);
+  const spage = pageNum(sp, "spage");
   const session = await auth();
   const userId = session?.user?.id ?? "";
   const [canDispatch, canSettle] = await Promise.all([
@@ -61,18 +67,21 @@ export default async function AgentDetailPage({
   });
   if (!agent) redirect("/agents");
 
-  const [records, warehouses, items, dispatches, settlements] = await Promise.all([
-    prisma.weeklyRecord.findMany({
-      where: { agentId: id },
-      orderBy: { weekStart: "desc" },
-      take: 26,
-      select: { id: true, weekStart: true, weekEnd: true, status: true, recordCode: true, registerBook: { select: { name: true } } },
-    }),
-    prisma.warehouse.findMany({ where: { isActive: true }, orderBy: { code: "asc" }, select: { id: true, code: true } }),
-    prisma.stockItem.findMany({ where: { deletedAt: null, isActive: true, kind: "raw" }, orderBy: { code: "asc" }, select: { id: true, code: true, nameEn: true, uomId: true } }),
-    listDispatches(id),
-    listSettlements(id),
-  ]);
+  const [records, warehouses, items, dispatches, settlements, dispatchCount, settlementCount] =
+    await Promise.all([
+      prisma.weeklyRecord.findMany({
+        where: { agentId: id },
+        orderBy: { weekStart: "desc" },
+        take: 26,
+        select: { id: true, weekStart: true, weekEnd: true, status: true, recordCode: true, registerBook: { select: { name: true } } },
+      }),
+      prisma.warehouse.findMany({ where: { isActive: true }, orderBy: { code: "asc" }, select: { id: true, code: true } }),
+      prisma.stockItem.findMany({ where: { deletedAt: null, isActive: true, kind: "raw" }, orderBy: { code: "asc" }, select: { id: true, code: true, nameEn: true, uomId: true } }),
+      listDispatches(id, PAGE_SIZE, skipFor(page)),
+      listSettlements(id, PAGE_SIZE, skipFor(spage)),
+      prisma.agentDispatch.count({ where: { agentId: id } }),
+      prisma.agentSettlement.count({ where: { agentId: id } }),
+    ]);
 
   const activeWeek = week ?? records[0]?.weekStart.toISOString().slice(0, 10) ?? null;
 
@@ -282,6 +291,8 @@ export default async function AgentDetailPage({
             ))}
           </ul>
         )}
+
+        <Pagination page={page} total={dispatchCount} pageSize={PAGE_SIZE} params={sp} />
       </section>
 
       {/* Settlement history */}
@@ -337,6 +348,8 @@ export default async function AgentDetailPage({
           </>
         )}
       </section>
+
+      <Pagination page={spage} total={settlementCount} pageSize={PAGE_SIZE} params={sp} param="spage" />
     </div>
   );
 }

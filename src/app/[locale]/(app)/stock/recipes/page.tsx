@@ -1,9 +1,10 @@
-import { Badge, MobileCard } from "@/components";
+import { Badge, MobileCard, Pagination } from "@/components";
 import { Num } from "@/components/num";
 import { getTranslations } from "next-intl/server";
 
 import { prisma } from "@/lib/db";
 import { auth } from "@/lib/auth";
+import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
 import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { listBatches, listRecipes } from "@/server/stock/recipes";
 
@@ -26,26 +27,34 @@ const ERRORS: Record<string, string> = {
 export default async function RecipesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ msg?: string; err?: string }>;
+  searchParams: Promise<{ msg?: string; err?: string; page?: string; bpage?: string }>;
 }) {
   await requirePagePermission("recipe.read");
 
   const t = await getTranslations("Stock");
-  const { msg, err } = await searchParams;
+  const sp = await searchParams;
+  const { msg, err } = sp;
+  // Two lists, two pagers: `page` drives the recipe cards, `bpage` the batch
+  // history table underneath. Sharing one key would make them jump together.
+  const page = pageNum(sp);
+  const bpage = pageNum(sp, "bpage");
   const session = await auth();
   const can = (p: string) => (session?.user?.id ? hasPermission(session.user.id, p) : Promise.resolve(false));
-  const [canManage, canBatch, items, recipes, warehouses, batches] = await Promise.all([
-    can("recipe.manage"),
-    can("production.batch_write"),
-    prisma.stockItem.findMany({
-      where: { deletedAt: null, isActive: true },
-      orderBy: { code: "asc" },
-      select: { id: true, code: true, nameEn: true, kind: true, uom: { select: { code: true } } },
-    }),
-    listRecipes(),
-    prisma.warehouse.findMany({ where: { isActive: true }, orderBy: { code: "asc" }, select: { id: true, code: true } }),
-    listBatches(25),
-  ]);
+  const [canManage, canBatch, items, recipes, warehouses, batches, recipeCount, batchCount] =
+    await Promise.all([
+      can("recipe.manage"),
+      can("production.batch_write"),
+      prisma.stockItem.findMany({
+        where: { deletedAt: null, isActive: true },
+        orderBy: { code: "asc" },
+        select: { id: true, code: true, nameEn: true, kind: true, uom: { select: { code: true } } },
+      }),
+      listRecipes(PAGE_SIZE, skipFor(page)),
+      prisma.warehouse.findMany({ where: { isActive: true }, orderBy: { code: "asc" }, select: { id: true, code: true } }),
+      listBatches(PAGE_SIZE, skipFor(bpage)),
+      prisma.recipe.count({ where: { deletedAt: null } }),
+      prisma.productionBatch.count(),
+    ]);
 
   const balRows = await prisma.stockBalance.findMany({
     select: { stockItemId: true, warehouseId: true, quantity: true },
@@ -147,6 +156,8 @@ export default async function RecipesPage({
         </div>
       )}
 
+      <Pagination page={page} total={recipeCount} pageSize={PAGE_SIZE} params={sp} />
+
       {/* Batch history */}
       <div>
         <h2 className="text-lg font-semibold">{t("batchesTitle")}</h2>
@@ -219,6 +230,8 @@ export default async function RecipesPage({
           </>
         )}
       </div>
+
+      <Pagination page={bpage} total={batchCount} pageSize={PAGE_SIZE} params={sp} param="bpage" />
     </div>
   );
 }

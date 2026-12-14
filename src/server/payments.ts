@@ -84,6 +84,7 @@ export type PaymentFilters = {
   partyId?: string;
   kind?: PaymentKind;
   take?: number;
+  skip?: number;
 };
 
 export async function listPayments(filters: PaymentFilters = {}) {
@@ -95,6 +96,7 @@ export async function listPayments(filters: PaymentFilters = {}) {
     },
     orderBy: [{ paidOn: "desc" }, { createdAt: "desc" }],
     take: filters.take ?? 100,
+    skip: filters.skip ?? 0,
     include: { recordedBy: { select: { name: true } } },
   });
 }
