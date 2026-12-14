@@ -84,7 +84,7 @@ function AppShell({
   return (
     <div
       data-slot="app-shell"
-      className={cn("flex min-h-svh w-full bg-background text-foreground", className)}
+      className={cn("flex h-svh w-full overflow-hidden bg-background text-foreground", className)}
     >
       <a
         href="#app-shell-main"
@@ -95,7 +95,7 @@ function AppShell({
       <aside
         data-slot="app-shell-sidebar"
         className={cn(
-          "hidden shrink-0 flex-col border-r border-border bg-card transition-[width] duration-200 md:flex",
+          "hidden h-full shrink-0 flex-col border-r border-border bg-card transition-[width] duration-200 md:flex",
           collapsed ? "w-[4.5rem]" : "w-[17.5rem]",
         )}
       >
@@ -112,7 +112,7 @@ function AppShell({
         />
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
         <AppHeader
           user={user}
           signOut={signOut}
@@ -131,7 +131,7 @@ function AppShell({
           id="app-shell-main"
           tabIndex={-1}
           data-slot="app-shell-main"
-          className="flex min-w-0 flex-1 flex-col p-4 outline-none md:p-6"
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-4 outline-none md:p-6"
         >
           {children}
         </main>
