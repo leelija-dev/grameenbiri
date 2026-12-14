@@ -164,6 +164,8 @@ model Warehouse {
   code      String    @unique @db.VarChar(64)
   nameBn    String    @db.VarChar(191)
   nameEn    String    @db.VarChar(191)
+  /// Physical address; free text, shown on the warehouse card and edit form.
+  address   String?   @db.VarChar(511)
   isActive  Boolean   @default(true)
   deletedAt DateTime?
   createdAt DateTime  @default(now())

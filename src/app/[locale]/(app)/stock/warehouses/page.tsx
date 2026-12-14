@@ -44,6 +44,11 @@ export default async function WarehousesPage({
           {t("warehouseCreated")}
         </div>
       ) : null}
+      {msg === "updated" ? (
+        <div className="rounded-xl border border-border bg-card px-4 py-3 text-sm">
+          {t("warehouseUpdated")}
+        </div>
+      ) : null}
       {err ? (
         <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
           {err === "dup" ? t("errWDup") : t("errWCode")}
@@ -56,14 +61,30 @@ export default async function WarehousesPage({
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {warehouses.map((wh) => (
             <div key={wh.id} className="rounded-2xl border border-border bg-card p-5">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-xs text-muted-foreground">{wh.code}</span>
-                <Badge variant="outline">
-                  {wh._count.balances} {t("colQuantity")}
-                </Badge>
+                <div className="flex items-center gap-2">
+                  <Badge variant="outline">
+                    {wh._count.balances} {t("colQuantity")}
+                  </Badge>
+                  {canManage ? (
+                    <CreateWarehouseDialog
+                      warehouse={{
+                        id: wh.id,
+                        code: wh.code,
+                        nameBn: wh.nameBn,
+                        nameEn: wh.nameEn,
+                        address: wh.address,
+                      }}
+                    />
+                  ) : null}
+                </div>
               </div>
               <p className="mt-2 font-medium">{wh.nameEn}</p>
               <p className="text-sm text-muted-foreground">{wh.nameBn}</p>
+              {wh.address ? (
+                <p className="mt-1 break-words text-sm text-muted-foreground">{wh.address}</p>
+              ) : null}
             </div>
           ))}
         </div>
