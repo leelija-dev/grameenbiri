@@ -49,7 +49,15 @@ function DialogContent({
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          // Width, not max-width: `cn` merges same-group classes, so a caller's
+          // `max-w-xl` REPLACED the old `max-w-[calc(100%-2rem)]` cap and every
+          // dialog went full-bleed under 576px. `w-*` and `max-w-*` are
+          // different groups, so the viewport margin now survives any caller.
+          // minmax(0,1fr): an implicit `auto` column takes its min-content size,
+          // so a long <select> option widened the whole column past the screen.
+          // max-h + scroll: an 800px-tall phone must scroll a tall form instead
+          // of clipping it top and bottom.
+          "fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] grid-cols-[minmax(0,1fr)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className,
         )}
         {...props}
