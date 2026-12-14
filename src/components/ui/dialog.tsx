@@ -55,9 +55,12 @@ function DialogContent({
           // different groups, so the viewport margin now survives any caller.
           // minmax(0,1fr): an implicit `auto` column takes its min-content size,
           // so a long <select> option widened the whole column past the screen.
+          // [&>*]:min-w-0: grid/flex children default to `min-width:auto`, so a
+          // child whose content is wider than the column (the recipe ratio row)
+          // blows the box out at 360px even with the column capped.
           // max-h + scroll: an 800px-tall phone must scroll a tall form instead
           // of clipping it top and bottom.
-          "fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] grid-cols-[minmax(0,1fr)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] grid-cols-[minmax(0,1fr)] [&>*]:min-w-0 -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className,
         )}
         {...props}

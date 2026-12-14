@@ -81,7 +81,12 @@ export function CreateRecipeDialog({ items }: { items: ItemOpt[] }) {
             </select>
           </div>
 
-          <fieldset className="flex flex-col gap-2">
+          {/* min-w-0: as a flex item the fieldset's automatic minimum is its
+              min-content, so it sized itself to 358px inside a 296px form and
+              dragged the whole ratio row past the screen at 360px. With it,
+              the fieldset stretches to the form and the select's own min-w-0
+              lets the row shrink. */}
+          <fieldset className="flex min-w-0 flex-col gap-2">
             <legend className="mb-1 text-sm font-medium">{t("fieldRatioItems")}</legend>
             {rows.map((row, i) => (
               <div key={i} className="flex items-center gap-2">
@@ -94,7 +99,10 @@ export function CreateRecipeDialog({ items }: { items: ItemOpt[] }) {
                     )
                   }
                   aria-label={t("fieldItem")}
-                  className="h-10 flex-1 rounded-md border border-input bg-background px-2 text-sm"
+                  // min-w-0: a flex item will not shrink below its widest
+                  // option, so at 360px this row pushed 46px past the dialog
+                  // and the ratio-sum line was clipped at the screen edge.
+                  className="h-10 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-sm"
                 >
                   {raws.map((it) => (
                     <option key={it.id} value={it.id}>
@@ -116,7 +124,7 @@ export function CreateRecipeDialog({ items }: { items: ItemOpt[] }) {
                   }
                   placeholder="0"
                   aria-label="ratio"
-                  className="w-28"
+                  className="w-28 shrink-0"
                 />
                 {rows.length > 1 ? (
                   <Button
@@ -130,7 +138,10 @@ export function CreateRecipeDialog({ items }: { items: ItemOpt[] }) {
                 ) : null}
               </div>
             ))}
-            <div className="flex items-center justify-between pt-1">
+            {/* flex-wrap: on a 320px screen the button and the sum line no
+                longer fit side by side, so the sum drops below instead of
+                being clipped. */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <Button
                 type="button"
                 variant="outline"

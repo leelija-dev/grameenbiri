@@ -43,6 +43,17 @@ export default defineConfig({
       name: "mobile",
       use: { ...devices["Pixel 7"] },
     },
+    {
+      // The reported device (Samsung Galaxy A55) is 360 CSS px - 52px
+      // narrower than the Pixel 7 profile, and that gap is wide enough to
+      // hide a content blow-out: the recipe ratio row overflowed its dialog
+      // by 46px at 360 while fitting comfortably at 412. Runs only the modal
+      // audit, at the end (data from the journeys above is already there),
+      // so the suites stay the same length.
+      name: "mobile-narrow",
+      use: { ...devices["Pixel 7"], viewport: { width: 360, height: 800 } },
+      testMatch: /11-modals\.spec\.ts/,
+    },
   ],
   webServer: {
     command: `powershell -ExecutionPolicy Bypass -File scripts/e2e-stack.ps1${fresh ? " -Fresh -Keep" : ""}`,

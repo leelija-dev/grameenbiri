@@ -57,6 +57,15 @@ describe("DialogContent width", () => {
     expect(className).toContain("grid-cols-[minmax(0,1fr)]");
   });
 
+  it("lets every child shrink instead of blowing the box out", () => {
+    // The column cap alone is not enough: grid/flex children default to
+    // `min-width:auto`, so a child wider than its cell (the recipe ratio row,
+    // 46px over at 360px) still overflows the dialog. This is the guard for
+    // that second mechanism.
+    const { className } = renderContent();
+    expect(className).toContain("[&>*]:min-w-0");
+  });
+
   it("caps its height so a tall form scrolls instead of being clipped", () => {
     const { className } = renderContent();
     expect(className).toContain("max-h-[calc(100dvh-2rem)]");
