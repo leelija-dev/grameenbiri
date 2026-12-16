@@ -2,11 +2,12 @@ import { getTranslations } from "next-intl/server";
 import { MobileCard, Pagination } from "@/components";
 import { Num } from "@/components/num";
 
+import { Link } from "@/i18n/navigation";
 import { prisma } from "@/lib/db";
 import { auth } from "@/lib/auth";
 import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
-import { listPackagingEntries } from "@/server/packaging";
+import { getConversionConfig, listPackagingEntries } from "@/server/packaging";
 
 import { PackagingDialog } from "./packaging-form";
 
@@ -25,15 +26,48 @@ export default async function PackagingPage({
   const page = pageNum(sp);
   const session = await auth();
   const userId = session?.user?.id ?? "";
-  const [canEntry, canCorrect] = await Promise.all([
+  const [canEntry, canCorrect, canConfigure] = await Promise.all([
     hasPermission(userId, "packaging.entry"),
     hasPermission(userId, "data.correct"),
+    hasPermission(userId, "settings.manage"),
   ]);
 
-  const [entries, entryCount] = await Promise.all([
+  const [entries, entryCount, conversion, warehouses, stockItems, balances] = await Promise.all([
     listPackagingEntries(PAGE_SIZE, skipFor(page)),
     prisma.packagingEntry.count(),
+    // Everything below only feeds the create dialog - viewers never pay for it.
+    canEntry ? getConversionConfig() : null,
+    canEntry
+      ? prisma.warehouse.findMany({
+          where: { isActive: true, deletedAt: null },
+          orderBy: { code: "asc" },
+          select: { id: true, code: true },
+        })
+      : [],
+    canEntry
+      ? prisma.stockItem.findMany({
+          where: { deletedAt: null, isActive: true },
+          orderBy: { code: "asc" },
+          select: { id: true, code: true, nameEn: true, uom: { select: { code: true } } },
+        })
+      : [],
+    canEntry
+      ? prisma.stockBalance.findMany({
+          select: { stockItemId: true, warehouseId: true, quantity: true },
+        })
+      : [],
   ]);
+
+  const itemOpts = stockItems.map((i) => ({
+    id: i.id,
+    code: i.code,
+    nameEn: i.nameEn,
+    uomCode: i.uom.code,
+  }));
+  const balanceMap: Record<string, number> = {};
+  for (const b of balances) {
+    balanceMap[`${b.stockItemId}>${b.warehouseId}`] = Number(b.quantity);
+  }
 
   /** Edit-dialog payload, built once so the table row and the mobile card
       can never drift apart. */
@@ -53,7 +87,18 @@ export default async function PackagingPage({
 
   const msgText =
     msg === "created" ? t("entryCreated") : msg === "corrected" ? t("entryCorrected") : null;
-  const errText = err === "date" ? t("errDate") : err === "qty" ? t("errQty") : null;
+  // Every code createPackagingAction can emit has a message here; an unknown
+  // code shows nothing rather than an unrelated sentence.
+  const ERRORS: Record<string, string> = {
+    date: "errDate",
+    qty: "errQty",
+    source: "errSource",
+    output: "errOutput",
+    conversion: "errConversion",
+    insufficient: "errInsufficient",
+    stock: "errStock",
+  };
+  const errText = err && err in ERRORS ? t(ERRORS[err] as "errQty") : null;
 
   return (
     <div className="flex flex-1 flex-col gap-6 p-6 lg:p-8">
@@ -62,7 +107,24 @@ export default async function PackagingPage({
           <h1 className="text-2xl font-semibold tracking-tight">{t("packagingTitle")}</h1>
           <p className="text-sm text-muted-foreground">{t("packagingSubtitle")}</p>
         </div>
-        {canEntry ? <PackagingDialog /> : null}
+        <div className="flex gap-2">
+          {canConfigure ? (
+            <Link
+              href="/admin/conversion"
+              className="inline-flex h-10 items-center rounded-md border border-border px-4 text-sm font-medium hover:border-primary/50"
+            >
+              {t("conversionLink")}
+            </Link>
+          ) : null}
+          {canEntry ? (
+            <PackagingDialog
+              config={conversion ?? undefined}
+              warehouses={warehouses}
+              items={itemOpts}
+              balances={balanceMap}
+            />
+          ) : null}
+        </div>
       </div>
 
       {msgText ? (
@@ -160,7 +222,7 @@ export default async function PackagingPage({
       {entries.length > 0 ? (
         <p className="text-xs text-muted-foreground">
           {t("enteredBy")}: {entries[0].enteredBy?.name ?? "—"}
-          {canCorrect ? ` · ${t("edit")}: admin only (data.correct)` : ""}
+          {canCorrect ? ` · ${t("editAdminOnly")}` : ""}
         </p>
       ) : null}
 

@@ -7,10 +7,12 @@ import { auth } from "@/lib/auth";
 import { requirePermission } from "@/lib/permissions";
 import { localizeHref } from "@/i18n/routing";
 import { parseNum } from "@/lib/format";
+import { StockError } from "@/server/stock/movements";
 import {
   createPackagingEntry,
   correctPackagingEntry,
   PackagingError,
+  type PackagingSourceLine,
 } from "@/server/packaging";
 
 const BACK = "/packaging";
@@ -23,6 +25,56 @@ function back(locale: string, params: Record<string, string>): string {
 /** Accepts Latin OR Bengali digits (type=decimal inputs send raw strings). */
 function num(v: FormDataEntryValue | null): number {
   return parseNum(String(v ?? "").trim());
+}
+
+/**
+ * Failure -> `?err=` code. Every code here has a message on the packaging
+ * page; an unmapped code would render nothing (silent failure), so anything
+ * unknown is rethrown rather than guessed at.
+ */
+function mapCreateError(e: unknown): string {
+  if (e instanceof PackagingError) {
+    switch (e.code) {
+      case "bad_date":
+        return "date";
+      case "bad_source":
+      case "bad_source_total":
+        return "source";
+      case "bad_output":
+        return "output";
+      case "conversion_missing":
+        return "conversion";
+      default:
+        return "qty";
+    }
+  }
+  if (e instanceof StockError) {
+    switch (e.code) {
+      case "insufficient":
+        return "insufficient";
+      case "item_inactive":
+      case "warehouse_missing":
+      case "no_path":
+        return "stock";
+      default:
+        return "qty";
+    }
+  }
+  throw e;
+}
+
+/** Source lines posted by the dialog: `src_count` rows of item/wh/qty. */
+function readSources(formData: FormData): PackagingSourceLine[] {
+  const count = Math.max(0, Math.trunc(num(formData.get("src_count")) || 0));
+  const sources: PackagingSourceLine[] = [];
+  for (let i = 0; i < count; i++) {
+    sources.push({
+      stockItemId: String(formData.get(`src_item_${i}`) ?? "").trim(),
+      warehouseId: String(formData.get(`src_wh_${i}`) ?? "").trim(),
+      quantity: num(formData.get(`src_qty_${i}`)),
+    });
+  }
+  return sources;
 }
 
 export async function createPackagingAction(formData: FormData): Promise<void> {
@@ -43,13 +95,12 @@ export async function createPackagingAction(formData: FormData): Promise<void> {
       payDateIso: String(formData.get("payDate") ?? "") || null,
       payAmount: num(formData.get("payAmount")) || 0,
       remarks: String(formData.get("remarks") ?? "").trim() || null,
+      outputWarehouseId: String(formData.get("outputWarehouseId") ?? "").trim(),
+      sources: readSources(formData),
       actorId: session.user.id,
     });
   } catch (e) {
-    if (e instanceof PackagingError) {
-      redirect(back(locale, { err: e.code === "bad_date" ? "date" : "qty" }));
-    }
-    throw e;
+    redirect(back(locale, { err: mapCreateError(e) }));
   }
   redirect(back(locale, { msg: "created" }));
 }

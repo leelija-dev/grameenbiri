@@ -40,6 +40,10 @@ function entry(entryDateIso: string, patch: Partial<PackagingInput> = {}): Packa
     bag: 0,
     work: 0,
     payAmount: 0,
+    // No source draw by default: with the fixture rates at 0 the requirement
+    // is 0, so nothing has to be taken out of the warehouse.
+    sources: [],
+    outputWarehouseId: FIX.warehouseId,
     actorId: FIX.userId,
     ...patch,
   };

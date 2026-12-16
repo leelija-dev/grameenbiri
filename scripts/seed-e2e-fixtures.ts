@@ -154,6 +154,36 @@ async function main() {
   }
   console.log("balances: 10000 g x2");
 
+  // 5b. Packaging conversion: every brand's packets land as the blend item,
+  //     and the rates make the packaging journey's arithmetic exact -
+  //     e2e/05-packaging.spec.ts posts 10/20/5/5 packets, i.e.
+  //     10x2 + 20x3 + 5x1 + 5x1 = 90 biri out of the warehouse.
+  await prisma.appSetting.upsert({
+    where: { id: "singleton" },
+    update: {
+      binduBiriPerPacket: 2,
+      gramBiriPerPacket: 3,
+      filterBiriPerPacket: 1,
+      otherBiriPerPacket: 1,
+      binduItemId: BLEND,
+      gramItemId: BLEND,
+      filterItemId: BLEND,
+      otherItemId: BLEND,
+    },
+    create: {
+      id: "singleton",
+      binduBiriPerPacket: 2,
+      gramBiriPerPacket: 3,
+      filterBiriPerPacket: 1,
+      otherBiriPerPacket: 1,
+      binduItemId: BLEND,
+      gramItemId: BLEND,
+      filterItemId: BLEND,
+      otherItemId: BLEND,
+    },
+  });
+  console.log("conversion: 2/3/1/1 biri per packet -> E2E-BLEND");
+
   // 6. Register book (unassigned -> any admin can mutate it).
   await prisma.registerBook.upsert({
     where: { id: BOOK },
