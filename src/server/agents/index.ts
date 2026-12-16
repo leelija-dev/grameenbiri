@@ -2,8 +2,12 @@ import { prisma } from "@/lib/db";
 import { recordAudit } from "@/lib/audit";
 
 /**
- * Agents (external parties, no login) - minimal surface needed by P4
- * registers. Dispatch/returns/settlement arrive with P5.
+ * Agents (external parties, no login): catalog + CRUD. The flows that act on
+ * an agent live beside it - dispatches.ts (material out/in) and
+ * settlement.ts (হিসাব / DUE).
+ *
+ * Rehomed from `server/registers/agents.ts`: the agent list is no longer a
+ * register concern, it is the app's primary workspace.
  */
 
 export class AgentError extends Error {

@@ -11,6 +11,8 @@ import {
   getRecordDetail,
   listRecordsForWeek,
   listWeeks,
+  listWeeksForAgent,
+  openWeekForAgent,
   reopenRecord,
   saveDailyEntries,
   saveRecordFinal,
@@ -136,6 +138,106 @@ describe("createRecord", () => {
   });
 });
 
+describe("openWeekForAgent (the agent page's flow)", () => {
+  it("rejects an unparseable week", async () => {
+    await expect(
+      openWeekForAgent({ agentId: FIX.agentId, weekStartIso: "nope" }, admin),
+    ).rejects.toMatchObject({ code: "bad_date" });
+  });
+
+  it("rejects an unknown agent", async () => {
+    await expect(
+      openWeekForAgent({ agentId: "ghost", weekStartIso: W3 }, admin),
+    ).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("opens a BOOKLESS record - the book column is gone from this flow", async () => {
+    // W0 precedes every fixture record, so its opening source is deterministic
+    // ("manual") regardless of what an earlier test closed.
+    const record = await openWeekForAgent({ agentId: FIX.agentId, weekStartIso: W0 }, admin);
+
+    expect(record.registerBookId).toBeNull();
+    expect(record.agentId).toBe(FIX.agentId);
+    expect(record.status).toBe("open");
+    expect(record.openingSource).toBe("manual");
+    expect(record.recordCode).toBe("01"); // first record of that week
+  });
+
+  it("numbers records within the week rather than within a book", async () => {
+    await openWeekForAgent({ agentId: FIX.agentId, weekStartIso: W3 }, admin);
+    const second = await openWeekForAgent({ agentId: FIX.agentId2, weekStartIso: W3 }, admin);
+
+    expect(second.recordCode).toBe("02");
+  });
+
+  it("refuses a second record for the same agent + week", async () => {
+    await openWeekForAgent({ agentId: FIX.agentId, weekStartIso: W3 }, admin);
+    await expect(
+      openWeekForAgent({ agentId: FIX.agentId, weekStartIso: W3 }, admin),
+    ).rejects.toMatchObject({ code: "exists" });
+  });
+
+  it("carries forward the previous closed week's জের", async () => {
+    await seedEntries(FIX.recordId2, W2.start);
+    await saveRecordFinal(FIX.recordId2, admin);
+    await closeRecord(FIX.recordId2, admin);
+
+    const record = await openWeekForAgent({ agentId: FIX.agentId, weekStartIso: W3 }, admin);
+    expect(record.openingSource).toBe("carry");
+  });
+
+  it("writes an audit row", async () => {
+    const record = await openWeekForAgent({ agentId: FIX.agentId, weekStartIso: W3 }, admin);
+
+    const audit = await prisma.auditLog.findFirst({
+      where: { action: "weekly_record_created", entityId: record.id },
+    });
+    expect(audit?.after).toMatchObject({
+      recordCode: "01",
+      openingSource: record.openingSource,
+    });
+  });
+
+  it("leaves the book pages' records untouched", async () => {
+    await openWeekForAgent({ agentId: FIX.agentId, weekStartIso: W3 }, admin);
+
+    // The fixture records still belong to their book: opening from the agent
+    // page must not steal or reassign them.
+    const fixture = await prisma.weeklyRecord.findUniqueOrThrow({
+      where: { id: FIX.recordId },
+      select: { registerBookId: true },
+    });
+    expect(fixture.registerBookId).toBe(FIX.bookId);
+    expect(await listRecordsForWeek(FIX.bookId, W1.start, admin)).toHaveLength(1);
+  });
+});
+
+describe("listWeeksForAgent", () => {
+  it("returns 8 calendar cells and fills the ones that have a record", async () => {
+    const cells = await listWeeksForAgent(FIX.agentId);
+
+    // The strip is built from the CALENDAR, so it works with zero records -
+    // a brand new agent still sees its weeks.
+    expect(cells).toHaveLength(8);
+
+    const withRecord = cells.filter((c) => c.recordId !== null);
+    // The two fixture records (week 1 and week 2) both fall inside the window.
+    expect(withRecord).toHaveLength(2);
+    expect(withRecord.every((c) => c.recordCode !== null && c.status !== null)).toBe(true);
+    expect(cells.filter((c) => c.recordId === null).every((c) => c.status === null)).toBe(true);
+  });
+
+  it("is scoped to the agent: another agent's records never show up", async () => {
+    await openWeekForAgent({ agentId: FIX.agentId, weekStartIso: W3 }, admin);
+
+    const mine = await listWeeksForAgent(FIX.agentId);
+    const other = await listWeeksForAgent(FIX.agentId2);
+
+    expect(mine.find((c) => c.weekStart === W3)?.recordId).not.toBeNull();
+    expect(other.find((c) => c.weekStart === W3)?.recordId).toBeNull();
+  });
+});
+
 describe("saveDailyEntries", () => {
   it("rejects a date outside the week", async () => {
     await expect(
@@ -198,6 +300,40 @@ describe("saveDailyEntries", () => {
     await seedEntries();
     await saveDailyEntries(FIX.recordId, [{ dateIso: day(1), net: 0, scrap: 0 }], admin);
 
+    expect(
+      await prisma.registerDailyEntry.count({ where: { weeklyRecordId: FIX.recordId } }),
+    ).toBe(0);
+  });
+
+  it("saves the day's note (Excel's মন্তব্য column)", async () => {
+    await saveDailyEntries(
+      FIX.recordId,
+      [{ dateIso: day(1), net: 1000, scrap: 100, note: "Return from Pintu" }],
+      admin,
+    );
+
+    const detail = await getRecordDetail(FIX.recordId, admin);
+    expect(detail.entries[0]?.note).toBe("Return from Pintu");
+  });
+
+  it("KEEPS a day that carries only a note (0 net, 0 scrap)", async () => {
+    // Excel has days with no production but a material note; the 0/0 clear
+    // rule must not swallow them.
+    await saveDailyEntries(
+      FIX.recordId,
+      [{ dateIso: day(2), net: 0, scrap: 0, note: "53 unit 1 bag with tana RETURN" }],
+      admin,
+    );
+
+    const row = await prisma.registerDailyEntry.findFirst({
+      where: { weeklyRecordId: FIX.recordId, entryDate: new Date(day(2)) },
+    });
+    expect(row).not.toBeNull();
+    expect(Number(row?.netQty)).toBe(0);
+    expect(row?.note).toBe("53 unit 1 bag with tana RETURN");
+
+    // ...and clearing still works when there is no note to preserve.
+    await saveDailyEntries(FIX.recordId, [{ dateIso: day(2), net: 0, scrap: 0 }], admin);
     expect(
       await prisma.registerDailyEntry.count({ where: { weeklyRecordId: FIX.recordId } }),
     ).toBe(0);

@@ -99,7 +99,7 @@ export default async function PaymentsPage({
             agents={partyOpts(agents)}
             records={records.map((r) => ({
               id: r.id,
-              label: `${r.registerBook.code} Sl.${r.recordCode} — ${r.agent.name} (${r.weekStart.toISOString().slice(0, 10)})`,
+              label: `${r.registerBook ? `${r.registerBook.code} ` : ""}Sl.${r.recordCode} — ${r.agent.name} (${r.weekStart.toISOString().slice(0, 10)})`,
             }))}
             staff={partyOpts(staff)}
           />

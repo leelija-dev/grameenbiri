@@ -150,7 +150,8 @@ export default async function AgentDetailPage({
               >
                 <div className="font-medium">{iso.slice(5)}</div>
                 <div className={`text-xs ${active ? "opacity-80" : "text-muted-foreground"}`}>
-                  {r.registerBook.name} · Sl.{r.recordCode} {r.status === "closed" ? "✓" : "•"}
+                  {r.registerBook ? `${r.registerBook.name} · ` : ""}Sl.{r.recordCode}{" "}
+                  {r.status === "closed" ? "✓" : "•"}
                 </div>
               </Link>
             );

@@ -45,7 +45,10 @@ async function loadRecordForWrite(recordId: string, ctx: Ctx) {
     include: { registerBook: true },
   });
   if (!record) throw new RecordError("not_found");
-  if (!canMutateBook(record.registerBook, ctx.userId, ctx.canAssign)) {
+  // Records opened from the agent page carry no book (books are deleted in
+  // the next stage); those are gated by the permission checks in the action
+  // layer instead of by book ownership.
+  if (record.registerBook && !canMutateBook(record.registerBook, ctx.userId, ctx.canAssign)) {
     throw new RecordError("forbidden");
   }
   return record;
@@ -57,12 +60,15 @@ async function loadRecordForRead(recordId: string, ctx: Ctx) {
     include: { registerBook: true },
   });
   if (!record) throw new RecordError("not_found");
-  // Reads use the same visibility rule as the books list.
-  const visible =
-    ctx.canAssign ||
-    record.registerBook.staffAccountId === ctx.userId ||
-    record.registerBook.staffAccountId === null;
-  if (!visible) throw new RecordError("forbidden");
+  // Reads use the same visibility rule as the books list; bookless records
+  // (opened from the agent page) are readable by anyone with page access.
+  if (record.registerBook) {
+    const visible =
+      ctx.canAssign ||
+      record.registerBook.staffAccountId === ctx.userId ||
+      record.registerBook.staffAccountId === null;
+    if (!visible) throw new RecordError("forbidden");
+  }
   return record;
 }
 
@@ -84,9 +90,11 @@ export type WeekCell = {
   agentName: string | null;
 };
 
-/** Weeks around `anchor` (default: today), one row per week for a book. */
-export async function listWeeks(bookId: string, ctx: Ctx, anchor?: Date): Promise<WeekCell[]> {
-  await getBook(bookId, ctx.userId, ctx.canAssign);
+/** Weeks around `anchor` (default: today), one row per week for a scope. */
+async function weekCells(
+  scope: Prisma.WeeklyRecordWhereInput,
+  anchor?: Date,
+): Promise<WeekCell[]> {
   const settings = await prisma.appSetting.findUnique({ where: { id: "singleton" } });
   const startDay = settings?.weekStartDay ?? 1;
   const today = anchor ?? new Date();
@@ -110,7 +118,7 @@ export async function listWeeks(bookId: string, ctx: Ctx, anchor?: Date): Promis
 
   const records = await prisma.weeklyRecord.findMany({
     where: {
-      registerBookId: bookId,
+      ...scope,
       weekStart: { gte: new Date(cells[0].weekStart), lte: new Date(cells[cells.length - 1].weekStart) },
     },
     include: { agent: { select: { name: true } }, dailyEntries: { select: { id: true } } },
@@ -135,6 +143,21 @@ export async function listWeeks(bookId: string, ctx: Ctx, anchor?: Date): Promis
   return cells;
 }
 
+/** Weeks around `anchor` for a book (the book page's strip). */
+export async function listWeeks(bookId: string, ctx: Ctx, anchor?: Date): Promise<WeekCell[]> {
+  await getBook(bookId, ctx.userId, ctx.canAssign);
+  return weekCells({ registerBookId: bookId }, anchor);
+}
+
+/**
+ * Weeks around `anchor` for ONE agent (the agent page's strip). Works with
+ * zero records - the cells come from the calendar, not from rows - so a brand
+ * new agent already shows its week strip.
+ */
+export async function listWeeksForAgent(agentId: string, anchor?: Date): Promise<WeekCell[]> {
+  return weekCells({ agentId }, anchor);
+}
+
 export async function listRecordsForWeek(bookId: string, weekStartIso: string, ctx: Ctx) {
   await getBook(bookId, ctx.userId, ctx.canAssign);
   return prisma.weeklyRecord.findMany({
@@ -151,6 +174,78 @@ export async function listRecordsForWeek(bookId: string, weekStartIso: string, c
 // ---------------------------------------------------------------------------
 // Create (Sl. No. sequence + opening carry-forward)
 // ---------------------------------------------------------------------------
+
+type CoreRecordInput = {
+  registerBookId: string | null;
+  agentId: string;
+  weekStart: Date;
+  recordCode: string;
+  /** Previous record of the SAME agent - its latest closing is the জের source. */
+  prevRecordId: string | null;
+};
+
+/**
+ * Create the record + materialise the carry-forward in one transaction, and
+ * audit it. Shared by the book flow and the agent page flow so the two can
+ * never diverge on opening semantics.
+ */
+async function createRecordCore(input: CoreRecordInput, userId: string) {
+  const prevClosing = input.prevRecordId
+    ? await prisma.weeklyClosing.findFirst({
+        where: { weeklyRecordId: input.prevRecordId },
+        orderBy: { computedAt: "desc" },
+      })
+    : null;
+  const carry = prevClosing !== null;
+  const snapshot = (prevClosing?.snapshot ?? null) as {
+    materials?: { stockItemId: string; balance: number }[];
+  } | null;
+
+  const weekEnd = new Date(input.weekStart.getTime() + 6 * 86_400_000);
+
+  const record = await prisma.$transaction(async (tx) => {
+    const created = await tx.weeklyRecord.create({
+      data: {
+        recordCode: input.recordCode,
+        registerBookId: input.registerBookId,
+        agentId: input.agentId,
+        weekStart: input.weekStart,
+        weekEnd,
+        openingSource: carry ? "carry" : "manual",
+      },
+    });
+
+    // Carry-forward: materialize last week's জের as opening movements.
+    if (carry && snapshot?.materials) {
+      const rows = snapshot.materials
+        .filter((m) => Number(m.balance) !== 0)
+        .map((m) => ({
+          weeklyRecordId: created.id,
+          kind: "opening" as const,
+          stockItemId: m.stockItemId,
+          quantity: m.balance,
+          occurredAt: input.weekStart,
+          note: "carry-forward",
+        }));
+      if (rows.length > 0) await tx.recordMovement.createMany({ data: rows });
+    }
+    return created;
+  });
+
+  await recordAudit({
+    accountId: userId,
+    action: "weekly_record_created",
+    entity: "weekly_record",
+    entityId: record.id,
+    after: {
+      recordCode: input.recordCode,
+      agentId: input.agentId,
+      weekStart: input.weekStart.toISOString().slice(0, 10),
+      openingSource: carry ? "carry" : "manual",
+    },
+  });
+  return record;
+}
 
 export async function createRecord(
   input: { bookId: string; agentId: string; weekStartIso: string },
@@ -188,65 +283,74 @@ export async function createRecord(
   });
   const recordCode = recordCodeFor(sameWeekCount);
 
-  // Opening source: carry from the previous record's latest closing, else manual.
   const prevRecord = await prisma.weeklyRecord.findFirst({
     where: { registerBookId: book.id, agentId: input.agentId, weekStart: { lt: bounds.start } },
     orderBy: { weekStart: "desc" },
   });
-  let prevClosing: Prisma.WeeklyClosingGetPayload<Record<string, never>> | null = null;
-  if (prevRecord) {
-    prevClosing = await prisma.weeklyClosing.findFirst({
-      where: { weeklyRecordId: prevRecord.id },
-      orderBy: { computedAt: "desc" },
-    });
-  }
-  const carry = prevClosing !== null;
-  const snapshot = (prevClosing?.snapshot ?? null) as {
-    materials?: { stockItemId: string; balance: number }[];
-  } | null;
 
-  const record = await prisma.$transaction(async (tx) => {
-    const created = await tx.weeklyRecord.create({
-      data: {
-        recordCode,
-        registerBookId: book.id,
-        agentId: input.agentId,
-        weekStart: bounds.start,
-        weekEnd: bounds.end,
-        openingSource: carry ? "carry" : "manual",
-      },
-    });
-
-    // Carry-forward: materialize last week's জের as opening movements.
-    if (carry && snapshot?.materials) {
-      const rows = snapshot.materials
-        .filter((m) => Number(m.balance) !== 0)
-        .map((m) => ({
-          weeklyRecordId: created.id,
-          kind: "opening" as const,
-          stockItemId: m.stockItemId,
-          quantity: m.balance,
-          occurredAt: bounds.start,
-          note: "carry-forward",
-        }));
-      if (rows.length > 0) await tx.recordMovement.createMany({ data: rows });
-    }
-    return created;
-  });
-
-  await recordAudit({
-    accountId: ctx.userId,
-    action: "weekly_record_created",
-    entity: "weekly_record",
-    entityId: record.id,
-    after: {
-      recordCode,
+  return createRecordCore(
+    {
+      registerBookId: book.id,
       agentId: input.agentId,
-      weekStart: bounds.start.toISOString().slice(0, 10),
-      openingSource: carry ? "carry" : "manual",
+      weekStart: bounds.start,
+      recordCode,
+      prevRecordId: prevRecord?.id ?? null,
     },
+    ctx.userId,
+  );
+}
+
+/**
+ * Open a week for an agent FROM THE AGENT PAGE - no book involved (books are
+ * deleted in the next stage). Same lifecycle and same জেर carry-forward as
+ * `createRecord`; the Sl. No. is the sequence within the week.
+ */
+export async function openWeekForAgent(
+  input: { agentId: string; weekStartIso: string },
+  ctx: { userId: string },
+) {
+  const weekStart = new Date(input.weekStartIso);
+  if (Number.isNaN(weekStart.getTime())) throw new RecordError("bad_date");
+
+  const agent = await prisma.agent.findFirst({
+    where: { id: input.agentId, deletedAt: null },
+    select: { id: true },
   });
-  return record;
+  if (!agent) throw new RecordError("not_found");
+
+  // Books still exist at this point, so the bookless unique key is not in the
+  // schema yet - check by hand exactly where the constraint will live later.
+  const duplicate = await prisma.weeklyRecord.findFirst({
+    where: { agentId: input.agentId, weekStart },
+    select: { id: true },
+  });
+  if (duplicate) throw new RecordError("exists");
+
+  const weekStartDay = (await prisma.appSetting.findUnique({ where: { id: "singleton" } }))
+    ?.weekStartDay ?? 1;
+  const bounds = weekBounds(weekStart, weekStartDay);
+
+  const sameWeekCount = await prisma.weeklyRecord.count({
+    where: { weekStart: bounds.start },
+  });
+  const recordCode = recordCodeFor(sameWeekCount);
+
+  const prevRecord = await prisma.weeklyRecord.findFirst({
+    where: { agentId: input.agentId, weekStart: { lt: bounds.start } },
+    orderBy: { weekStart: "desc" },
+    select: { id: true },
+  });
+
+  return createRecordCore(
+    {
+      registerBookId: null,
+      agentId: input.agentId,
+      weekStart: bounds.start,
+      recordCode,
+      prevRecordId: prevRecord?.id ?? null,
+    },
+    ctx.userId,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -255,38 +359,42 @@ export async function createRecord(
 
 export async function saveDailyEntries(
   recordId: string,
-  rows: { dateIso: string; net: number; scrap: number }[],
+  rows: { dateIso: string; net: number; scrap: number; note?: string | null }[],
   ctx: Ctx,
 ) {
   const record = await loadRecordForWrite(recordId, ctx);
   assertDraft(record);
 
-  const upserts: { date: Date; net: number; scrap: number; total: number }[] = [];
+  const upserts: { date: Date; net: number; scrap: number; total: number; note: string | null }[] = [];
   const clears: Date[] = [];
   for (const row of rows) {
     const date = new Date(row.dateIso);
     if (Number.isNaN(date.getTime())) throw new RecordError("bad_date");
     if (date < record.weekStart || date > record.weekEnd) throw new RecordError("bad_date");
     if (!Number.isFinite(row.net) || !Number.isFinite(row.scrap) || row.net < 0 || row.scrap < 0) throw new RecordError("bad_qty");
-    if (row.net === 0 && row.scrap === 0) {
+    const note = row.note?.trim() || null;
+    // 0/0 clears the row - but a day that carries only a note (Excel's
+    // "Return from Pintu" days) must survive, so clearing needs no note.
+    if (row.net === 0 && row.scrap === 0 && !note) {
       clears.push(date); // draft-phase: a cleared row deletes its entry
       continue;
     }
     const total = Math.round((row.net + row.scrap) * 1000) / 1000;
-    upserts.push({ date, net: row.net, scrap: row.scrap, total });
+    upserts.push({ date, net: row.net, scrap: row.scrap, total, note });
   }
   if (upserts.length === 0 && clears.length === 0) throw new RecordError("bad_qty");
 
   for (const e of upserts) {
     await prisma.registerDailyEntry.upsert({
       where: { weeklyRecordId_entryDate: { weeklyRecordId: record.id, entryDate: e.date } },
-      update: { netQty: e.net, scrapQty: e.scrap, totalQty: e.total, enteredById: ctx.userId },
+      update: { netQty: e.net, scrapQty: e.scrap, totalQty: e.total, note: e.note, enteredById: ctx.userId },
       create: {
         weeklyRecordId: record.id,
         entryDate: e.date,
         netQty: e.net,
         scrapQty: e.scrap,
         totalQty: e.total,
+        note: e.note,
         enteredById: ctx.userId,
       },
     });
@@ -418,10 +526,12 @@ async function footerMaterials(agentId: string): Promise<
   return raws.map((r) => ({ stockItemId: r.id, code: r.code, rate: Number(r.consumptionPerPic ?? 0) }));
 }
 
-async function prevDueFor(record: { registerBookId: string; agentId: string; weekStart: Date }): Promise<number> {
+async function prevDueFor(record: { registerBookId: string | null; agentId: string; weekStart: Date }): Promise<number> {
   const prevRecord = await prisma.weeklyRecord.findFirst({
     where: {
-      registerBookId: record.registerBookId,
+      // A bookless record (opened from the agent page) chains DUE across the
+      // agent's whole history; book records keep their book scope for now.
+      ...(record.registerBookId ? { registerBookId: record.registerBookId } : {}),
       agentId: record.agentId,
       weekStart: { lt: record.weekStart },
     },
@@ -439,7 +549,14 @@ async function prevDueFor(record: { registerBookId: string; agentId: string; wee
 
 export type RecordDetail = {
   record: Awaited<ReturnType<typeof loadRecordForRead>>;
-  entries: { id: string; entryDate: Date; net: number; scrap: number; total: number }[];
+  entries: {
+    id: string;
+    entryDate: Date;
+    net: number;
+    scrap: number;
+    total: number;
+    note: string | null;
+  }[];
   movements: {
     id: string;
     kind: string;
@@ -498,7 +615,11 @@ export async function getRecordDetail(recordId: string, ctx: Ctx): Promise<Recor
   });
 
   const canEdit = !record.isFinal && record.status === "open";
-  const visible = ctx.canAssign || record.registerBook.staffAccountId === ctx.userId || record.registerBook.staffAccountId === null;
+  const visible =
+    !record.registerBook ||
+    ctx.canAssign ||
+    record.registerBook.staffAccountId === ctx.userId ||
+    record.registerBook.staffAccountId === null;
   if (!visible) throw new RecordError("forbidden");
 
   return {
@@ -509,6 +630,7 @@ export async function getRecordDetail(recordId: string, ctx: Ctx): Promise<Recor
       net: Number(e.netQty),
       scrap: Number(e.scrapQty),
       total: Number(e.totalQty),
+      note: e.note,
     })),
     movements: movements.map((mv) => ({
       id: mv.id,

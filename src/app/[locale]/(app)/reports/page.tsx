@@ -84,7 +84,7 @@ export default async function ReportsPage({
           reports={REPORTS.map((r) => ({ key: r.key, label: `${r.labelBn} / ${r.labelEn}`, needs: r.needs }))}
           records={records.map((r) => ({
             id: r.id,
-            label: `${r.registerBook.code} Sl.${r.recordCode} — ${r.agent.name} (${r.weekStart.toISOString().slice(0, 10)})`,
+            label: `${r.registerBook ? `${r.registerBook.code} ` : ""}Sl.${r.recordCode} — ${r.agent.name} (${r.weekStart.toISOString().slice(0, 10)})`,
           }))}
           agents={agents.map((a) => ({ id: a.id, label: `${a.code} — ${a.name}` }))}
           labels={{

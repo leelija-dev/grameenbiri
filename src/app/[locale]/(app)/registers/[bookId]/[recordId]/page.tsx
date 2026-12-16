@@ -108,9 +108,17 @@ export default async function RecordSheetPage({
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <Link href={`/registers/${bookId}`} className="text-sm text-muted-foreground hover:underline">
-            ← {record.registerBook.name}
-          </Link>
+          {record.registerBook ? (
+            <Link href={`/registers/${bookId}`} className="text-sm text-muted-foreground hover:underline">
+              ← {record.registerBook.name}
+            </Link>
+          ) : (
+            // Bookless record (opened from the agent page): the way back is
+            // the agent, not a book.
+            <Link href={`/agents/${record.agentId}`} className="text-sm text-muted-foreground hover:underline">
+              ← {agent.name}
+            </Link>
+          )}
           <h1 className="mt-1 text-2xl font-semibold tracking-tight">
             {t("sheetTitle")}{" "}
             <span className="font-mono text-xl text-primary">Sl. {record.recordCode}</span>

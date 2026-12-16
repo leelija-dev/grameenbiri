@@ -116,7 +116,10 @@ async function weeklyRegister(params: ReportParams): Promise<ReportSheet> {
   return {
     title: `Register ${record.recordCode} — ${record.agent.name}`,
     meta: [
-      `Book: ${record.registerBook.name} (${record.registerBook.code})`,
+      // Bookless records (opened from the agent page) have no book line.
+      ...(record.registerBook
+        ? [`Book: ${record.registerBook.name} (${record.registerBook.code})`]
+        : []),
       `Agent: ${record.agent.name} (${record.agent.code})`,
       `Week: ${iso(record.weekStart)} → ${iso(record.weekEnd)}`,
       `Status: ${record.status}${record.isFinal ? " / final" : ""}`,
@@ -169,7 +172,8 @@ async function scrapAnalysis(params: ReportParams): Promise<ReportSheet> {
     const scrap = r.dailyEntries.reduce((a, e) => a + Number(e.scrapQty), 0);
     const total = net + scrap;
     return [
-      r.registerBook.name,
+      // Bookless records have no book; stage 2 regroups this report by agent.
+      r.registerBook?.name ?? "—",
       r.agent.name,
       iso(r.weekStart),
       net,

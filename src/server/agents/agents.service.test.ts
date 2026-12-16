@@ -1,7 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { prisma } from "@/lib/db";
-import { AgentError, createAgent, getAgent, listAgents } from "@/server/registers/agents";
+import { AgentError, createAgent, getAgent, listAgents } from "@/server/agents";
 
 import { FIX, seedFixtures } from "../../../test/service-fixtures";
 

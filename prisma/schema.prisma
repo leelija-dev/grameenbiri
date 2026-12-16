@@ -428,8 +428,12 @@ model WeeklyRecord {
   id             String            @id @default(cuid())
   /// "Sl. No." display code - sequential per book per week.
   recordCode     String            @db.VarChar(16)
-  registerBookId String
-  registerBook   RegisterBook      @relation(fields: [registerBookId], references: [id])
+  /// TEMPORARY: nullable while the agent page coexists with the book pages.
+  /// Records opened from the agent page carry no book; the column and the
+  /// book-based unique keys are dropped (and the agent-week key added) once
+  /// the register routes are deleted.
+  registerBookId String?
+  registerBook   RegisterBook?     @relation(fields: [registerBookId], references: [id])
   agentId        String
   agent          Agent             @relation(fields: [agentId], references: [id])
   weekStart      DateTime          @db.Date // Monday (configurable app setting)

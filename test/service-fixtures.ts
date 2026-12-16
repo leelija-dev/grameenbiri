@@ -139,8 +139,13 @@ export async function resetRecords(): Promise<void> {
   // Records a test created (for sequence/carry-forward checks) are removed
   // between tests so a duplicate-key error cannot masquerade as a real one.
   // Only record 2 may be closed, so nothing here has append-only children.
+  // Bookless records (opened from the agent page) are included: they carry no
+  // book, so a registerBookId-only filter would leave them behind.
   await prisma.weeklyRecord.deleteMany({
-    where: { registerBookId: FIX.bookId, id: { notIn: [FIX.recordId, FIX.recordId2] } },
+    where: {
+      id: { notIn: [FIX.recordId, FIX.recordId2] },
+      OR: [{ registerBookId: FIX.bookId }, { registerBookId: null }],
+    },
   });
 }
 

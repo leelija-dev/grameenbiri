@@ -8,7 +8,7 @@ import { auth } from "@/lib/auth";
 import { requirePermission, hasPermission } from "@/lib/permissions";
 import { localizeHref } from "@/i18n/routing";
 import { BookError, createBook, assignBook } from "@/server/registers/books";
-import { AgentError, createAgent } from "@/server/registers/agents";
+import { AgentError, createAgent } from "@/server/agents";
 import {
   RecordError,
   addRecordMovement,
