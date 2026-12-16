@@ -29,6 +29,7 @@ const KIND_LABEL: Record<string, string> = {
   to_agent: "kindToAgent",
   from_agent: "kindFromAgent",
   to_packaging: "kindToPackaging",
+  from_packaging: "kindFromPackaging",
   return: "kindReturn",
   adjustment: "kindAdjustment",
 };

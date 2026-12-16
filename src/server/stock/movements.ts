@@ -23,6 +23,9 @@ const DIRECTION: Record<StockMovementKind, "in" | "out" | "signed"> = {
   mix_in: "in",
   from_agent: "in",
   return: "in",
+  // Packaged product added back by a packaging entry - the mirror of
+  // to_packaging, posted by the packaging flow and never by hand.
+  from_packaging: "in",
   mix_out: "out",
   to_agent: "out",
   to_packaging: "out",

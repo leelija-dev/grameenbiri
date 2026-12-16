@@ -17,6 +17,11 @@ type ItemOpt = { id: string; code: string; nameEn: string; uomId: string };
 type UomOpt = { id: string; code: string };
 type WhOpt = { id: string; code: string };
 
+/**
+ * Manual movement kinds. `from_packaging` is deliberately absent: those
+ * movements are posted by a packaging entry (one per brand line) and letting
+ * one be typed here would double-count the same packaged stock.
+ */
 const KINDS = [
   "opening",
   "purchase",

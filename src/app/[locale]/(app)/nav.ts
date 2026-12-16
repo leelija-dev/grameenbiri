@@ -58,6 +58,7 @@ export const APP_NAV: NavItem[] = [
       { href: "/admin/users", labelKey: "navUsers", seePermission: "user.manage" },
       { href: "/admin/audit", labelKey: "navAudit", seePermission: "audit.read" },
       { href: "/admin/settings", labelKey: "navSettings", seePermission: "settings.manage" },
+      { href: "/admin/conversion", labelKey: "navConversion", seePermission: "settings.manage" },
     ],
   },
 ];

@@ -247,6 +247,13 @@ model StockItem {
   recordMaterials    RecordMaterial[]
   dispatchItems      AgentDispatchItem[]
   agentMaterials     AgentMaterial[]
+  /// Back-relations for the packaging conversion mapping (AppSetting): which
+  /// finished item each brand's packets land as in warehouse stock. Lists
+  /// (not one-to-one) because the SAME finished item may serve two brands.
+  conversionBindu    AppSetting[]       @relation("ConversionBindu")
+  conversionGram     AppSetting[]       @relation("ConversionGram")
+  conversionFilter   AppSetting[]       @relation("ConversionFilter")
+  conversionOther    AppSetting[]       @relation("ConversionOther")
 
   @@index([kind, isActive])
 }
@@ -285,6 +292,8 @@ enum StockMovementKind {
   to_agent
   from_agent
   to_packaging
+  /// Packaged product added back to warehouse stock by a packaging entry.
+  from_packaging
   adjustment
   return
 }
@@ -655,6 +664,12 @@ model PackagingEntry {
   filter     Decimal  @default(0) @db.Decimal(18, 3)
   other      Decimal  @default(0) @db.Decimal(18, 3)
   totalPic   Decimal  @db.Decimal(18, 3) // server-computed = sum of the four
+  /// Snapshot of AppSetting's biri-per-packet rates at posting time, so a
+  /// later rate change never rewrites what this entry actually consumed.
+  rateBindu   Decimal @default(0) @db.Decimal(18, 3)
+  rateGram    Decimal @default(0) @db.Decimal(18, 3)
+  rateFilter  Decimal @default(0) @db.Decimal(18, 3)
+  rateOther   Decimal @default(0) @db.Decimal(18, 3)
   bag        Decimal  @default(0) @db.Decimal(18, 3)
   /// Work-pay amount for the day.
   work       Decimal  @default(0) @db.Decimal(18, 2)
@@ -756,11 +771,32 @@ model AppSetting {
   id                 String   @id @default("singleton")
   weekStartDay      Int      @default(1) // 1 = Monday (PLAN: configurable later)
   defaultLocale      String   @default("bn") @db.VarChar(5)
-  currency           String   @default("BDT") @db.VarChar(8)
+  currency           String   @default("INR") @db.VarChar(8)
   passwordMinLength  Int      @default(8)
   sessionLifetimeHours Int    @default(12)
   sessionIdleTimeoutMinutes Int @default(480)
   lockoutAttempts    Int      @default(5)
+
+  // --- Packaging conversion (packaging <-> warehouse stock) --------------
+  // How many loose biri go into ONE packet of each brand. A packaging entry
+  // deducts  bindu x rate + gram x rate + filter x rate + other x rate  from
+  // warehouse stock and adds the packets back under the mapped finished item.
+  // Edited on /admin/conversion, not on this settings page.
+  binduBiriPerPacket   Decimal @default(0) @db.Decimal(18, 3)
+  gramBiriPerPacket    Decimal @default(0) @db.Decimal(18, 3)
+  filterBiriPerPacket  Decimal @default(0) @db.Decimal(18, 3)
+  otherBiriPerPacket   Decimal @default(0) @db.Decimal(18, 3)
+  /// Finished item each brand's packets are added to (one output line per
+  /// brand). Null = that brand cannot be packaged until it is mapped.
+  binduItemId   String?  @db.VarChar(64)
+  binduItem     StockItem? @relation("ConversionBindu", fields: [binduItemId], references: [id], onDelete: SetNull)
+  gramItemId    String?  @db.VarChar(64)
+  gramItem      StockItem? @relation("ConversionGram", fields: [gramItemId], references: [id], onDelete: SetNull)
+  filterItemId  String?  @db.VarChar(64)
+  filterItem    StockItem? @relation("ConversionFilter", fields: [filterItemId], references: [id], onDelete: SetNull)
+  otherItemId   String?  @db.VarChar(64)
+  otherItem     StockItem? @relation("ConversionOther", fields: [otherItemId], references: [id], onDelete: SetNull)
+
   updatedAt          DateTime @updatedAt
 }
 
