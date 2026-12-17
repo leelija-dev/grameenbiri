@@ -12,7 +12,11 @@ import {
 import { useTranslations } from "next-intl";
 import { useId } from "react";
 
-import { closeRecordAction, reopenRecordAction, saveFinalAction } from "../../actions";
+import {
+  closeRecordAction,
+  reopenRecordAction,
+  saveFinalAction,
+} from "@/app/[locale]/(app)/registers/actions";
 
 type Labels = {
   saveFinal: string;
@@ -33,7 +37,7 @@ type Labels = {
  */
 export function RecordActions({
   recordId,
-  bookId,
+  returnTo,
   canEdit,
   canClose,
   isFinal,
@@ -41,7 +45,8 @@ export function RecordActions({
   labels: t,
 }: {
   recordId: string;
-  bookId: string;
+  /** Where to land after saving: the agent page (or the old sheet URL). */
+  returnTo: string;
   canEdit: boolean;
   canClose: boolean;
   isFinal: boolean;
@@ -62,7 +67,7 @@ export function RecordActions({
         <>
           <form id={saveFinalId} action={saveFinalAction} hidden>
             <input type="hidden" name="recordId" value={recordId} />
-            <input type="hidden" name="bookId" value={bookId} />
+            <input type="hidden" name="returnTo" value={returnTo} />
           </form>
           <Dialog>
             <DialogTrigger render={<Button>{t.saveFinal}</Button>} />
@@ -87,7 +92,7 @@ export function RecordActions({
         <>
           <form id={closeId} action={closeRecordAction} hidden>
             <input type="hidden" name="recordId" value={recordId} />
-            <input type="hidden" name="bookId" value={bookId} />
+            <input type="hidden" name="returnTo" value={returnTo} />
           </form>
           <Dialog>
             <DialogTrigger render={<Button variant="outline">{t.closeWeek}</Button>} />
@@ -112,7 +117,7 @@ export function RecordActions({
         <>
           <form id={reopenId} action={reopenRecordAction} hidden>
             <input type="hidden" name="recordId" value={recordId} />
-            <input type="hidden" name="bookId" value={bookId} />
+            <input type="hidden" name="returnTo" value={returnTo} />
           </form>
           <Dialog>
             <DialogTrigger render={<Button variant="destructive" type="button">{t.reopen}</Button>} />

@@ -362,12 +362,18 @@ export async function seedFixtures(): Promise<void> {
   });
 
   // Packaging conversion: map every brand to the fixture item so a packaging
-  // entry has somewhere to put its packets. Rates stay at the schema default
-  // (0) - a suite that needs a real stock draw sets them itself, so the
-  // default path keeps posting packets without consuming biri.
+  // entry has somewhere to put its packets. Rates are reset to 0 too - the
+  // conversion-config suite writes real rates, and without this every later
+  // file would inherit them (a packaging entry would then REQUIRE a source
+  // line and fail with bad_source). A suite that needs a real draw sets the
+  // rates itself.
   await prisma.appSetting.upsert({
     where: { id: "singleton" },
     update: {
+      binduBiriPerPacket: 0,
+      gramBiriPerPacket: 0,
+      filterBiriPerPacket: 0,
+      otherBiriPerPacket: 0,
       binduItemId: FIX.itemId,
       gramItemId: FIX.itemId,
       filterItemId: FIX.itemId,

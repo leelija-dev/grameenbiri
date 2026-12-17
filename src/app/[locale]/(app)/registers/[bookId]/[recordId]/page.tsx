@@ -8,10 +8,10 @@ import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { prisma } from "@/lib/db";
 import { getRecordDetail } from "@/server/registers/records";
 
-import { AddMovementForm } from "./add-movement-form";
-import { AddPaymentForm } from "./add-payment-form";
-import { DailyEntriesForm } from "./daily-entries-form";
-import { RecordActions } from "./record-actions";
+import { AddMovementForm } from "@/components/agent-week/add-movement-form";
+import { AddPaymentForm } from "@/components/agent-week/add-payment-form";
+import { DailyEntriesForm } from "@/components/agent-week/daily-entries-form";
+import { RecordActions } from "@/components/agent-week/record-actions";
 
 export const metadata = { robots: { index: false, follow: false } };
 
@@ -157,13 +157,14 @@ export default async function RecordSheetPage({
         </div>
         <DailyEntriesForm
           recordId={record.id}
-          bookId={bookId}
+          returnTo={`/registers/${bookId}/${recordId}`}
           days={days.map((d) => ({
             iso: d.toISOString().slice(0, 10),
             label: d.toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "short" }),
             net: entryByDate.get(d.toISOString().slice(0, 10))?.net ?? null,
             scrap: entryByDate.get(d.toISOString().slice(0, 10))?.scrap ?? null,
             total: entryByDate.get(d.toISOString().slice(0, 10))?.total ?? null,
+            note: entryByDate.get(d.toISOString().slice(0, 10))?.note ?? null,
           }))}
           canEdit={canEdit && canEntry}
           labels={{
@@ -171,6 +172,7 @@ export default async function RecordSheetPage({
             net: t("colNet"),
             scrap: t("colScrap"),
             total: t("colTotal"),
+            note: t("fieldNote"),
             save: t("saveEntries"),
           }}
         />
@@ -201,7 +203,7 @@ export default async function RecordSheetPage({
             </ul>
           )}
           {canEdit && canEntry ? (
-            <AddMovementForm recordId={record.id} bookId={bookId} items={items} labels={{
+            <AddMovementForm recordId={record.id} returnTo={`/registers/${bookId}/${recordId}`} items={items} labels={{
               kind: t("movementKindLabel"), item: t("materialStock"), qty: t("colQty"),
               note: t("fieldNote"), add: t("addMovement"),
               kinds: {
@@ -237,7 +239,7 @@ export default async function RecordSheetPage({
             </ul>
           )}
           {canEdit && canEntry ? (
-            <AddPaymentForm recordId={record.id} bookId={bookId} labels={{
+            <AddPaymentForm recordId={record.id} returnTo={`/registers/${bookId}/${recordId}`} labels={{
               kind: t("paymentsSec"), amount: t("fieldAmount"), when: t("fieldWhen"), add: t("addPayment"),
               kinds: {
                 pre_adv: t("kindPreAdv"), advance: t("kindAdvance"),
@@ -295,7 +297,7 @@ export default async function RecordSheetPage({
       {record.status !== "closed" ? (
         <RecordActions
           recordId={record.id}
-          bookId={bookId}
+          returnTo={`/registers/${bookId}/${recordId}`}
           canEdit={canEdit && canEntry}
           canClose={canClose && canEntry}
           isFinal={record.isFinal}
@@ -312,7 +314,7 @@ export default async function RecordSheetPage({
       ) : canAssign ? (
         <RecordActions
           recordId={record.id}
-          bookId={bookId}
+          returnTo={`/registers/${bookId}/${recordId}`}
           canEdit={false}
           canClose={false}
           isFinal

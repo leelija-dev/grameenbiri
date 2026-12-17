@@ -196,18 +196,21 @@ async function main() {
   //    AG-2 gets a closed record in LAST week further down -> its next record
   //    carries forward, and the settlement journey reads that closed week.
   const agents = [
-    { id: AG1, code: "E2E-AG-1", name: "E2E Agent One", payPerBiri: 0.21 },
-    { id: AG2, code: "E2E-AG-2", name: "E2E Agent Two", payPerBiri: 0.18 },
-    { id: AG3, code: "E2E-AG-3", name: "E2E Agent Three", payPerBiri: 0.19 },
+    { id: AG1, code: "E2E-AG-1", name: "E2E Agent One", payPerBiri: 0.21, address: "হাট রোড, বাড়ি ১২" },
+    { id: AG2, code: "E2E-AG-2", name: "E2E Agent Two", payPerBiri: 0.18, address: "চৌমাথা, গলি ৪" },
+    { id: AG3, code: "E2E-AG-3", name: "E2E Agent Three", payPerBiri: 0.19, address: "রেলগেট, ঘর ৭" },
   ];
   for (const a of agents) {
-    const existing = await prisma.agent.findUnique({ where: { id: a.id } });
-    if (existing) continue;
-    await prisma.agent.create({
-      data: {
+    // Upsert (not create-if-missing) so a re-run still gets the address the
+    // agent list now renders.
+    await prisma.agent.upsert({
+      where: { id: a.id },
+      update: { address: a.address },
+      create: {
         id: a.id,
         code: a.code,
         name: a.name,
+        address: a.address,
         payPerBiri: a.payPerBiri,
         // Only tobacco is assigned -> the register footer has exactly one
         // material row (footerMaterials returns the agent's list as-is).

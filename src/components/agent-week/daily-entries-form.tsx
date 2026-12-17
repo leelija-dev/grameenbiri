@@ -1,11 +1,20 @@
-import { saveEntriesAction } from "../../actions";
+import { saveEntriesAction } from "@/app/[locale]/(app)/registers/actions";
 import { Num } from "@/components/num";
 
-type DayRow = { iso: string; label: string; net: number | null; scrap: number | null; total: number | null };
+type DayRow = {
+  iso: string;
+  label: string;
+  net: number | null;
+  scrap: number | null;
+  total: number | null;
+  note: string | null;
+};
 
 /**
- * The sheet's 7 day rows (PLAN M5). Server form: values prefilled from the
- * DB; rows submitted with 0/0 delete their saved entry (draft phase only).
+ * The week's day rows (PLAN M5, now rendered on the agent page). Server
+ * form: values prefilled from the DB; rows submitted with 0/0 delete their
+ * saved entry (draft phase) UNLESS the row carries a note - Excel has days
+ * with no production and only a remark ("Return from Pintu").
  *
  * Responsive rather than dual-rendered: this is a FORM, so rendering a second
  * copy of the inputs for mobile would duplicate every `name`/`aria-label` and
@@ -16,28 +25,30 @@ type DayRow = { iso: string; label: string; net: number | null; scrap: number | 
  */
 export function DailyEntriesForm({
   recordId,
-  bookId,
+  returnTo,
   days,
   canEdit,
   labels,
 }: {
   recordId: string;
-  bookId: string;
+  /** Where to land after saving: the agent page (or the old sheet URL). */
+  returnTo: string;
   days: DayRow[];
   canEdit: boolean;
-  labels: { date: string; net: string; scrap: string; total: string; save: string };
+  labels: { date: string; net: string; scrap: string; total: string; note: string; save: string };
 }) {
   return (
     <form action={saveEntriesAction} className="overflow-x-auto px-5 py-4">
       <input type="hidden" name="recordId" value={recordId} />
-      <input type="hidden" name="bookId" value={bookId} />
-      <table className="w-full text-sm md:min-w-[480px]">
+      <input type="hidden" name="returnTo" value={returnTo} />
+      <table className="w-full text-sm md:min-w-[600px]">
         <thead className="hidden md:table-header-group">
           <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
             <th className="py-2 pr-3">{labels.date}</th>
             <th className="py-2 pr-3 text-right">{labels.net}</th>
             <th className="py-2 pr-3 text-right">{labels.scrap}</th>
-            <th className="py-2 text-right">{labels.total}</th>
+            <th className="py-2 pr-3 text-right">{labels.total}</th>
+            <th className="py-2">{labels.note}</th>
           </tr>
         </thead>
         <tbody>
@@ -59,7 +70,8 @@ export function DailyEntriesForm({
                 </span>
                 <input
                   name="net"
-                  type="text" inputMode="decimal"
+                  type="text"
+                  inputMode="decimal"
                   min={0}
                   step="any"
                   defaultValue={d.net ?? ""}
@@ -74,7 +86,8 @@ export function DailyEntriesForm({
                 </span>
                 <input
                   name="scrap"
-                  type="text" inputMode="decimal"
+                  type="text"
+                  inputMode="decimal"
                   min={0}
                   step="any"
                   defaultValue={d.scrap ?? ""}
@@ -88,6 +101,20 @@ export function DailyEntriesForm({
                   {labels.total}
                 </span>
                 {d.total !== null ? <Num value={d.total} /> : "—"}
+              </td>
+              <td className="flex items-center justify-between gap-3 py-1 text-left md:table-cell md:py-2">
+                <span className="text-xs font-medium text-muted-foreground md:hidden">
+                  {labels.note}
+                </span>
+                <input
+                  name="note"
+                  type="text"
+                  defaultValue={d.note ?? ""}
+                  disabled={!canEdit}
+                  aria-label={`${labels.note} ${d.iso}`}
+                  placeholder="—"
+                  className="h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm disabled:opacity-60 md:min-w-40"
+                />
               </td>
             </tr>
           ))}

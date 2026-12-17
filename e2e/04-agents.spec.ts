@@ -12,6 +12,10 @@ test("dispatch, record a return, then settle the closed week", async ({ page }) 
   await expect(page.locator("body")).toContainText("E2E-AG-1");
   await expect(page.locator("body")).toContainText("E2E-AG-2");
   await expect(page.locator("body")).toContainText("E2E-AG-3");
+  // The list is a "who needs work" board: address + this week at a glance.
+  await expect(page.locator("body")).toContainText("হাট রোড, বাড়ি ১২");
+  // Bengali digits throughout: "১/৭ দিন", never a Latin "7".
+  await expect(page.locator("body")).toContainText("/৭");
 
   // --- statement for the seeded (closed) week ----------------------------
   // The dispatch/return actions redirect back WITHOUT ?week=, which would

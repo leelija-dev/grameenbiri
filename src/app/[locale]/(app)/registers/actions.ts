@@ -15,6 +15,7 @@ import {
   addRecordPayment,
   closeRecord,
   createRecord,
+  openWeekForAgent,
   reopenRecord,
   saveDailyEntries,
   saveRecordFinal,
@@ -30,6 +31,18 @@ async function ctx() {
 function back(locale: string, path: string, params: Record<string, string> = {}): string {
   const qs = new URLSearchParams(params).toString();
   return `${localizeHref(path, locale)}${qs ? `?${qs}` : ""}`;
+}
+
+/**
+ * Where a save lands. The caller says: the agent page posts its own URL, the
+ * register sheet posts its own. Same-origin absolute paths only - never
+ * scheme-relative (`//evil`) or backslash - and anything else falls back to
+ * the book path the sheet has always used.
+ */
+function returnPath(formData: FormData, fallback: string): string {
+  const raw = String(formData.get("returnTo") ?? "");
+  if (raw.startsWith("/") && !raw.startsWith("//") && !raw.includes("\\")) return raw;
+  return fallback;
 }
 
 function mapErr(e: unknown): string {
@@ -94,13 +107,14 @@ export async function createAgentAction(formData: FormData): Promise<void> {
   const code = String(formData.get("code") ?? "").trim();
   const name = String(formData.get("name") ?? "").trim();
   const phone = String(formData.get("phone") ?? "").trim() || null;
+  const address = String(formData.get("address") ?? "").trim() || null;
   const payPerBiri = parseNum(String(formData.get("payPerBiri")));
   const materialIds = formData.getAll("materials").map(String);
   if (!code || !name || Number.isNaN(payPerBiri)) {
     redirect(back(locale, "/registers", { err: "bad_qty" }));
   }
   try {
-    await createAgent({ code, name, phone, payPerBiri, materialIds }, c.userId);
+    await createAgent({ code, name, phone, address, payPerBiri, materialIds }, c.userId);
   } catch (e) {
     redirect(back(locale, "/registers", { err: mapErr(e) }));
   }
@@ -127,22 +141,52 @@ export async function createRecordAction(formData: FormData): Promise<void> {
   }
 }
 
+/**
+ * The agent page's "open this week": same lifecycle and জের carry-forward as
+ * the book flow, but no book is involved.
+ */
+export async function openWeekAction(formData: FormData): Promise<void> {
+  const c = await ctx();
+  await requirePermission(c.userId, "register.entry");
+  const locale = await getLocale();
+  const agentId = String(formData.get("agentId") ?? "");
+  const weekStartIso = String(formData.get("weekStart") ?? "");
+  const agentPath = `/agents/${agentId}`;
+
+  let opened: Awaited<ReturnType<typeof openWeekForAgent>> | null = null;
+  try {
+    opened = await openWeekForAgent({ agentId, weekStartIso }, c);
+  } catch (e) {
+    redirect(back(locale, agentPath, { err: mapErr(e) }));
+  }
+  redirect(
+    back(locale, agentPath, {
+      // Land on the NORMALISED week (Monday), not whatever date was posted.
+      week: opened ? opened.weekStart.toISOString().slice(0, 10) : weekStartIso,
+      msg: "record_created",
+    }),
+  );
+}
+
 export async function saveEntriesAction(formData: FormData): Promise<void> {
   const c = await ctx();
   await requirePermission(c.userId, "register.entry");
   const locale = await getLocale();
   const recordId = String(formData.get("recordId") ?? "");
   const bookId = String(formData.get("bookId") ?? "");
-  const path = `/registers/${bookId}/${recordId}`;
+  const path = returnPath(formData, `/registers/${bookId}/${recordId}`);
 
   const dates = formData.getAll("date").map(String);
   const nets = formData.getAll("net").map((v) => parseNum(String(v)));
   const scraps = formData.getAll("scrap").map((v) => parseNum(String(v)));
-  // All 7 rows arrive prefilled: >0 saves (upsert), 0/0 clears a saved entry.
+  const notes = formData.getAll("note").map((v) => String(v ?? "").trim() || null);
+  // All 7 rows arrive prefilled: >0 saves (upsert), 0/0 clears a saved entry
+  // - unless the row carries a note, which is kept (Excel's remark-only days).
   const rows = dates.map((dateIso, i) => ({
     dateIso,
     net: Number.isFinite(nets[i]) ? nets[i] : 0,
     scrap: Number.isFinite(scraps[i]) ? scraps[i] : 0,
+    note: notes[i] ?? null,
   }));
   if (rows.length === 0) redirect(back(locale, path, { err: "bad_qty" }));
 
@@ -160,7 +204,7 @@ export async function addMovementAction(formData: FormData): Promise<void> {
   const locale = await getLocale();
   const recordId = String(formData.get("recordId") ?? "");
   const bookId = String(formData.get("bookId") ?? "");
-  const path = `/registers/${bookId}/${recordId}`;
+  const path = returnPath(formData, `/registers/${bookId}/${recordId}`);
   try {
     await addRecordMovement(
       recordId,
@@ -184,7 +228,7 @@ export async function addPaymentAction(formData: FormData): Promise<void> {
   const locale = await getLocale();
   const recordId = String(formData.get("recordId") ?? "");
   const bookId = String(formData.get("bookId") ?? "");
-  const path = `/registers/${bookId}/${recordId}`;
+  const path = returnPath(formData, `/registers/${bookId}/${recordId}`);
   try {
     await addRecordPayment(
       recordId,
@@ -208,7 +252,7 @@ export async function saveFinalAction(formData: FormData): Promise<void> {
   const locale = await getLocale();
   const recordId = String(formData.get("recordId") ?? "");
   const bookId = String(formData.get("bookId") ?? "");
-  const path = `/registers/${bookId}/${recordId}`;
+  const path = returnPath(formData, `/registers/${bookId}/${recordId}`);
   try {
     await saveRecordFinal(recordId, c);
   } catch (e) {
@@ -223,7 +267,7 @@ export async function closeRecordAction(formData: FormData): Promise<void> {
   const locale = await getLocale();
   const recordId = String(formData.get("recordId") ?? "");
   const bookId = String(formData.get("bookId") ?? "");
-  const path = `/registers/${bookId}/${recordId}`;
+  const path = returnPath(formData, `/registers/${bookId}/${recordId}`);
   try {
     await closeRecord(recordId, c);
   } catch (e) {
@@ -237,7 +281,7 @@ export async function reopenRecordAction(formData: FormData): Promise<void> {
   const locale = await getLocale();
   const recordId = String(formData.get("recordId") ?? "");
   const bookId = String(formData.get("bookId") ?? "");
-  const path = `/registers/${bookId}/${recordId}`;
+  const path = returnPath(formData, `/registers/${bookId}/${recordId}`);
   try {
     await reopenRecord(recordId, c);
   } catch (e) {

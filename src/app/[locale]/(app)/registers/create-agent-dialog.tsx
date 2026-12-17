@@ -48,6 +48,10 @@ export function CreateAgentDialog({ items }: { items: RawItem[] }) {
               <Input id="ag-rate" name="payPerBiri" type="text" inputMode="decimal" step="any" min={0} required defaultValue="0.21" />
             </div>
           </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="ag-address">{t("fieldAddress")}</Label>
+            <Input id="ag-address" name="address" autoComplete="off" />
+          </div>
           <fieldset className="flex flex-col gap-2">
             <legend className="mb-1 text-sm font-medium">{t("fMaterial")}</legend>
             {items.map((it) => (

@@ -1,4 +1,4 @@
-import { addPaymentAction } from "../../actions";
+import { addPaymentAction } from "@/app/[locale]/(app)/registers/actions";
 
 const KINDS = [
   { value: "pre_adv", key: "kindPreAdv" },
@@ -9,11 +9,12 @@ const KINDS = [
 
 export function AddPaymentForm({
   recordId,
-  bookId,
+  returnTo,
   labels,
 }: {
   recordId: string;
-  bookId: string;
+  /** Where to land after saving: the agent page (or the old sheet URL). */
+  returnTo: string;
   labels: {
     kind: string;
     amount: string;
@@ -28,7 +29,7 @@ export function AddPaymentForm({
       className="flex flex-wrap items-end gap-3 rounded-xl border border-border bg-background p-3"
     >
       <input type="hidden" name="recordId" value={recordId} />
-      <input type="hidden" name="bookId" value={bookId} />
+      <input type="hidden" name="returnTo" value={returnTo} />
       <div className="flex flex-col gap-1.5">
         <label className="text-xs font-medium text-muted-foreground" htmlFor="pay-kind">
           {labels.kind}
