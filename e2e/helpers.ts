@@ -14,7 +14,6 @@ export const IDS = {
   tobacco: "e2e-tobacco",
   leaf: "e2e-leaf",
   blend: "e2e-blend",
-  book: "e2e-book",
   ag1: "e2e-ag-1",
   ag2: "e2e-ag-2",
   ag3: "e2e-ag-3",
@@ -34,8 +33,9 @@ export function weekIso(offset = 0): string {
 }
 
 /**
- * Navigate inside the Bengali locale. `localePrefix: "as-needed"` makes the
- * default locale BARE (/stock), English is prefixed (/en/stock).
+ * Navigate inside the CURRENT default locale. `localePrefix: "as-needed"`
+ * keeps the default locale BARE (/stock) and prefixes the other one
+ * (/bn/stock here, because the e2e environment defaults to Bengali).
  */
 export async function goto(page: Page, path: string) {
   await page.goto(path);
@@ -57,20 +57,23 @@ export async function login(page: Page, identifier: string, password: string) {
   await expect(page).toHaveURL(/\/dashboard/);
 }
 
-/** Open `?week=` on a register book (the strip only honours its 8 cells). */
-export async function openBookWeek(page: Page, offset: number) {
+/**
+ * Open `?week=` on an agent's page (the strip only honours its 8 cells, and
+ * the page defaults to the current week without the param).
+ */
+export async function openAgentWeek(page: Page, agentId: string, offset: number) {
   const iso = weekIso(offset);
-  await goto(page, `/registers/${IDS.book}?week=${iso}`);
+  await goto(page, `/agents/${agentId}?week=${iso}`);
   return iso;
 }
 
-/** Create the week's record for an agent - the server action lands on the sheet. */
-export async function createRecord(page: Page, agentId: string) {
-  const form = page.locator('form:has(select[name="agentId"])');
-  await form.locator('select[name="agentId"]').selectOption(agentId);
-  await form.locator('button[type="submit"]').click();
+/**
+ * Open the selected week on the agent page - the server action lands back on
+ * the sheet (with the `record_created` banner) instead of navigating.
+ */
+export async function openWeek(page: Page) {
+  await page.getByRole("button", { name: "সপ্তাহ খুলুন" }).click();
   await expect(page.getByText("রেকর্ড তৈরি হয়েছে।")).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`/registers/${IDS.book}/`));
 }
 
 /** Fill one daily row and save the sheet. */

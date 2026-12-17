@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { ADMIN, IDS, goto, login } from "./helpers";
+import { ADMIN, IDS, goto, login, openAgentWeek, weekIso } from "./helpers";
 
 /**
  * Modal viewport guard: every dialog, drawer and popover must fit the screen
@@ -57,23 +57,19 @@ const SHEET = '[data-slot="sheet-content"]';
 const POPOVER = '[data-slot="popover-content"]';
 
 /**
- * Walk the book's records until one carries `name` - which of the three
- * record dialogs renders depends on the record's state (draft / final /
- * closed), so the first record is not representative.
+ * Land on an agent's week (the record states below are created by
+ * 02-register.spec.ts: AG-1/week0 final, AG-3/week1 closed, AG-2/week0 open).
+ * Returns the trigger so it fits the Modal.open contract.
  */
-async function openRecordAction(page: Page, bookPath: string, name: string): Promise<Locator | null> {
-  const links = page.getByRole("link", { name: "খুলুন", exact: true });
-  const count = Math.min(await links.count(), 4);
-
-  for (let i = 0; i < count; i++) {
-    if (i > 0) await goto(page, bookPath);
-    await links.nth(i).click();
-    await page.waitForURL(/\/registers\/[^/]+\/[^/]+/);
-
-    const trigger = button(page, name);
-    if ((await trigger.count()) > 0) return trigger;
-  }
-  return null; // no record in the right state - not a failure
+async function agentWeekTrigger(
+  page: Page,
+  agentId: string,
+  offset: number,
+  name: string | RegExp,
+): Promise<Locator | null> {
+  await openAgentWeek(page, agentId, offset);
+  const trigger = button(page, name);
+  return (await trigger.count()) > 0 ? trigger : null;
 }
 
 const MODALS: Modal[] = [
@@ -145,34 +141,31 @@ const MODALS: Modal[] = [
     open: (p) => button(p, "পাসওয়ার্ড রিসেট"),
   },
 
-  // --- registers -----------------------------------------------------------
+  // --- agent weeks ---------------------------------------------------------
   {
-    name: "registers/create-book",
-    path: "/registers",
-    open: (p) => button(p, "বই তৈরি"),
-  },
-  {
-    name: "registers/create-agent",
-    path: "/registers",
+    name: "agents/create",
+    path: "/agents",
     open: (p) => button(p, /এজেন্ট\s*\+/),
   },
   {
     name: "record/final-save",
-    path: `/registers/${IDS.book}`,
-    open: (p) => openRecordAction(p, `/registers/${IDS.book}`, "সেভ (চূড়ান্ত)"),
-    // Needs a record (02-register creates one), and it must still be editable.
+    path: `/agents/${IDS.ag2}?week=${weekIso(2)}`,
+    // AG-2/week2 is a draft record (02-register opens it) -> final-save dialog.
+    open: (p) => agentWeekTrigger(p, IDS.ag2, 2, "সেভ (চূড়ান্ত)"),
     optional: true,
   },
   {
     name: "record/close-week",
-    path: `/registers/${IDS.book}`,
-    open: (p) => openRecordAction(p, `/registers/${IDS.book}`, "সপ্তাহ বন্ধ"),
+    path: `/agents/${IDS.ag1}?week=${weekIso(0)}`,
+    // AG-1/week0 is final -> the close-week dialog.
+    open: (p) => agentWeekTrigger(p, IDS.ag1, 0, "সপ্তাহ বন্ধ"),
     optional: true,
   },
   {
     name: "record/reopen",
-    path: `/registers/${IDS.book}`,
-    open: (p) => openRecordAction(p, `/registers/${IDS.book}`, "পুনরায় খুলুন"),
+    path: `/agents/${IDS.ag3}?week=${weekIso(1)}`,
+    // AG-3/week1 is closed -> the admin reopen dialog.
+    open: (p) => agentWeekTrigger(p, IDS.ag3, 1, "পুনরায় খুলুন"),
     optional: true, // only on an already-closed record
   },
 

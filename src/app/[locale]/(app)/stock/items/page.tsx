@@ -1,4 +1,5 @@
 import { Badge, MobileCard, Pagination } from "@/components";
+import { Num } from "@/components/num";
 import { getTranslations } from "next-intl/server";
 
 import { prisma } from "@/lib/db";
@@ -8,6 +9,7 @@ import { auth } from "@/lib/auth";
 
 import { ItemDialog } from "./item-dialog";
 import { RateHistory } from "./rate-history";
+import { StockDialog } from "./stock-dialog";
 
 export const metadata = { robots: { index: false, follow: false } };
 
@@ -26,8 +28,13 @@ export default async function ItemsPage({
   const canManage = session?.user?.id
     ? await hasPermission(session.user.id, "warehouse.manage")
     : false;
+  // Stock editing is an admin correction for now (data.correct is seeded
+  // admin-only); widening it later is a per-user grant, not a code change.
+  const canSetStock = session?.user?.id
+    ? await hasPermission(session.user.id, "data.correct")
+    : false;
 
-  const [items, uoms, itemCount] = await Promise.all([
+  const [items, uoms, itemCount, warehouses] = await Promise.all([
     prisma.stockItem.findMany({
       where: { deletedAt: null },
       orderBy: { code: "asc" },
@@ -36,15 +43,57 @@ export default async function ItemsPage({
       include: {
         uom: { select: { id: true, code: true } },
         rates: { orderBy: { effectiveFrom: "desc" }, take: 1 },
+        balances: { select: { warehouseId: true, quantity: true } },
       },
     }),
     prisma.uom.findMany({ orderBy: { code: "asc" } }),
     prisma.stockItem.count({ where: { deletedAt: null } }),
+    // Same filter as listBalances(): the column total must equal what the
+    // balance section shows, summed.
+    prisma.warehouse.findMany({
+      where: { isActive: true },
+      orderBy: { code: "asc" },
+      select: { id: true, code: true },
+    }),
   ]);
+  const activeWarehouseIds = new Set(warehouses.map((w) => w.id));
+
+  /**
+   * Active-warehouse balances + their total for one item: the table column
+   * shows the total, the modal shows the per-warehouse parts, and both must
+   * add up to what the balance section shows.
+   */
+  const stockOf = (item: (typeof items)[number]) => {
+    const balances = new Map(
+      item.balances
+        .filter((b) => activeWarehouseIds.has(b.warehouseId))
+        .map((b) => [b.warehouseId, Number(b.quantity)]),
+    );
+    return { balances, total: [...balances.values()].reduce((sum, q) => sum + q, 0) };
+  };
 
   const errText =
-    err === "dup" ? t("errDup") : err === "rate" ? t("errRate") : err ? t("errCode") : null;
-  const msgText = msg === "created" ? t("itemCreated") : msg === "updated" ? t("itemUpdated") : null;
+    err === "dup"
+      ? t("errDup")
+      : err === "rate"
+        ? t("errRate")
+        : err === "stockqty"
+          ? t("errBadQty")
+          : err === "stockins"
+            ? t("errInsufficient")
+            : err === "stockinactive"
+              ? t("errInactive")
+              : err
+                ? t("errCode")
+                : null;
+  const msgText =
+    msg === "created"
+      ? t("itemCreated")
+      : msg === "updated"
+        ? t("itemUpdated")
+        : msg === "stock"
+          ? t("stockUpdated")
+          : null;
 
   const kindLabel = (kind: string) =>
     kind === "raw"
@@ -84,13 +133,16 @@ export default async function ItemsPage({
               <th className="px-4 py-3">{t("fieldNameEn")}</th>
               <th className="px-4 py-3">{t("colUom")}</th>
               <th className="px-4 py-3">{t("colKind")}</th>
+              <th className="px-4 py-3">{t("colStock")}</th>
               <th className="px-4 py-3">{t("fieldRate")}</th>
               <th className="px-4 py-3">{t("rateHistory")}</th>
               <th className="px-4 py-3 text-right">{canManage ? "" : ""}</th>
             </tr>
           </thead>
           <tbody>
-            {items.map((item) => (
+            {items.map((item) => {
+              const { balances, total } = stockOf(item);
+              return (
               <tr key={item.id} className="border-b border-border/50 last:border-0">
                 <td className="px-4 py-2.5 font-mono text-xs">{item.code}</td>
                 <td className="px-4 py-2.5">
@@ -105,6 +157,27 @@ export default async function ItemsPage({
                       {t("kindFinished")}
                     </Badge>
                   ) : null}
+                </td>
+                <td className="px-4 py-2.5">
+                  {warehouses.length === 0 ? (
+                    <span className="text-muted-foreground">—</span>
+                  ) : canSetStock && item.isActive ? (
+                    <StockDialog
+                      item={{ id: item.id, code: item.code, nameEn: item.nameEn }}
+                      uomCode={item.uom.code}
+                      total={total}
+                      warehouses={warehouses.map((w) => ({
+                        warehouseId: w.id,
+                        code: w.code,
+                        quantity: balances.get(w.id) ?? 0,
+                      }))}
+                    />
+                  ) : (
+                    <span>
+                      <Num value={total} />{" "}
+                      <span className="text-xs text-muted-foreground">{item.uom.code}</span>
+                    </span>
+                  )}
                 </td>
                 <td className="px-4 py-2.5">
                   {item.consumptionPerPic !== null ? (
@@ -136,7 +209,8 @@ export default async function ItemsPage({
                   ) : null}
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -147,7 +221,10 @@ export default async function ItemsPage({
         </p>
       ) : (
         <ul className="flex flex-col gap-3 md:hidden">
-          {items.map((item) => (
+          {items.map((item) => {
+            const { balances, total } = stockOf(item);
+            const editable = canSetStock && item.isActive && warehouses.length > 0;
+            return (
             <MobileCard
               key={item.id}
               title={item.nameEn}
@@ -167,6 +244,20 @@ export default async function ItemsPage({
               fields={[
                 { label: t("colUom"), value: <span className="font-mono">{item.uom.code}</span> },
                 {
+                  label: t("colStock"),
+                  value:
+                    warehouses.length === 0 ? (
+                      "—"
+                    ) : (
+                      <>
+                        <Num value={total} />{" "}
+                        <span className="text-xs font-normal text-muted-foreground">
+                          {item.uom.code}
+                        </span>
+                      </>
+                    ),
+                },
+                {
                   label: t("fieldRate"),
                   value:
                     item.consumptionPerPic !== null ? (
@@ -178,26 +269,44 @@ export default async function ItemsPage({
                 { label: t("rateHistory"), value: <RateHistory rates={item.rates} />, full: true },
               ]}
               actions={
-                canManage ? (
-                  <ItemDialog
-                    uoms={uoms}
-                    item={{
-                      id: item.id,
-                      code: item.code,
-                      nameBn: item.nameBn,
-                      nameEn: item.nameEn,
-                      uomId: item.uomId,
-                      kind: item.kind,
-                      reorderLevel: item.reorderLevel === null ? null : Number(item.reorderLevel),
-                      consumptionPerPic:
-                        item.consumptionPerPic === null ? null : Number(item.consumptionPerPic),
-                      isActive: item.isActive,
-                    }}
-                  />
+                editable || canManage ? (
+                  <>
+                    {editable ? (
+                      <StockDialog
+                        item={{ id: item.id, code: item.code, nameEn: item.nameEn }}
+                        uomCode={item.uom.code}
+                        total={total}
+                        warehouses={warehouses.map((w) => ({
+                          warehouseId: w.id,
+                          code: w.code,
+                          quantity: balances.get(w.id) ?? 0,
+                        }))}
+                      />
+                    ) : null}
+                    {canManage ? (
+                      <ItemDialog
+                        uoms={uoms}
+                        item={{
+                          id: item.id,
+                          code: item.code,
+                          nameBn: item.nameBn,
+                          nameEn: item.nameEn,
+                          uomId: item.uomId,
+                          kind: item.kind,
+                          reorderLevel:
+                            item.reorderLevel === null ? null : Number(item.reorderLevel),
+                          consumptionPerPic:
+                            item.consumptionPerPic === null ? null : Number(item.consumptionPerPic),
+                          isActive: item.isActive,
+                        }}
+                      />
+                    ) : null}
+                  </>
                 ) : undefined
               }
             />
-          ))}
+            );
+          })}
         </ul>
       )}
 

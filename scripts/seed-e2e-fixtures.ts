@@ -7,7 +7,7 @@
  *   - a phone on the admin           -> the "login by phone" journey
  *   - a viewer account               -> the read-only / redirect journey
  *   - warehouse + 3 items + balances -> recipes, dispatches, register footer
- *   - a register book + 3 agents     -> register / agent journeys
+ *   - 3 agents                        -> agent journeys
  *   - ONE already-closed week        -> settlement + week-2 carry-forward
  *
  * Everything is synthetic (PLAN §9: "Data: synthetic fixtures only").
@@ -24,7 +24,7 @@ import { weekBounds } from "@/server/registers/formulas";
 import {
   addRecordMovement,
   closeRecord,
-  createRecord,
+  openWeekForAgent,
   saveDailyEntries,
   saveRecordFinal,
 } from "@/server/registers/records";
@@ -48,7 +48,6 @@ const WH = "e2e-wh";
 const TOBACCO = "e2e-tobacco";
 const LEAF = "e2e-leaf";
 const BLEND = "e2e-blend";
-const BOOK = "e2e-book";
 const AG1 = "e2e-ag-1";
 const AG2 = "e2e-ag-2";
 const AG3 = "e2e-ag-3";
@@ -154,13 +153,20 @@ async function main() {
   }
   console.log("balances: 10000 g x2");
 
-  // 5b. Packaging conversion: every brand's packets land as the blend item,
-  //     and the rates make the packaging journey's arithmetic exact -
-  //     e2e/05-packaging.spec.ts posts 10/20/5/5 packets, i.e.
-  //     10x2 + 20x3 + 5x1 + 5x1 = 90 biri out of the warehouse.
+  // 5b. Packaging conversion: the packet item an entry posts its whole draw
+  //     back under (no brand split is recorded yet), plus the rates and
+  //     brand mappings kept for when the split lands. e2e/05-packaging.spec.ts
+  //     draws 90 biri OUT and gets 90 back as E2E-BLEND.
+  //
+  //     defaultLocale is pinned to "bn" here: the PRODUCT default is English
+  //     (routing.defaultLocale = "en"), but every e2e assertion below is
+  //     Bengali copy on a bare url, so the test environment keeps Bengali as
+  //     ITS platform default. e2e/08-locale.spec.ts flips it to prove the
+  //     setting still drives a bare url.
   await prisma.appSetting.upsert({
     where: { id: "singleton" },
     update: {
+      defaultLocale: "bn",
       binduBiriPerPacket: 2,
       gramBiriPerPacket: 3,
       filterBiriPerPacket: 1,
@@ -169,9 +175,11 @@ async function main() {
       gramItemId: BLEND,
       filterItemId: BLEND,
       otherItemId: BLEND,
+      packagingOutputItemId: BLEND,
     },
     create: {
       id: "singleton",
+      defaultLocale: "bn",
       binduBiriPerPacket: 2,
       gramBiriPerPacket: 3,
       filterBiriPerPacket: 1,
@@ -180,18 +188,12 @@ async function main() {
       gramItemId: BLEND,
       filterItemId: BLEND,
       otherItemId: BLEND,
+      packagingOutputItemId: BLEND,
     },
   });
-  console.log("conversion: 2/3/1/1 biri per packet -> E2E-BLEND");
+  console.log("conversion: packet item -> E2E-BLEND (rates 2/3/1/1 for the brand split)");
 
-  // 6. Register book (unassigned -> any admin can mutate it).
-  await prisma.registerBook.upsert({
-    where: { id: BOOK },
-    update: {},
-    create: { id: BOOK, code: "E2E-BOOK", name: "E2E Register Book", staffAccountId: null },
-  });
-
-  // 7. Agents.
+  // 6. Agents.
   //    AG-1 / AG-3 have no records -> their first week is a MANUAL opening.
   //    AG-2 gets a closed record in LAST week further down -> its next record
   //    carries forward, and the settlement journey reads that closed week.
@@ -220,11 +222,11 @@ async function main() {
   }
   console.log(`agents: ${agents.map((a) => a.code).join(", ")}`);
 
-  // 8. One already-closed week for AG-2, LAST week (Monday of last week).
-  //    Kept out of the weeks the register journeys write to, so their
+  // 7. One already-closed week for AG-2, LAST week (Monday of last week).
+  //    Kept out of the weeks the week journeys write to, so their
   //    "Sl. 01" assertions stay stable.
   const existingRecord = await prisma.weeklyRecord.findFirst({
-    where: { registerBookId: BOOK, agentId: AG2 },
+    where: { agentId: AG2 },
   });
   if (!existingRecord) {
     const startDay =
@@ -234,7 +236,7 @@ async function main() {
     const iso = lastWeek.start.toISOString().slice(0, 10);
 
     const ctx = { userId: admin.id, canAssign: true };
-    const rec = await createRecord({ bookId: BOOK, agentId: AG2, weekStartIso: iso }, ctx);
+    const rec = await openWeekForAgent({ agentId: AG2, weekStartIso: iso }, ctx);
     // net 1000 + scrap 100, opening 2000 g @ 0.44
     //   -> expense 484, জের 1516 (the week-2 carry-forward assertion)
     await saveDailyEntries(rec.id, [{ dateIso: iso, net: 1000, scrap: 100 }], ctx);

@@ -24,17 +24,15 @@ type Party = { id: string; label: string };
  */
 export function PaymentDialog({
   agents,
-  records,
   staff,
 }: {
   agents: Party[];
-  records: Party[];
   staff: Party[];
 }) {
   const t = useTranslations("Payments");
   const [partyType, setPartyType] = useState("agent");
 
-  const options = partyType === "agent" ? agents : partyType === "weekly_record" ? records : staff;
+  const options = partyType === "agent" ? agents : staff;
 
   return (
     <Dialog>
@@ -55,7 +53,6 @@ export function PaymentDialog({
                 className="h-10 rounded-md border border-input bg-background px-2 text-sm"
               >
                 <option value="agent">{t("partyAgent")}</option>
-                <option value="weekly_record">{t("partyWeekly")}</option>
                 <option value="staff">{t("partyStaff")}</option>
               </select>
             </div>

@@ -9,6 +9,7 @@ import { localizeHref } from "@/i18n/routing";
 import { parseNum } from "@/lib/format";
 import type { StockItemKind } from "@/generated/prisma/client";
 import { createItem, ItemError, updateItem } from "@/server/stock/items";
+import { setItemStock, StockError } from "@/server/stock/movements";
 
 function back(locale: string, params: Record<string, string>): string {
   const qs = new URLSearchParams(params).toString();
@@ -83,4 +84,57 @@ export async function updateItemAction(formData: FormData): Promise<void> {
     redirect(back(locale, { err: mapErr(e) }));
   }
   redirect(back(locale, { msg: "updated" }));
+}
+
+/** StockError code -> the flash code the items page maps to a message. */
+function mapStockErr(code: string): string {
+  switch (code) {
+    case "insufficient":
+      return "stockins";
+    case "item_inactive":
+    case "warehouse_missing":
+      return "stockinactive";
+    default:
+      return "stockqty"; // bad_qty / empty
+  }
+}
+
+/**
+ * Set absolute stock levels per warehouse from the Items-page stock modal.
+ *
+ * `data.correct` is seeded admin-only, so this is an admin correction for
+ * now - widening it later is granting the permission per user, not a code
+ * change. Quantities arrive as parallel warehouseId[]/qty[] arrays (the
+ * modal renders one pair per active warehouse).
+ */
+export async function setItemStockAction(formData: FormData): Promise<void> {
+  const session = await auth();
+  if (!session?.user?.id) redirect("/login");
+  await requirePermission(session.user.id, "data.correct");
+  const locale = await getLocale();
+
+  const stockItemId = String(formData.get("stockItemId") ?? "");
+  const warehouseIds = formData.getAll("warehouseId").map(String);
+  // parseNum: staff may type Bengali digits (৭) - and an EMPTY field must be
+  // NaN, not 0, so a cleared input cannot silently zero a warehouse.
+  const qtys = formData.getAll("qty").map((v) => parseNum(String(v)));
+
+  if (!stockItemId || warehouseIds.length === 0 || warehouseIds.length !== qtys.length) {
+    redirect(back(locale, { err: "stockqty" }));
+  }
+
+  try {
+    await setItemStock({
+      stockItemId,
+      entries: warehouseIds.map((warehouseId, i) => ({
+        warehouseId,
+        quantity: qtys[i] ?? Number.NaN,
+      })),
+      enteredById: session.user.id,
+    });
+  } catch (e) {
+    if (e instanceof StockError) redirect(back(locale, { err: mapStockErr(e.code) }));
+    throw e;
+  }
+  redirect(back(locale, { msg: "stock" }));
 }

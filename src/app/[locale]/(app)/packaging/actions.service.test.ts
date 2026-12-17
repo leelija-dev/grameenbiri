@@ -17,10 +17,12 @@ import { correctPackagingAction, createPackagingAction } from "./actions";
  * raw text because HTML type=number cannot hold ০-৯, and the action must turn
  * "৭" into 7 rather than NaN.
  *
- * Stock half: a packaging entry is also a stock transaction - it takes the
- * required biri OUT (to_packaging) and puts the packets back IN
- * (from_packaging), both linked to the entry. Rates come from AppSetting, so
- * these tests set them explicitly and restore the fixture default after.
+ * Stock half: a packaging entry is also a stock transaction - the source
+ * lines take finished biri OUT (to_packaging) and their total comes back IN
+ * (from_packaging) under the configured packet item, both linked to the
+ * entry. No brand split is recorded, so the IN side is ONE line. The packet
+ * item lives in AppSetting, so these tests set it explicitly and restore the
+ * fixture default after.
  */
 
 const FIXTURE_CONVERSION = {
@@ -32,6 +34,7 @@ const FIXTURE_CONVERSION = {
   gramItemId: FIX.itemId,
   filterItemId: FIX.itemId,
   otherItemId: FIX.itemId,
+  packagingOutputItemId: FIX.itemId,
 };
 
 beforeAll(seedFixtures);
@@ -49,21 +52,29 @@ beforeEach(async () => {
   });
 });
 
+/** What the CREATE dialog posts: money + stock sources, no brand counts. */
 const base = {
   entryDate: "2026-12-01",
+  work: "500",
+  payDate: "",
+  payAmount: "200",
+  remarks: "",
+  outputWarehouseId: FIX.warehouseId,
+  src_count: "0",
+};
+
+/**
+ * What the CORRECTION dialog posts: it still carries the stored counts and
+ * bag as read-only fields, so the action never sees a missing one (a missing
+ * count would parse to NaN and poison totalPic).
+ */
+const withCounts = {
+  ...base,
   bindu: "100",
   gram: "50",
   filter: "25",
   other: "5",
   bag: "10",
-  work: "500",
-  payDate: "",
-  payAmount: "200",
-  remarks: "",
-  // Fixture rates are 0, so nothing is required and no source row is needed;
-  // the packets still land under the mapped item.
-  outputWarehouseId: FIX.warehouseId,
-  src_count: "0",
 };
 
 /** One source row asking for `qty` of the fixture item in the fixture warehouse. */
@@ -116,7 +127,10 @@ describe("createPackagingAction", () => {
     expect(lastRedirect()).toBe("/packaging?msg=created");
     const rows = await prisma.packagingEntry.findMany();
     expect(rows).toHaveLength(1);
-    expect(Number(rows[0].totalPic)).toBe(180); // 100+50+25+5, bag excluded
+    // The dialog no longer posts brand counts or bags - the register columns
+    // stay 0 on a new row until the brand split exists.
+    expect(Number(rows[0].totalPic)).toBe(0);
+    expect(Number(rows[0].bag)).toBe(0);
     expect(Number(rows[0].balance)).toBe(300); // 0 + 500 − 200
     expect(rows[0].enteredById).toBe(FIX.userId);
   });
@@ -165,8 +179,8 @@ describe("createPackagingAction", () => {
 });
 
 describe("createPackagingAction - stock draw", () => {
-  it("posts the OUT and IN movements and snapshots the rates used", async () => {
-    await setRates(2); // 100 bindu x 2 = 200 biri required (other rates 0)
+  it("posts the OUT lines and ONE IN line for the whole draw, and snapshots the rates used", async () => {
+    await setRates(2); // rates are snapshotted on the row even though nothing multiplies by them
     await prisma.stockBalance.update({
       where: { stockItemId_warehouseId: { stockItemId: FIX.itemId, warehouseId: FIX.warehouseId } },
       data: { quantity: 1000 },
@@ -184,37 +198,61 @@ describe("createPackagingAction - stock draw", () => {
     const out = movements.filter((m) => m.kind === "to_packaging");
     const into = movements.filter((m) => m.kind === "from_packaging");
 
-    // One OUT line for the whole draw, one IN line PER BRAND (all four brand
-    // columns have packets in `base`).
+    // One OUT line for the draw, and ONE IN line under the packet item -
+    // there is no brand split to split it into.
     expect(out).toHaveLength(1);
     expect(Number(out[0].quantity)).toBe(200);
-    expect(into).toHaveLength(4);
-    expect(into.map((m) => Number(m.quantity)).sort((a, b) => b - a)).toEqual([100, 50, 25, 5]);
-    expect(movements).toHaveLength(5);
+    expect(into).toHaveLength(1);
+    expect(Number(into[0].quantity)).toBe(200);
+    expect(into[0].stockItemId).toBe(FIX.itemId);
+    expect(movements).toHaveLength(2);
 
-    // 1000 − 200 (biri out) + 180 packets (100+50+25+5, same item here)
-    expect(await balance()).toBe(980);
+    // 1000 − 200 (biri out) + 200 (packaged back in).
+    expect(await balance()).toBe(1000);
   });
 
-  it("refuses when the source lines do not add up to the requirement", async () => {
-    await setRates(2); // required = 200, posted 150
+  it("accepts any source total - the exact-match rule is gone", async () => {
+    await setRates(2); // the old rule demanded 200 (100 bindu x 2); 150 was refused
     await prisma.stockBalance.update({
       where: { stockItemId_warehouseId: { stockItemId: FIX.itemId, warehouseId: FIX.warehouseId } },
       data: { quantity: 1000 },
     });
-    const before = await prisma.stockMovement.count({ where: { refType: "packaging_entry" } });
 
     await createPackagingAction(form({ ...base, ...withSource("150") })).catch(() => undefined);
 
-    expect(lastRedirect()).toBe("/packaging?err=source");
-    expect(await prisma.packagingEntry.count()).toBe(0);
-    // stock_movements is append-only, so assert nothing NEW was written.
-    expect(await prisma.stockMovement.count({ where: { refType: "packaging_entry" } })).toBe(before);
-    expect(await balance()).toBe(1000); // untouched
+    expect(lastRedirect()).toBe("/packaging?msg=created");
+    const entry = await prisma.packagingEntry.findFirstOrThrow({});
+    const movements = await prisma.stockMovement.findMany({
+      where: { refType: "packaging_entry", refId: entry.id },
+    });
+    expect(movements.filter((m) => m.kind === "to_packaging")).toHaveLength(1);
+    expect(movements.filter((m) => m.kind === "from_packaging")).toHaveLength(1);
+    expect(await balance()).toBe(1000); // 1000 − 150 + 150
+  });
+
+  it("parses BENGALI digits typed into a source quantity", async () => {
+    await prisma.stockBalance.update({
+      where: { stockItemId_warehouseId: { stockItemId: FIX.itemId, warehouseId: FIX.warehouseId } },
+      data: { quantity: 1000 },
+    });
+
+    await createPackagingAction(form({ ...base, ...withSource("৯০") })).catch(() => undefined);
+
+    expect(lastRedirect()).toBe("/packaging?msg=created");
+    // Scoped to this entry: stock_movements is append-only and older runs'
+    // rows are still in the table.
+    const entry = await prisma.packagingEntry.findFirstOrThrow({
+      where: { entryDate: new Date("2026-12-01") },
+    });
+    const movements = await prisma.stockMovement.findMany({
+      where: { kind: "to_packaging", refType: "packaging_entry", refId: entry.id },
+    });
+    expect(movements).toHaveLength(1);
+    expect(Number(movements[0].quantity)).toBe(90);
+    expect(await balance()).toBe(1000); // 1000 − 90 out + 90 back in
   });
 
   it("refuses the whole entry when the warehouse is short", async () => {
-    await setRates(2); // required = 200, warehouse holds 50
     await prisma.stockBalance.update({
       where: { stockItemId_warehouseId: { stockItemId: FIX.itemId, warehouseId: FIX.warehouseId } },
       data: { quantity: 50 },
@@ -228,33 +266,32 @@ describe("createPackagingAction - stock draw", () => {
     expect(await balance()).toBe(50);
   });
 
-  it("refuses when a brand with packets has no mapped output item", async () => {
+  it("refuses a draw when no packet item is configured", async () => {
     await prisma.appSetting.update({
       where: { id: "singleton" },
-      data: { binduItemId: null },
+      data: { packagingOutputItemId: null },
     });
 
-    // Rates are 0, so there is nothing to draw - the refusal has to come from
-    // the missing output mapping, not from a source line.
-    await createPackagingAction(form(base)).catch(() => undefined);
+    // The refusal comes from the missing packet item, before any stock moves.
+    await createPackagingAction(form({ ...base, ...withSource("50") })).catch(() => undefined);
 
     expect(lastRedirect()).toBe("/packaging?err=conversion");
     expect(await prisma.packagingEntry.count()).toBe(0);
   });
 
-  it("refuses when packets have no output warehouse", async () => {
-    await createPackagingAction(form({ ...base, outputWarehouseId: "" })).catch(() => undefined);
+  it("refuses a draw with no output warehouse", async () => {
+    await createPackagingAction(
+      form({ ...base, ...withSource("10"), outputWarehouseId: "" }),
+    ).catch(() => undefined);
 
     expect(lastRedirect()).toBe("/packaging?err=output");
     expect(await prisma.packagingEntry.count()).toBe(0);
   });
 
-  it("allows a money-only row (no packets) with no source at all", async () => {
+  it("allows a money-only row (no source at all) with no output warehouse", async () => {
     const before = await prisma.stockMovement.count({ where: { refType: "packaging_entry" } });
 
-    await createPackagingAction(
-      form({ ...base, bindu: "0", gram: "0", filter: "0", other: "0" }),
-    ).catch(() => undefined);
+    await createPackagingAction(form({ ...base, outputWarehouseId: "" })).catch(() => undefined);
 
     expect(lastRedirect()).toBe("/packaging?msg=created");
     expect(await prisma.packagingEntry.count()).toBe(1);
@@ -264,13 +301,13 @@ describe("createPackagingAction - stock draw", () => {
 
 describe("correctPackagingAction", () => {
   it("refuses a user without data.correct (admin-only, PLAN M10)", async () => {
-    const created = await createPackagingAction(form(base)).catch(() => undefined);
+    const created = await createPackagingAction(form(withCounts)).catch(() => undefined);
     expect(created).toBeUndefined();
     const entry = await prisma.packagingEntry.findFirstOrThrow({});
 
     actAs("no-such-user");
     await expect(
-      correctPackagingAction(form({ id: entry.id, ...base, work: "900" })),
+      correctPackagingAction(form({ id: entry.id, ...withCounts, work: "900" })),
     ).rejects.toMatchObject({ name: "PermissionDenied" });
 
     const after = await prisma.packagingEntry.findFirstOrThrow({ where: { id: entry.id } });
@@ -278,16 +315,16 @@ describe("correctPackagingAction", () => {
   });
 
   it("rejects an empty id with err=qty", async () => {
-    await correctPackagingAction(form({ ...base, id: "" })).catch(() => undefined);
+    await correctPackagingAction(form({ ...withCounts, id: "" })).catch(() => undefined);
     expect(lastRedirect()).toBe("/packaging?err=qty");
   });
 
   it("applies the correction and redirects with msg=corrected", async () => {
-    await createPackagingAction(form(base)).catch(() => undefined);
+    await createPackagingAction(form(withCounts)).catch(() => undefined);
     const entry = await prisma.packagingEntry.findFirstOrThrow({});
 
     await correctPackagingAction(
-      form({ id: entry.id, ...base, bindu: "200", work: "700" }),
+      form({ id: entry.id, ...withCounts, bindu: "200", work: "700" }),
     ).catch(() => undefined);
 
     expect(lastRedirect()).toBe("/packaging?msg=corrected");
@@ -304,11 +341,11 @@ describe("correctPackagingAction", () => {
   });
 
   it("maps a bad date to err=date", async () => {
-    await createPackagingAction(form(base)).catch(() => undefined);
+    await createPackagingAction(form(withCounts)).catch(() => undefined);
     const entry = await prisma.packagingEntry.findFirstOrThrow({});
 
     await correctPackagingAction(
-      form({ id: entry.id, ...base, entryDate: "nonsense" }),
+      form({ id: entry.id, ...withCounts, entryDate: "nonsense" }),
     ).catch(() => undefined);
 
     expect(lastRedirect()).toBe("/packaging?err=date");

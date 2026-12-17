@@ -64,7 +64,7 @@ export default async function AdminSettingsPage({
             <select
               id="defaultLocale"
               name="defaultLocale"
-              defaultValue={settings?.defaultLocale ?? "bn"}
+              defaultValue={settings?.defaultLocale ?? "en"}
               className="h-10 rounded-md border border-input bg-background px-2 text-sm"
             >
               <option value="bn">বাংলা</option>

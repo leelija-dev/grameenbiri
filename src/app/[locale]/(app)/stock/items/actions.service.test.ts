@@ -2,9 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { prisma } from "@/lib/db";
 import { actAs, form, lastRedirect, resetActionContext } from "@test/action-context";
-import { UOM, seedFixtures } from "@test/service-fixtures";
+import { FIX, UOM, resetBalances, seedFixtures } from "@test/service-fixtures";
 
-import { createItemAction, updateItemAction } from "./actions";
+import { createItemAction, setItemStockAction, updateItemAction } from "./actions";
 
 /**
  * Stock item action tests (PLAN §5.2): create + update, the rate-history
@@ -12,6 +12,8 @@ import { createItemAction, updateItemAction } from "./actions";
  *
  * Permission is `warehouse.manage` (same as the warehouses page) - an odd but
  * deliberate pairing worth pinning down so a future re-shelving is a decision.
+ * setItemStockAction is the exception: it is gated by `data.correct`, the
+ * admin-only correction permission.
  */
 
 const PREFIX = "SVC-ACT-IT-";
@@ -177,5 +179,92 @@ describe("updateItemAction", () => {
     expect(lastRedirect()).toBe("/stock/items?err=rate");
     const after = await prisma.stockItem.findFirstOrThrow({ where: { id: item.id } });
     expect(Number(after.consumptionPerPic)).toBe(0.44); // unchanged
+  });
+});
+
+describe("setItemStockAction", () => {
+  // This action writes movements, and stock_movement is append-only: a
+  // PREFIX item could never be torn down again, so the block runs against
+  // the persistent fixture item and resets balances around itself.
+  beforeEach(resetBalances);
+  afterAll(resetBalances);
+
+  /** The modal's form: one warehouseId/qty pair, plus escape hatches. */
+  function stockForm(overrides: { qty?: string; noWarehouse?: boolean } = {}): FormData {
+    const fd = form({
+      stockItemId: FIX.itemId,
+      warehouseId: FIX.warehouseId,
+      qty: overrides.qty ?? "750",
+    });
+    if (overrides.noWarehouse) fd.delete("warehouseId");
+    return fd;
+  }
+
+  async function balance(): Promise<number> {
+    const row = await prisma.stockBalance.findUnique({
+      where: { stockItemId_warehouseId: { stockItemId: FIX.itemId, warehouseId: FIX.warehouseId } },
+    });
+    return row ? Number(row.quantity) : Number.NaN;
+  }
+
+  const auditCount = () =>
+    prisma.auditLog.count({ where: { action: "stock_levels_set", entityId: FIX.itemId } });
+
+  it("sends a signed-out user to /login", async () => {
+    actAs(null);
+    await expect(setItemStockAction(stockForm())).rejects.toThrow();
+    expect(lastRedirect()).toBe("/login");
+  });
+
+  it("refuses a user without data.correct (admin-only correction)", async () => {
+    const before = await prisma.stockMovement.count({ where: { stockItemId: FIX.itemId } });
+    actAs("no-such-user");
+
+    await expect(setItemStockAction(stockForm())).rejects.toMatchObject({
+      name: "PermissionDenied",
+    });
+
+    // Denied before any write: no movement, no balance change.
+    expect(await prisma.stockMovement.count({ where: { stockItemId: FIX.itemId } })).toBe(before);
+    expect(await balance()).toBe(0);
+  });
+
+  it("sets the balance, audits and redirects to msg=stock", async () => {
+    const auditsBefore = await auditCount();
+
+    await setItemStockAction(stockForm()).catch(() => undefined);
+
+    expect(lastRedirect()).toBe("/stock/items?msg=stock");
+    expect(await balance()).toBe(750);
+    expect(await auditCount()).toBe(auditsBefore + 1);
+  });
+
+  it("accepts a qty typed in BENGALI digits", async () => {
+    await setItemStockAction(stockForm({ qty: "৭৫০" })).catch(() => undefined);
+
+    expect(lastRedirect()).toBe("/stock/items?msg=stock");
+    expect(await balance()).toBe(750);
+  });
+
+  it("maps an empty qty to err=stockqty instead of ZEROING the warehouse", async () => {
+    // parseNum("") is NaN, not 0 - a cleared input must never drain stock.
+    await setItemStockAction(stockForm({ qty: "" })).catch(() => undefined);
+
+    expect(lastRedirect()).toBe("/stock/items?err=stockqty");
+    expect(await balance()).toBe(0);
+  });
+
+  it("maps a NEGATIVE qty to err=stockqty", async () => {
+    await setItemStockAction(stockForm({ qty: "-5" })).catch(() => undefined);
+
+    expect(lastRedirect()).toBe("/stock/items?err=stockqty");
+    expect(await balance()).toBe(0);
+  });
+
+  it("maps a missing warehouse field to err=stockqty", async () => {
+    await setItemStockAction(stockForm({ noWarehouse: true })).catch(() => undefined);
+
+    expect(lastRedirect()).toBe("/stock/items?err=stockqty");
+    expect(await balance()).toBe(0);
   });
 });

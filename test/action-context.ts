@@ -27,9 +27,17 @@ export const actionContext: { session: TestSession } = {
 /** Every `redirect()` the actions under test called, in order. */
 export const redirects: string[] = [];
 
+/**
+ * Cookie names the actions under test DELETED. `next/headers` is mocked in
+ * vitest.setup.ts (there is no request scope in a bare test process), and the
+ * mock records the writes here so an action can be asserted on them.
+ */
+export const deletedCookies: string[] = [];
+
 export function resetActionContext(): void {
   actionContext.session = { user: { id: "svc-user-1", name: "Service Fixture" } };
   redirects.length = 0;
+  deletedCookies.length = 0;
 }
 
 /** Run a test as a different user, or as nobody (null = signed out). */

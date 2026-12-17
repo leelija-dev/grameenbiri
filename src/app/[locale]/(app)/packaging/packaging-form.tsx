@@ -11,10 +11,10 @@ import {
   Input,
   Label,
 } from "@/components";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useState } from "react";
 
-import { parseNum } from "@/lib/format";
+import { formatNum, parseNum } from "@/lib/format";
 
 import { correctPackagingAction, createPackagingAction } from "./actions";
 
@@ -35,8 +35,8 @@ type Entry = {
 type ItemOpt = { id: string; code: string; nameEn: string; uomCode: string };
 type WhOpt = { id: string; code: string };
 type Conversion = {
-  rates: { bindu: number; gram: number; filter: number; other: number };
-  items: { bindu: string | null; gram: string | null; filter: string | null; other: string | null };
+  /** Packet item the whole draw is posted back under (Admin > Conversion). */
+  outputItemId?: string | null;
 };
 
 type SourceRow = { key: number; stockItemId: string; warehouseId: string; qty: string };
@@ -58,14 +58,24 @@ function n(value: string): number {
 }
 const q3 = (v: number) => Math.round(v * 1000) / 1000;
 
+/** Today in the USER's timezone - the page renders on the server, whose date
+    can already be a day behind between 00:00 and 05:30 IST. */
+function localToday(): string {
+  const d = new Date();
+  const pad = (v: number) => String(v).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 /**
  * Create (no `entry`) or admin-correct (`entry` given) packaging dialog.
  *
- * Create mode is also the stock transaction: it shows how much biri the brand
- * counts require (rates from /admin/conversion), collects the source lines
- * that must add up to exactly that, and previews the packets going back into
- * warehouse under each brand's mapped output item. Edit mode is money only -
- * counts and sources are locked because the stock has already moved.
+ * Create mode is the stock transaction: the source lines are the finished
+ * biri drawn OUT of the warehouse (as received from agents), and their total
+ * is posted back IN under the packet item set on /admin/conversion - one IN
+ * line for the whole draw, because no brand split is recorded yet. The
+ * source lines ARE the requirement, so their total is simply what was typed.
+ * Edit mode is money only - counts and sources are locked because the stock
+ * has already moved.
  */
 export function PackagingDialog({
   entry,
@@ -82,16 +92,11 @@ export function PackagingDialog({
   balances?: Record<string, number>;
 }) {
   const t = useTranslations("Packaging");
+  const locale = useLocale();
   const editing = entry !== undefined;
 
-  // Create-mode state. The four counts are controlled so the required-biri
-  // total updates as the user types; the source rows are a dynamic list.
-  const [counts, setCounts] = useState<Record<Brand, string>>({
-    bindu: "",
-    gram: "",
-    filter: "",
-    other: "",
-  });
+  // Create-mode state: the source rows are a dynamic list, and the output
+  // warehouse is where the packed product lands.
   const [rows, setRows] = useState<SourceRow[]>([
     {
       key: 1,
@@ -102,34 +107,37 @@ export function PackagingDialog({
   ]);
   const [outWh, setOutWh] = useState(warehouses[0]?.id ?? "");
   const [nextKey, setNextKey] = useState(2);
+  // Today in the USER's timezone. The dialog subtree is never server-rendered
+  // (Base UI's portal is closed until it opens), so this is always the
+  // visitor's own date and can never mismatch a server snapshot.
+  const today = editing ? entry.entryDate : localToday();
 
-  const rates = config?.rates ?? { bindu: 0, gram: 0, filter: 0, other: 0 };
-  const numeric: Record<Brand, number> = {
-    bindu: n(counts.bindu),
-    gram: n(counts.gram),
-    filter: n(counts.filter),
-    other: n(counts.other),
-  };
-  const required = q3(BRANDS.reduce((sum, b) => sum + numeric[b] * (rates[b] || 0), 0));
-  const entered = q3(rows.reduce((sum, r) => sum + n(r.qty), 0));
-  const remaining = q3(required - entered);
-
-  const usedBrands = BRANDS.filter((b) => numeric[b] > 0);
-  const anyBrand = usedBrands.length > 0;
-  const unmapped = usedBrands.filter((b) => !config?.items[b]);
-  const sourcesOk = Math.abs(remaining) < 0.0005;
+  const drawn = q3(rows.reduce((sum, r) => sum + n(r.qty), 0));
   // A line asking for more than the warehouse holds: flagged in the row, and
   // it blocks submit (the server refuses the same case atomically).
   const short = rows.filter(
     (r) => n(r.qty) > 0 && n(r.qty) > (balances[`${r.stockItemId}>${r.warehouseId}`] ?? 0),
   );
-  // Nothing to draw (no packets, or rates not configured yet) -> the entry is
-  // a plain money row and needs no source line or output warehouse.
+  const outputItemId = config?.outputItemId ?? "";
+  const outputItem = items.find((it) => it.id === outputItemId);
+  // Nothing to draw (no source line, or money-only entry) -> the entry needs
+  // no output warehouse or packet item; otherwise both have to be there.
   const ready = editing
     ? true
-    : !anyBrand
-      ? true
-      : unmapped.length === 0 && sourcesOk && short.length === 0 && outWh !== "";
+    : short.length === 0 && (drawn <= 0 || (outWh !== "" && outputItemId !== ""));
+
+  const outputHint =
+    drawn <= 0
+      ? t("outputNothing")
+      : outputItemId === ""
+        ? t("outputItemMissing")
+        : outWh === ""
+          ? t("outputWarehouseHint")
+          : t("outputPost", {
+              qty: formatNum(drawn, locale),
+              item: outputItem ? `${outputItem.code} — ${outputItem.nameEn}` : "—",
+              wh: warehouses.find((w) => w.id === outWh)?.code ?? "—",
+            });
 
   return (
     <Dialog>
@@ -154,32 +162,44 @@ export function PackagingDialog({
         >
           {editing ? <input type="hidden" name="id" value={entry.id} /> : null}
 
+          {/* One row per date (the sheet is day-wise); create defaults to today. */}
           <div className="grid gap-3 sm:grid-cols-3">
-            <Field id="pk-date" name="entryDate" label={t("colEntryDate")} type="date" defaultValue={entry?.entryDate} required />
-            <Field id="pk-bag" name="bag" label={t("colBag")} type="decimal" defaultValue={entry?.bag} />
-            <Field id="pk-work" name="work" label={t("colWork")} type="decimal" defaultValue={entry?.work} />
+            <Field
+              id="pk-date"
+              name="entryDate"
+              label={t("colEntryDate")}
+              type="date"
+              defaultValue={editing ? entry.entryDate : today}
+              required
+            />
+            {editing ? (
+              <Field id="pk-bag" name="bag" label={t("colBag")} type="decimal" defaultValue={entry.bag} />
+            ) : null}
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-4">
-            {BRANDS.map((brand) => (
-              <div key={brand} className="flex flex-col gap-1.5">
-                <Label htmlFor={`pk-${brand}`}>{t(BRAND_LABEL[brand])}</Label>
-                <Input
-                  id={`pk-${brand}`}
-                  name={brand}
-                  type="text"
-                  inputMode="decimal"
-                  step="any"
-                  min={0}
-                  readOnly={editing}
-                  value={editing ? entry[brand] : counts[brand]}
-                  onChange={(e) => setCounts((prev) => ({ ...prev, [brand]: e.target.value }))}
-                  placeholder="0"
-                  className={editing ? "opacity-70" : undefined}
-                />
-              </div>
-            ))}
-          </div>
+          {/* Brand counts stay on the register but are no longer asked for:
+              they read from the stored row while correcting. */}
+          {editing ? (
+            <div className="grid gap-3 sm:grid-cols-4">
+              {BRANDS.map((brand) => (
+                <div key={brand} className="flex flex-col gap-1.5">
+                  <Label htmlFor={`pk-${brand}`}>{t(BRAND_LABEL[brand])}</Label>
+                  <Input
+                    id={`pk-${brand}`}
+                    name={brand}
+                    type="text"
+                    inputMode="decimal"
+                    step="any"
+                    min={0}
+                    readOnly
+                    value={entry[brand]}
+                    placeholder="0"
+                    className="opacity-70"
+                  />
+                </div>
+              ))}
+            </div>
+          ) : null}
 
           {editing ? (
             <p className="rounded-xl border border-border bg-background px-3 py-2 text-xs text-muted-foreground">
@@ -187,28 +207,17 @@ export function PackagingDialog({
             </p>
           ) : (
             <>
-              {/* --- required biri, from the global conversion rates ----- */}
-              <div className="rounded-xl border border-border bg-background px-3 py-2 text-sm">
-                <span className="text-muted-foreground">{t("requiredLabel")}: </span>
-                <span className="font-mono font-medium">{required}</span>
-                <span className="text-muted-foreground"> {t("biriUnit")}</span>
-                <span className="mt-1 block text-xs text-muted-foreground">{t("sourceHint")}</span>
-              </div>
-
-              {unmapped.length > 0 ? (
-                <p className="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-                  {t("outputUnmapped", { brand: unmapped.map((b) => t(BRAND_LABEL[b])).join(", ") })}
-                </p>
-              ) : null}
-
-              {/* --- source lines: must total the requirement ------------ */}
+              {/* --- source lines: the finished biri drawn OUT ------------ */}
               <fieldset className="flex flex-col gap-2">
                 <legend className="mb-1 text-sm font-medium">{t("sourceSection")}</legend>
+                <p className="mb-1 text-xs text-muted-foreground">{t("sourceSectionHint")}</p>
                 {/* The action reads rows by index, so the count travels with them. */}
                 <input type="hidden" name="src_count" value={rows.length} />
                 {rows.map((row, i) => {
                   const available = balances[`${row.stockItemId}>${row.warehouseId}`] ?? 0;
                   const tooMuch = n(row.qty) > 0 && n(row.qty) > available;
+                  const uom = items.find((it) => it.id === row.stockItemId)?.uomCode;
+                  const availText = `${formatNum(q3(available), locale)}${uom ? ` ${uom}` : ""}`;
                   return (
                     <div key={row.key} className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_7rem_auto]">
                       <select
@@ -265,8 +274,8 @@ export function PackagingDialog({
                         {n(row.qty) > 0 ? (
                           <span className={`text-xs ${tooMuch ? "text-destructive" : "text-muted-foreground"}`}>
                             {tooMuch
-                              ? t("notEnoughStock", { available: String(q3(available)) })
-                              : `${t("availableLabel")}: ${q3(available)}`}
+                              ? t("notEnoughStock", { available: availText })
+                              : `${t("availableLabel")}: ${availText}`}
                           </span>
                         ) : null}
                       </div>
@@ -303,15 +312,14 @@ export function PackagingDialog({
                   >
                     + {t("addSource")}
                   </Button>
-                  <span
-                    className={`text-sm font-medium ${Math.abs(remaining) < 0.0005 ? "text-muted-foreground" : "text-destructive"}`}
-                  >
-                    {t("enteredLabel")}: {entered} · {t("remainingLabel")}: {remaining}
+                  <span className="text-sm font-medium text-muted-foreground">
+                    {t("sourceTotal")}:{" "}
+                    <span className="font-mono">{formatNum(drawn, locale)}</span>
                   </span>
                 </div>
               </fieldset>
 
-              {/* --- output: packets back into the warehouse ------------ */}
+              {/* --- output: the packed product back into the warehouse --- */}
               <div className="flex flex-col gap-2">
                 <Label htmlFor="pk-out-wh">{t("outputWarehouse")}</Label>
                 <select
@@ -328,28 +336,16 @@ export function PackagingDialog({
                     </option>
                   ))}
                 </select>
-
-                {usedBrands.length > 0 ? (
-                  <ul className="flex flex-col gap-1 text-sm">
-                    {usedBrands.map((b) => (
-                      <li key={b} className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-background px-3 py-1.5">
-                        <span>
-                          {t(BRAND_LABEL[b])}: <span className="font-mono">{numeric[b]}</span>
-                        </span>
-                        <span className="text-muted-foreground">
-                          → {config?.items[b] ? (items.find((it) => it.id === config.items[b])?.code ?? "—") : "—"}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-xs text-muted-foreground">{t("outputNone")}</p>
-                )}
+                <p className={`text-xs ${ready ? "text-muted-foreground" : "text-destructive"}`}>
+                  {outputHint}
+                </p>
               </div>
             </>
           )}
 
-          <div className="grid gap-3 sm:grid-cols-3">
+          {/* Money: Work drives the running Balance (prev + work − pay). */}
+          <div className="grid gap-3 sm:grid-cols-4">
+            <Field id="pk-work" name="work" label={t("colWork")} type="decimal" defaultValue={editing ? entry.work : undefined} />
             <Field id="pk-paydate" name="payDate" label={t("colPayDate")} type="date" defaultValue={entry?.payDate ?? undefined} />
             <Field id="pk-pay" name="payAmount" label={t("colPay")} type="decimal" defaultValue={entry?.payAmount} />
             <div className="flex flex-col gap-1.5">

@@ -11,8 +11,7 @@ import { Num } from "@/components/num";
 
 /**
  * Dashboard KPIs (PLAN M2): four cheap counts/sums every role sees, plus
- * quick links. The full books×weeks navigator lives on /registers.
- */
+ * quick links. The week sheet lives on the agent page. */
 export default async function DashboardPage() {
   const t = await getTranslations("Dashboard");
   const session = await auth();
@@ -54,9 +53,9 @@ export default async function DashboardPage() {
   const can = (code: string) => perms.has(code);
 
   const cards = [
-    { label: t("kpiOpenWeeks"), value: <Num value={openWeeks} />, href: can("register.read") ? "/registers" : null, danger: false },
+    { label: t("kpiOpenWeeks"), value: <Num value={openWeeks} />, href: can("agent.read") ? "/agents" : null, danger: false },
     { label: t("kpiLowStock"), value: <Num value={low} />, href: can("stock.read") ? "/stock" : null, danger: low > 0 },
-    { label: t("kpiWeekNet"), value: <Num value={weekNet} />, href: can("register.read") ? "/registers" : null, danger: false },
+    { label: t("kpiWeekNet"), value: <Num value={weekNet} />, href: can("agent.read") ? "/agents" : null, danger: false },
     { label: t("kpiWeekPic"), value: <Num value={weekPic} />, href: null, danger: false },
   ];
 

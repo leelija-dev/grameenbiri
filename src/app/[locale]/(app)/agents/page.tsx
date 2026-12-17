@@ -9,7 +9,7 @@ import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { prisma } from "@/lib/db";
 import { weekBounds } from "@/server/registers/formulas";
 
-import { CreateAgentDialog } from "../registers/create-agent-dialog";
+import { CreateAgentDialog } from "./create-agent-dialog";
 
 export const metadata = { robots: { index: false, follow: false } };
 

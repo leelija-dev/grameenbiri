@@ -164,18 +164,17 @@ describe("settleAction", () => {
    * can be closed, but week 1 is still a draft so its carry is not final.
    */
   async function closeWeek2(): Promise<void> {
-    const { saveEntriesAction, saveFinalAction, closeRecordAction } = await import(
-      "../registers/actions"
-    );
-    const fd = form({ recordId: FIX.recordId2, bookId: FIX.bookId });
+    const { saveEntriesAction, saveFinalAction, closeRecordAction } = await import("./actions");
+    const back = `/agents/${FIX.agentId}`;
+    const fd = form({ recordId: FIX.recordId2, returnTo: back });
     fd.append("date", FIX.week2Start);
     fd.append("net", "১০০০");
     fd.append("scrap", "১০০");
     await saveEntriesAction(fd).catch(() => undefined);
-    await saveFinalAction(form({ recordId: FIX.recordId2, bookId: FIX.bookId })).catch(
+    await saveFinalAction(form({ recordId: FIX.recordId2, returnTo: back })).catch(
       () => undefined,
     );
-    await closeRecordAction(form({ recordId: FIX.recordId2, bookId: FIX.bookId })).catch(
+    await closeRecordAction(form({ recordId: FIX.recordId2, returnTo: back })).catch(
       () => undefined,
     );
   }
@@ -185,26 +184,28 @@ describe("settleAction", () => {
    * settled - agent 1 never can while week 1 is a draft.
    */
   async function closedWeekForAgent2(open: boolean): Promise<void> {
-    const { createRecordAction, saveEntriesAction, saveFinalAction, closeRecordAction } =
-      await import("../registers/actions");
-    await createRecordAction(
-      form({ bookId: FIX.bookId, agentId: FIX.agentId2, weekStart: W4.start }),
+    const { saveEntriesAction, saveFinalAction, closeRecordAction } = await import("./actions");
+    const { openWeekForAgent } = await import("@/server/registers/records");
+    await openWeekForAgent(
+      { agentId: FIX.agentId2, weekStartIso: W4.start },
+      { userId: FIX.userId },
     ).catch(() => undefined);
     const record = await prisma.weeklyRecord.findFirstOrThrow({
       where: { agentId: FIX.agentId2, weekStart: new Date(W4.start) },
     });
 
-    const fd = form({ recordId: record.id, bookId: FIX.bookId });
+    const back = `/agents/${FIX.agentId2}`;
+    const fd = form({ recordId: record.id, returnTo: back });
     fd.append("date", W4.start);
     fd.append("net", "১০০০");
     fd.append("scrap", "১০০");
     await saveEntriesAction(fd).catch(() => undefined);
     if (open) return;
 
-    await saveFinalAction(form({ recordId: record.id, bookId: FIX.bookId })).catch(
+    await saveFinalAction(form({ recordId: record.id, returnTo: back })).catch(
       () => undefined,
     );
-    await closeRecordAction(form({ recordId: record.id, bookId: FIX.bookId })).catch(
+    await closeRecordAction(form({ recordId: record.id, returnTo: back })).catch(
       () => undefined,
     );
   }

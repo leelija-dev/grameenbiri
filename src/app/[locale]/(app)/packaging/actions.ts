@@ -38,7 +38,6 @@ function mapCreateError(e: unknown): string {
       case "bad_date":
         return "date";
       case "bad_source":
-      case "bad_source_total":
         return "source";
       case "bad_output":
         return "output";
@@ -86,11 +85,14 @@ export async function createPackagingAction(formData: FormData): Promise<void> {
   try {
     await createPackagingEntry({
       entryDateIso: String(formData.get("entryDate") ?? ""),
-      bindu: num(formData.get("bindu")),
-      gram: num(formData.get("gram")),
-      filter: num(formData.get("filter")),
-      other: num(formData.get("other")),
-      bag: num(formData.get("bag")),
+      // The dialog no longer asks for brand counts or bags - the columns stay
+      // on the register (0 on new rows) until the brand split is added. A
+      // missing field parses to NaN, so default it rather than reject it.
+      bindu: num(formData.get("bindu")) || 0,
+      gram: num(formData.get("gram")) || 0,
+      filter: num(formData.get("filter")) || 0,
+      other: num(formData.get("other")) || 0,
+      bag: num(formData.get("bag")) || 0,
       work: num(formData.get("work")),
       payDateIso: String(formData.get("payDate") ?? "") || null,
       payAmount: num(formData.get("payAmount")) || 0,

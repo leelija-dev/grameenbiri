@@ -11,7 +11,9 @@ import { parseNum } from "@/lib/format";
 import { localizeHref } from "@/i18n/routing";
 
 /**
- * Packaging conversion config (rates + brand -> output item mapping).
+ * Packaging conversion config (rates + brand -> output item mapping, plus
+ * the single packet item an entry posts its draw under until the brand split
+ * exists).
  *
  * Lives apart from the general settings page on purpose: this is packaging
  * domain data that a packaging supervisor changes, and it is what every
@@ -55,9 +57,18 @@ export async function saveConversionAction(formData: FormData): Promise<void> {
     items[brand] = raw === "" ? null : raw;
   }
 
+  // The single item an entry posts its whole draw under while no brand split
+  // is recorded. Empty means "entries cannot post their output yet".
+  const outputRaw = String(formData.get("outputItemId") ?? "").trim();
+  const outputItemId = outputRaw === "" ? null : outputRaw;
+
   // A stale dropdown must not write a dangling FK: every id has to exist and
   // still be an active item.
-  const ids = [...new Set(Object.values(items).filter((v): v is string => v !== null))];
+  const ids = [
+    ...new Set(
+      [...Object.values(items), outputItemId].filter((v): v is string => v !== null),
+    ),
+  ];
   if (ids.length > 0) {
     const existing = await prisma.stockItem.count({
       where: { id: { in: ids }, deletedAt: null },
@@ -78,6 +89,7 @@ export async function saveConversionAction(formData: FormData): Promise<void> {
       gramItemId: items.gram,
       filterItemId: items.filter,
       otherItemId: items.other,
+      packagingOutputItemId: outputItemId,
     },
   });
 

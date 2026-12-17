@@ -26,3 +26,11 @@ export function useTranslations(namespace = "") {
 export function useLocale(): string {
   return "en";
 }
+
+/** Mirrors use-intl's type guard: is this candidate one of our locales? */
+export function hasLocale<LocaleType extends string>(
+  locales: ReadonlyArray<LocaleType>,
+  candidate: unknown,
+): candidate is LocaleType {
+  return locales.includes(candidate as LocaleType);
+}

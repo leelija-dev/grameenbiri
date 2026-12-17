@@ -11,10 +11,16 @@ import { applyMovement, prepareMovement } from "@/server/stock/movements";
  *
  * Stock (packaging <-> warehouse): an entry is also a stock transaction -
  *
- *   required = bindu x rate + gram x rate + filter x rate + other x rate
- *              (rates from AppSetting; biri per packet, per brand)
- *   source lines  -> to_packaging   OUT of the warehouse, total = required
- *   brand counts  -> from_packaging IN  under the brand's mapped output item
+ *   source lines  -> to_packaging   OUT of the warehouse
+ *                    (the finished biri received from agents that gets packed)
+ *   their total   -> from_packaging IN  under the configured packet item
+ *                    (no brand split is recorded yet: one IN line for the
+ *                    whole draw, item set on /admin/conversion)
+ *
+ * The source lines ARE the requirement - their total is whatever was typed,
+ * so there is nothing to reconcile them against. A brand split (one IN line
+ * per brand, biri drawn = packets x rate) is a later, additive change: the
+ * per-brand rates and item mappings are already stored.
  *
  * Everything is posted in ONE transaction: if any line cannot be applied
  * (insufficient stock above all), no entry and no movement are written.
@@ -32,7 +38,6 @@ export class PackagingError extends Error {
       | "missing"
       | "forbidden"
       | "bad_source"
-      | "bad_source_total"
       | "bad_output"
       | "conversion_missing",
   ) {
@@ -43,11 +48,9 @@ export class PackagingError extends Error {
 
 const QTY = (v: number) => Math.round(v * 1000) / 1000;
 const MONEY = (v: number) => Math.round(v * 100) / 100;
-/** Tolerance for the source-total == required comparison (3dp quantities). */
-const QTY_EPSILON = 0.0005;
 
-const BRANDS = ["bindu", "gram", "filter", "other"] as const;
-type Brand = (typeof BRANDS)[number];
+/** The four register columns; kept for the brand split an entry will record. */
+type Brand = "bindu" | "gram" | "filter" | "other";
 
 export type PackagingSourceLine = {
   stockItemId: string;
@@ -61,6 +64,8 @@ export type ConversionConfig = {
   rates: Record<Brand, number>;
   /** Finished item each brand's packets are added as; null = not mapped. */
   items: Record<Brand, string | null>;
+  /** Packet item the whole draw is added back as while no split is recorded. */
+  outputItemId: string | null;
 };
 
 export async function getConversionConfig(): Promise<ConversionConfig> {
@@ -78,6 +83,7 @@ export async function getConversionConfig(): Promise<ConversionConfig> {
       filter: s.filterItemId,
       other: s.otherItemId,
     },
+    outputItemId: s.packagingOutputItemId,
   };
 }
 
@@ -94,7 +100,7 @@ export type PackagingInput = {
   remarks?: string | null;
   /** Warehouse the packaged product is added to (one per entry). */
   outputWarehouseId: string;
-  /** Where the required biri comes from; totals must equal it exactly. */
+  /** Finished biri drawn OUT of these lines; their total is posted back IN. */
   sources: PackagingSourceLine[];
   actorId: string;
 };
@@ -111,11 +117,6 @@ async function previousBalance(entryDate: Date, excludeId?: string): Promise<num
   return prev ? Number(prev.balance) : 0;
 }
 
-/** Biris consumed by a set of brand counts at the current rates. */
-export function requiredBiri(counts: Record<Brand, number>, rates: Record<Brand, number>): number {
-  return QTY(BRANDS.reduce((sum, b) => sum + (counts[b] || 0) * (rates[b] || 0), 0));
-}
-
 export async function createPackagingEntry(input: PackagingInput) {
   const entryDate = new Date(input.entryDateIso);
   if (Number.isNaN(entryDate.getTime())) throw new PackagingError("bad_date");
@@ -123,40 +124,33 @@ export async function createPackagingEntry(input: PackagingInput) {
     if (!Number.isFinite(v) || v < 0) throw new PackagingError("bad_qty");
   }
 
-  const counts: Record<Brand, number> = {
-    bindu: input.bindu,
-    gram: input.gram,
-    filter: input.filter,
-    other: input.other,
-  };
+  // Brand counts are no longer asked for: they stay 0 on a new row (the
+  // register keeps its columns for the brand split that comes later).
   const totalPic = QTY(input.bindu + input.gram + input.filter + input.other);
 
   const config = await getConversionConfig();
-  const required = requiredBiri(counts, config.rates);
 
-  // --- source lines: they must add up to the requirement exactly ----------
-  if (input.sources.length === 0 && required > 0) throw new PackagingError("bad_source");
-  let entered = 0;
+  // --- source lines: the finished biri drawn OUT. They ARE the requirement,
+  // so their total is simply what was typed - nothing to reconcile.
+  let drawn = 0;
   for (const line of input.sources) {
     if (!Number.isFinite(line.quantity) || line.quantity <= 0) throw new PackagingError("bad_qty");
     if (!line.stockItemId || !line.warehouseId) throw new PackagingError("bad_source");
-    entered += line.quantity;
+    drawn += line.quantity;
   }
-  entered = QTY(entered);
-  if (Math.abs(entered - required) > QTY_EPSILON) throw new PackagingError("bad_source_total");
+  drawn = QTY(drawn);
 
-  // --- outputs: one line per brand that has packets, under its mapped item
-  const outputs: { brand: Brand; qty: number; itemId: string }[] = [];
-  for (const brand of BRANDS) {
-    const qty = QTY(counts[brand]);
-    if (qty <= 0) continue;
-    const itemId = config.items[brand];
+  // --- output: ONE line back IN under the configured packet item, for the
+  // whole draw. Nothing to post when no stock was taken (a money-only row).
+  const outputs: { qty: number; itemId: string }[] = [];
+  if (drawn > 0) {
+    const itemId = config.outputItemId;
     if (!itemId) throw new PackagingError("conversion_missing");
-    outputs.push({ brand, qty, itemId });
+    // Packets have to land somewhere; without a warehouse the IN movement has
+    // no home (prepareMovement would only say "warehouse missing" later).
+    if (!input.outputWarehouseId) throw new PackagingError("bad_output");
+    outputs.push({ qty: drawn, itemId });
   }
-  // Packets have to land somewhere; without a warehouse the IN movement has
-  // no home (prepareMovement would only say "warehouse missing" later).
-  if (outputs.length > 0 && !input.outputWarehouseId) throw new PackagingError("bad_output");
 
   const prev = await previousBalance(entryDate);
   const balance = MONEY(prev + input.work - input.payAmount);
@@ -200,7 +194,7 @@ export async function createPackagingEntry(input: PackagingInput) {
         warehouseId: input.outputWarehouseId,
         lines: [{ uomId: uomById.get(o.itemId)!, qty: o.qty }],
         enteredById: input.actorId,
-        note: `packaging ${o.brand} ${input.entryDateIso}`,
+        note: `packaging ${input.entryDateIso}`,
         occurredAt: entryDate,
         refType: "packaging_entry",
       }),
@@ -256,9 +250,9 @@ export async function createPackagingEntry(input: PackagingInput) {
       work: input.work,
       pay: input.payAmount,
       balance,
-      requiredBiri: required,
+      sourcesTotal: drawn,
       sources: input.sources.map((s) => ({ item: s.stockItemId, wh: s.warehouseId, qty: s.quantity })),
-      outputs: outputs.map((o) => ({ brand: o.brand, item: o.itemId, qty: o.qty })),
+      outputs: outputs.map((o) => ({ item: o.itemId, qty: o.qty })),
       movements: movementIds,
     },
   });

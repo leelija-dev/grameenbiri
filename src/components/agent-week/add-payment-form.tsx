@@ -1,4 +1,4 @@
-import { addPaymentAction } from "@/app/[locale]/(app)/registers/actions";
+import { addPaymentAction } from "@/app/[locale]/(app)/agents/actions";
 
 const KINDS = [
   { value: "pre_adv", key: "kindPreAdv" },

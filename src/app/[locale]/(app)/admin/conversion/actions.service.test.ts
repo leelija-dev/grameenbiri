@@ -7,10 +7,11 @@ import { FIX, seedFixtures } from "@test/service-fixtures";
 import { saveConversionAction } from "./actions";
 
 /**
- * Packaging conversion config: the four "biri per packet" rates and the
- * brand -> output item mapping that every packaging entry computes its stock
- * draw from. The values are global (read by packaging create), so each test
- * starts from the seeded defaults instead of inheriting the previous write.
+ * Packaging conversion config: the single packet item an entry posts its
+ * draw under, plus the four "biri per packet" rates and brand -> output item
+ * mapping kept for the brand split. The values are global (read by packaging
+ * create), so each test starts from the seeded defaults instead of inheriting
+ * the previous write.
  */
 
 const DEFAULTS = {
@@ -22,6 +23,7 @@ const DEFAULTS = {
   gramItemId: null as string | null,
   filterItemId: null as string | null,
   otherItemId: null as string | null,
+  packagingOutputItemId: null as string | null,
 };
 
 beforeAll(seedFixtures);
@@ -33,6 +35,7 @@ beforeEach(async () => {
 
 // form() takes strings only; DEFAULTS holds the database shape.
 const base: Record<string, string> = {
+  outputItemId: FIX.itemId,
   rate_bindu: "20",
   rate_gram: "10",
   rate_filter: "25",
@@ -73,13 +76,41 @@ describe("saveConversionAction", () => {
     expect(row.gramItemId).toBe(FIX.itemId2);
     // Empty dropdown clears the mapping rather than leaving a stale id.
     expect(row.filterItemId).toBeNull();
+    // The packet item an entry posts its draw under travels with the same save.
+    expect(row.packagingOutputItemId).toBe(FIX.itemId);
 
     const audit = await prisma.auditLog.findFirst({
       where: { action: "conversion_updated" },
       orderBy: { createdAt: "desc" },
     });
     // Decimal serialises to a string in the JSON audit payload.
-    expect(audit?.after).toMatchObject({ binduBiriPerPacket: "20", binduItemId: FIX.itemId });
+    expect(audit?.after).toMatchObject({
+      binduBiriPerPacket: "20",
+      binduItemId: FIX.itemId,
+      packagingOutputItemId: FIX.itemId,
+    });
+  });
+
+  it("clears the packet item when its dropdown is empty", async () => {
+    await saveConversionAction(form({ ...base, outputItemId: "" })).catch(() => undefined);
+
+    expect(lastRedirect()).toBe("/admin/conversion?msg=1");
+    const row = await prisma.appSetting.findUniqueOrThrow({ where: { id: "singleton" } });
+    expect(row.packagingOutputItemId).toBeNull();
+    // Rates and brand mappings are untouched by the empty dropdown.
+    expect(Number(row.binduBiriPerPacket)).toBe(20);
+    expect(row.binduItemId).toBe(FIX.itemId);
+  });
+
+  it("rejects a packet item id that does not exist with err=item", async () => {
+    await saveConversionAction(form({ ...base, outputItemId: "no-such-item" })).catch(
+      () => undefined,
+    );
+
+    expect(lastRedirect()).toBe("/admin/conversion?err=item");
+    const row = await prisma.appSetting.findUniqueOrThrow({ where: { id: "singleton" } });
+    expect(row.packagingOutputItemId).toBeNull();
+    expect(row.binduItemId).toBeNull(); // nothing at all was written
   });
 
   it("parses BENGALI digits", async () => {

@@ -16,7 +16,7 @@ import {
   closeRecordAction,
   reopenRecordAction,
   saveFinalAction,
-} from "@/app/[locale]/(app)/registers/actions";
+} from "@/app/[locale]/(app)/agents/actions";
 
 type Labels = {
   saveFinal: string;

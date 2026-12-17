@@ -60,7 +60,6 @@ describe("createPayment validation", () => {
 
   it.each([
     ["agent", "no-such-agent"],
-    ["weekly_record", "no-such-record"],
     ["staff", "no-such-user"],
   ] as const)("rejects an unknown %s party", async (partyType, partyId) => {
     await expect(createPayment({ ...base, partyType, partyId })).rejects.toThrow(PaymentError);

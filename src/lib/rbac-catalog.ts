@@ -26,10 +26,9 @@ export const PERMISSIONS: PermissionDef[] = [
   { code: "recipe.read", nameEn: "View recipes", nameBn: "রেসিপি দেখুন" },
   { code: "recipe.manage", nameEn: "Manage recipes", nameBn: "রেসিপি ব্যবস্থাপনা" },
 
-  { code: "register.read", nameEn: "View register books", nameBn: "রেজিস্টার বই দেখুন" },
+  { code: "register.read", nameEn: "View register data", nameBn: "রেজিস্টার ডেটা দেখুন" },
   { code: "register.entry", nameEn: "Enter register data", nameBn: "রেজিস্টার ডেটা লিখুন" },
   { code: "register.close", nameEn: "Close register weeks", nameBn: "সপ্তাহ বন্ধ করুন" },
-  { code: "register.assign_books", nameEn: "Assign books to staff", nameBn: "বই বরাদ্দ করুন" },
 
   { code: "agent.read", nameEn: "View agents", nameBn: "এজেন্ট দেখুন" },
   { code: "agent.manage", nameEn: "Manage agents", nameBn: "এজেন্ট ব্যবস্থাপনা" },

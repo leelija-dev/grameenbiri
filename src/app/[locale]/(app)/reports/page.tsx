@@ -36,7 +36,7 @@ export default async function ReportsPage({
     prisma.weeklyRecord.findMany({
       orderBy: { weekStart: "desc" },
       take: 100,
-      include: { agent: { select: { name: true } }, registerBook: { select: { code: true } } },
+      include: { agent: { select: { name: true } } },
     }),
     prisma.agent.findMany({
       where: { deletedAt: null },
@@ -84,7 +84,7 @@ export default async function ReportsPage({
           reports={REPORTS.map((r) => ({ key: r.key, label: `${r.labelBn} / ${r.labelEn}`, needs: r.needs }))}
           records={records.map((r) => ({
             id: r.id,
-            label: `${r.registerBook ? `${r.registerBook.code} ` : ""}Sl.${r.recordCode} — ${r.agent.name} (${r.weekStart.toISOString().slice(0, 10)})`,
+            label: `Sl.${r.recordCode} — ${r.agent.name} (${r.weekStart.toISOString().slice(0, 10)})`,
           }))}
           agents={agents.map((a) => ({ id: a.id, label: `${a.code} — ${a.name}` }))}
           labels={{

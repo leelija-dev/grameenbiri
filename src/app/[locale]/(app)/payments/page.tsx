@@ -21,7 +21,6 @@ const KIND_LABEL: Record<string, string> = {
 };
 const TYPE_LABEL: Record<string, string> = {
   agent: "partyAgent",
-  weekly_record: "partyWeekly",
   staff: "partyStaff",
 };
 const METHOD_LABEL: Record<string, string> = {
@@ -47,7 +46,7 @@ export default async function PaymentsPage({
   const userId = session?.user?.id ?? "";
   const canWrite = await hasPermission(userId, "payment.write");
 
-  const [payments, totals, agents, records, staff, paymentCount] = await Promise.all([
+  const [payments, totals, agents, staff, paymentCount] = await Promise.all([
     listPayments({
       partyType: (partyType as never) || undefined,
       kind: (kind as never) || undefined,
@@ -59,11 +58,6 @@ export default async function PaymentsPage({
       where: { deletedAt: null },
       orderBy: { code: "asc" },
       select: { id: true, code: true, name: true },
-    }),
-    prisma.weeklyRecord.findMany({
-      orderBy: { weekStart: "desc" },
-      take: 100,
-      include: { agent: { select: { name: true } }, registerBook: { select: { code: true } } },
     }),
     prisma.user.findMany({
       where: { isActive: true, deletedAt: null },
@@ -97,10 +91,6 @@ export default async function PaymentsPage({
         {canWrite ? (
           <PaymentDialog
             agents={partyOpts(agents)}
-            records={records.map((r) => ({
-              id: r.id,
-              label: `${r.registerBook ? `${r.registerBook.code} ` : ""}Sl.${r.recordCode} — ${r.agent.name} (${r.weekStart.toISOString().slice(0, 10)})`,
-            }))}
             staff={partyOpts(staff)}
           />
         ) : null}

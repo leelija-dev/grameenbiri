@@ -1,8 +1,9 @@
 "use client";
 
-import { useLocale } from "next-intl";
+import { hasLocale, useLocale } from "next-intl";
 
 import { LanguageSwitcher } from "@/components";
+import { localeCookieAssignment } from "@/i18n/locale-cookie";
 import { usePathname, useRouter } from "@/i18n/navigation";
 import { LOCALE_LABELS, routing } from "@/i18n/routing";
 
@@ -20,7 +21,14 @@ export function AppLanguageSwitcher() {
     <LanguageSwitcher
       current={locale}
       locales={routing.locales.map((code) => ({ code, label: LOCALE_LABELS[code] ?? code }))}
-      onChange={(next) => router.replace(pathname, { locale: next })}
+      onChange={(next) => {
+        if (!hasLocale(routing.locales, next) || next === locale) return;
+        // Record the pick BEFORE navigating: the request triggered below has to
+        // carry it, otherwise the platform default wins and the choice is lost
+        // the next time an admin changes the default (i18n/locale-cookie.ts).
+        document.cookie = localeCookieAssignment({ kind: "explicit", locale: next });
+        router.replace(pathname, { locale: next });
+      }}
     />
   );
 }

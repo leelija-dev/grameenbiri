@@ -1,7 +1,9 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { prisma } from "@/lib/db";
-import { actAs, form, lastRedirect, resetActionContext } from "@test/action-context";
+import { LOCALE_COOKIE } from "@/i18n/locale-cookie";
+import { platformDefaultLocale, resetPlatformLocaleCache } from "@/i18n/platform-locale";
+import { actAs, deletedCookies, form, lastRedirect, resetActionContext } from "@test/action-context";
 import { seedFixtures } from "@test/service-fixtures";
 
 import { saveSettingsAction } from "./actions";
@@ -101,5 +103,35 @@ describe("saveSettingsAction", () => {
     await saveSettingsAction(form({ ...base, lockoutAttempts: "2" })).catch(() => undefined);
     const row = await prisma.appSetting.findUniqueOrThrow({ where: { id: "singleton" } });
     expect(row.lockoutAttempts).toBe(5); // must be >= 3
+  });
+});
+
+describe("changing the default language", () => {
+  it("is visible to the proxy on the very next request", async () => {
+    // Warm the cache the way the proxy does on every page request.
+    resetPlatformLocaleCache();
+    expect(await platformDefaultLocale()).toBe("bn");
+
+    await saveSettingsAction(form({ ...base, defaultLocale: "en" })).catch(() => undefined);
+
+    // The proxy reads AppSetting from its OWN bundle, so the save has to drop
+    // the shared cache - otherwise the old language keeps rendering until the
+    // TTL expires, which is exactly the reported bug.
+    expect(await platformDefaultLocale()).toBe("en");
+
+    await saveSettingsAction(form({ ...base, defaultLocale: "bn" })).catch(() => undefined);
+    expect(await platformDefaultLocale()).toBe("bn");
+  });
+
+  it("drops the saver's remembered language pick", async () => {
+    // An admin who had picked Bengali would otherwise keep seeing Bengali and
+    // conclude the setting did not work. Their own pick only.
+    await saveSettingsAction(form({ ...base, defaultLocale: "en" })).catch(() => undefined);
+    expect(deletedCookies).toContain(LOCALE_COOKIE);
+  });
+
+  it("leaves the pick alone when the default did not change", async () => {
+    await saveSettingsAction(form(base)).catch(() => undefined);
+    expect(deletedCookies).not.toContain(LOCALE_COOKIE);
   });
 });

@@ -42,9 +42,6 @@ export async function createPayment(input: PaymentInput) {
   if (input.partyType === "agent") {
     const a = await prisma.agent.findFirst({ where: { id: input.partyId, deletedAt: null }, select: { id: true } });
     if (!a) throw new PaymentError("bad_party");
-  } else if (input.partyType === "weekly_record") {
-    const r = await prisma.weeklyRecord.findUnique({ where: { id: input.partyId }, select: { id: true } });
-    if (!r) throw new PaymentError("bad_party");
   } else {
     const u = await prisma.user.findFirst({ where: { id: input.partyId, deletedAt: null }, select: { id: true } });
     if (!u) throw new PaymentError("bad_party");

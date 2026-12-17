@@ -2,8 +2,8 @@ import type { LucideIcon } from "lucide-react";
 
 import {
   BanknoteIcon,
+  BarChart3Icon,
   BoxesIcon,
-  ClipboardListIcon,
   FileTextIcon,
   HandshakeIcon,
   LayoutDashboardIcon,
@@ -44,10 +44,11 @@ export const APP_NAV: NavItem[] = [
       { href: "/stock/warehouses", labelKey: "navWarehouses", seePermission: "stock.read" },
     ],
   },
-  { href: "/registers", labelKey: "navRegisters", icon: ClipboardListIcon, seePermission: "register.read" },
   { href: "/agents", labelKey: "navAgents", icon: HandshakeIcon, seePermission: "agent.read" },
   { href: "/packaging", labelKey: "navPackaging", icon: PackageIcon, seePermission: "packaging.read" },
   { href: "/payments", labelKey: "navPayments", icon: BanknoteIcon, seePermission: "payment.read" },
+  // Client request 2026-12-17: per-agent sheet report with PDF/Excel export.
+  { href: "/agent-report", labelKey: "navAgentReport", icon: BarChart3Icon, seePermission: "report.read" },
   { href: "/reports", labelKey: "navReports", icon: FileTextIcon, seePermission: "report.read" },
   {
     href: "/admin",

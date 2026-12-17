@@ -104,6 +104,29 @@ export default async function ConversionPage({
         ) : null}
 
         <form action={saveConversionAction} className="mt-5 flex flex-col gap-4">
+          {/* What an entry posts back while it records no brand split. */}
+          <div className="rounded-xl border border-border bg-background p-4">
+            <div className="font-medium">{t("conversionOutputItemLabel")}</div>
+            <p className="mt-1 text-xs text-muted-foreground">{t("conversionOutputItemHint")}</p>
+            <div className="mt-3">
+              <select
+                id="output-item"
+                name="outputItemId"
+                defaultValue={String(settings?.packagingOutputItemId ?? "")}
+                disabled={sorted.length === 0}
+                aria-label={t("conversionOutputItemLabel")}
+                className="h-10 w-full rounded-md border border-input bg-background px-2 text-sm disabled:opacity-60"
+              >
+                <option value="">{t("conversionNoItem")}</option>
+                {sorted.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.code} — {item.nameEn}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
           {BRANDS.map((brand) => {
             const rateValue = Number(settings?.[RATE_FIELD[brand] as "binduBiriPerPacket"] ?? 0);
             const itemId = String(settings?.[ITEM_FIELD[brand] as "binduItemId"] ?? "");

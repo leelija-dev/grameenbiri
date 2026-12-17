@@ -3,6 +3,7 @@ import { listBalances } from "@/server/stock/movements";
 import { listBatches } from "@/server/stock/recipes";
 import { computeSettlement } from "@/server/agents/settlement";
 import { listDispatches } from "@/server/agents/dispatches";
+import { agentSheetsToSheet, buildAgentReport } from "./agent-sheets";
 
 /**
  * Report definitions (PLAN §5.7 / M9). Every report fetches data into a
@@ -100,7 +101,6 @@ async function weeklyRegister(params: ReportParams): Promise<ReportSheet> {
   const record = await prisma.weeklyRecord.findUnique({
     where: { id: params.recordId ?? "" },
     include: {
-      registerBook: { select: { name: true, code: true } },
       agent: { select: { name: true, code: true, payPerBiri: true } },
       dailyEntries: { orderBy: { entryDate: "asc" } },
       closings: { orderBy: { computedAt: "desc" }, take: 1 },
@@ -116,10 +116,6 @@ async function weeklyRegister(params: ReportParams): Promise<ReportSheet> {
   return {
     title: `Register ${record.recordCode} — ${record.agent.name}`,
     meta: [
-      // Bookless records (opened from the agent page) have no book line.
-      ...(record.registerBook
-        ? [`Book: ${record.registerBook.name} (${record.registerBook.code})`]
-        : []),
       `Agent: ${record.agent.name} (${record.agent.code})`,
       `Week: ${iso(record.weekStart)} → ${iso(record.weekEnd)}`,
       `Status: ${record.status}${record.isFinal ? " / final" : ""}`,
@@ -162,7 +158,6 @@ async function scrapAnalysis(params: ReportParams): Promise<ReportSheet> {
     where: { weekStart: { gte: from, lte: to } },
     orderBy: { weekStart: "asc" },
     include: {
-      registerBook: { select: { name: true } },
       agent: { select: { name: true } },
       dailyEntries: { select: { netQty: true, scrapQty: true } },
     },
@@ -172,8 +167,6 @@ async function scrapAnalysis(params: ReportParams): Promise<ReportSheet> {
     const scrap = r.dailyEntries.reduce((a, e) => a + Number(e.scrapQty), 0);
     const total = net + scrap;
     return [
-      // Bookless records have no book; stage 2 regroups this report by agent.
-      r.registerBook?.name ?? "—",
       r.agent.name,
       iso(r.weekStart),
       net,
@@ -184,7 +177,7 @@ async function scrapAnalysis(params: ReportParams): Promise<ReportSheet> {
   return {
     title: "Scrap % analysis",
     meta: [`Period: ${iso(from)} → ${iso(to)}`, `Records: ${records.length}`],
-    sections: [{ columns: ["Book", "Agent", "Week", "Net", "Scrap", "Scrap %"], rows }],
+    sections: [{ columns: ["Agent", "Week", "Net", "Scrap", "Scrap %"], rows }],
     generatedAt: new Date(),
   };
 }
@@ -364,6 +357,17 @@ async function auditTrail(params: ReportParams): Promise<ReportSheet> {
 // Registry
 // ---------------------------------------------------------------------------
 
+/** The /agent-report page's sheet blocks, exported through the queue. */
+async function agentSheetReport(params: ReportParams): Promise<ReportSheet> {
+  const { from, to } = dateRange(params);
+  const report = await buildAgentReport({
+    agentId: params.agentId ?? "",
+    from: iso(from),
+    to: iso(to),
+  });
+  return agentSheetsToSheet(report);
+}
+
 export type ReportDef = {
   key: string;
   labelEn: string;
@@ -383,6 +387,7 @@ export const REPORTS: ReportDef[] = [
   { key: "payment_ledger", labelEn: "Payment ledger", labelBn: "পেমেন্ট লেজার", needs: [], fetch: paymentLedger },
   { key: "production_batches", labelEn: "Production batches", labelBn: "প্রোডাকশন ব্যাচ", needs: [], fetch: productionBatches },
   { key: "audit_trail", labelEn: "Audit trail", labelBn: "অডিট ট্রেইল", needs: [], fetch: auditTrail },
+  { key: "agent_sheets", labelEn: "Agent sheet", labelBn: "এজেন্ট শিট", needs: ["agentId"], fetch: agentSheetReport },
 ];
 
 export function getReport(key: string): ReportDef | undefined {

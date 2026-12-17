@@ -10,7 +10,7 @@ import {
 import {
   addRecordMovement,
   closeRecord,
-  createRecord,
+  openWeekForAgent,
   saveDailyEntries,
   saveRecordFinal,
 } from "@/server/registers/records";
@@ -54,8 +54,8 @@ afterAll(cleanFixtures);
 
 /** Build a closed record for agent 2 with known numbers. */
 async function closedWeek(): Promise<void> {
-  const record = await createRecord(
-    { bookId: FIX.bookId, agentId: FIX.agentId2, weekStartIso: W4.start },
+  const record = await openWeekForAgent(
+    { agentId: FIX.agentId2, weekStartIso: W4.start },
     admin,
   );
   await saveDailyEntries(record.id, [{ dateIso: W4.start, net: 1000, scrap: 100 }], admin);
@@ -82,8 +82,8 @@ describe("computeSettlement validation", () => {
   });
 
   it("rejects an open record", async () => {
-    await createRecord(
-      { bookId: FIX.bookId, agentId: FIX.agentId2, weekStartIso: W4.start },
+    await openWeekForAgent(
+      { agentId: FIX.agentId2, weekStartIso: W4.start },
       admin,
     );
     await expect(computeSettlement(FIX.agentId2, W4.start)).rejects.toMatchObject({
@@ -145,8 +145,8 @@ describe("computeSettlement numbers", () => {
   });
 
   it("reports excess when the agent produced more than expected", async () => {
-    const record = await createRecord(
-      { bookId: FIX.bookId, agentId: FIX.agentId2, weekStartIso: W4.start },
+    const record = await openWeekForAgent(
+      { agentId: FIX.agentId2, weekStartIso: W4.start },
       admin,
     );
     // 44 g provided -> expected 100 biri, but net is 500 -> excess 400.

@@ -1,23 +1,27 @@
 import { defineRouting } from "next-intl/routing";
 
 /**
- * Supported UI locales. `bn` is the default (client's primary language);
- * message files live in `messages/<locale>.json` at the app root.
- * Neither locale is RTL.
+ * Supported UI locales. `en` is the default; message files live in
+ * `messages/<locale>.json` at the app root. Neither locale is RTL.
+ *
+ * NOTE: this is the compile-time default - the URL space. The RUNTIME default
+ * (Settings → "ডিফল্ট ভাষা", `AppSetting.defaultLocale`) decides what a bare
+ * URL renders; see i18n/platform-locale.ts and the proxy. English is what a
+ * bare URL shows unless an admin says otherwise, so Bengali lives at `/bn/...`.
  */
 export const routing = defineRouting({
   locales: ["bn", "en"],
-  defaultLocale: "bn",
+  defaultLocale: "en",
   /**
-   * `as-needed`: Bengali (default) keeps clean URLs (`/login`, `/dashboard`),
-   * English is prefixed (`/en/login`).
+   * `as-needed`: English (default) keeps clean URLs (`/login`, `/dashboard`),
+   * Bengali is prefixed (`/bn/login`).
    */
   localePrefix: "as-needed",
   /**
-   * Never negotiate from `Accept-Language`. The client's primary language is
-   * Bengali, and a browser set to `en-US` would otherwise land on `/en/...`
-   * and stay there (this is exactly what happened on grameenbiri.in).
-   * English is reached only by an explicit `/en/...` URL or the picker.
+   * Never negotiate from `Accept-Language`. A browser set to `bn-BD` would
+   * otherwise land on `/bn/...` and stay there (this is exactly what happened
+   * on grameenbiri.in). Bengali is reached only by an explicit `/bn/...` URL,
+   * the picker, or the platform default.
    */
   localeDetection: false,
   /**
@@ -44,6 +48,9 @@ export const LOCALE_LABELS: Record<string, string> = {
 
 /** Locales rendered right-to-left (bn/en are LTR; seam for future RTL locales). */
 const RTL_LOCALES = new Set<string>([]);
+
+/** The locale union this build supports - `"bn" | "en"`. */
+export type AppLocale = (typeof routing.locales)[number];
 
 export function isRtlLocale(locale: string): boolean {
   return RTL_LOCALES.has(locale);

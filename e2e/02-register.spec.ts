@@ -5,25 +5,32 @@ import {
   IDS,
   addMovement,
   closeWeek,
-  createRecord,
   expectSheetLocked,
   finalSave,
   login,
-  openBookWeek,
+  openAgentWeek,
+  openWeek,
   saveEntry,
 } from "./helpers";
 
-// Journeys 2 + 3 + 4: register entry -> final save -> read-only, first-week
-// manual opening + week lock, and the week-2 carry-forward.
+// Journeys 2 + 3 + 4: week entry -> final save -> read-only, first-week
+// manual opening + week lock, and the week-2 carry-forward. There is no
+// register book any more: every week lives on the agent's own page, one long
+// sheet opened from its calendar strip.
 
 test("entry -> final save -> read-only", async ({ page }) => {
   await login(page, ADMIN.email, ADMIN.password);
-  const iso = await openBookWeek(page, 0);
+  const iso = await openAgentWeek(page, IDS.ag1, 0);
 
-  await expect(page.getByText("এই সপ্তাহে এখনো কোনো রেকর্ড নেই।")).toBeVisible();
+  // No record for this week yet: the sheet offers a single open action and
+  // explains that the previous week's জের becomes this week's opening.
+  await expect(page.getByRole("button", { name: "সপ্তাহ খুলুন" })).toBeVisible();
+  await expect(
+    page.getByText("আগের সপ্তাহের জের স্বয়ংক্রিয়ভাবে এ সপ্তাহের ওপেনিং হিসেবে আসবে।"),
+  ).toBeVisible();
 
-  // First record of the week: the server action lands on the sheet.
-  await createRecord(page, IDS.ag1);
+  // First record of the week: the server action lands back on the sheet.
+  await openWeek(page);
 
   // First-ever record for this agent -> manual opening.
   await expect(page.getByText("ম্যানুয়াল ওপেনিং (প্রথম সপ্তাহ)")).toBeVisible();
@@ -46,16 +53,16 @@ test("entry -> final save -> read-only", async ({ page }) => {
   await expectSheetLocked(page);
   await expect(page.locator("#mv-kind")).toHaveCount(0);
 
-  // Back on the book page: Sl. No. is sequential per book, per week.
-  await openBookWeek(page, 0);
+  // Back on the agent's week strip: Sl. No. is sequential per week.
+  await openAgentWeek(page, IDS.ag1, 0);
   await expect(page.locator(`a[href*="week=${iso}"]`)).toContainText("Sl. 01");
 });
 
 test("first-week manual opening, final save and week lock", async ({ page }) => {
   await login(page, ADMIN.email, ADMIN.password);
-  const iso = await openBookWeek(page, 1);
+  const iso = await openAgentWeek(page, IDS.ag3, 1);
 
-  await createRecord(page, IDS.ag3);
+  await openWeek(page);
   await expect(page.getByText("ম্যানুয়াল ওপেনিং (প্রথম সপ্তাহ)")).toBeVisible();
 
   await saveEntry(page, iso, 500, 0);
@@ -71,11 +78,11 @@ test("first-week manual opening, final save and week lock", async ({ page }) => 
 
 test("week-2 carries last week's জের forward as the opening", async ({ page }) => {
   await login(page, ADMIN.email, ADMIN.password);
-  await openBookWeek(page, 2);
+  await openAgentWeek(page, IDS.ag2, 2);
 
   // AG-2's seeded record lives in LAST week: opening 2000 g, (1000+100) × 0.44
-  // = 484 খরচ -> জের 1516. Creating this week's record materialises it.
-  await createRecord(page, IDS.ag2);
+  // = 484 খরচ -> জের 1516. Opening this week's sheet materialises it.
+  await openWeek(page);
   await expect(page.getByText("আগের সপ্তাহ থেকে বহন")).toBeVisible();
   await expect(page.getByText("ওপেনিং", { exact: true }).first()).toBeVisible();
   await expect(page.locator("body")).toContainText("E2E-TOBACCO");

@@ -235,6 +235,114 @@ export async function createMovement(input: CreateMovementInput): Promise<{ move
   return result;
 }
 
+export type SetStockEntry = { warehouseId: string; quantity: number };
+
+/** Storage precision of StockBalance.quantity - DECIMAL(18, 3). */
+const QTY_SCALE = 1000;
+const roundQty = (n: number): number => Math.round(n * QTY_SCALE) / QTY_SCALE;
+
+/**
+ * Set ABSOLUTE stock levels for one item across warehouses (the Items-page
+ * stock modal).
+ *
+ * Each CHANGED warehouse is posted through the normal movement machinery -
+ * `opening` for the first-ever stock of that pair, `adjustment` after that -
+ * so the append-only ledger keeps matching the balances. Deltas are computed
+ * from a fresh balance read INSIDE one transaction: a concurrent movement
+ * cannot make the stored value drift from the requested target, and an
+ * unchanged entry posts no movement at all (zero-qty movements are invalid).
+ */
+export async function setItemStock(input: {
+  stockItemId: string;
+  entries: SetStockEntry[];
+  enteredById?: string | null;
+}): Promise<{ itemCode: string; changed: number; movementIds: string[] }> {
+  const item = await prisma.stockItem.findFirst({
+    where: { id: input.stockItemId, deletedAt: null },
+    select: { id: true, code: true, uomId: true, isActive: true },
+  });
+  if (!item || !item.isActive) throw new StockError("item_inactive");
+
+  // Round targets to storage precision first: a target of 5.0001 would store
+  // 5.000 anyway and re-post a 0.001 movement on every save.
+  const targets = new Map<string, number>();
+  for (const e of input.entries) {
+    // isFinite BEFORE the sign check: NaN fails every comparison, so a junk
+    // parse would otherwise sail through to the DB as an Invalid Decimal.
+    if (!Number.isFinite(e.quantity) || e.quantity < 0) throw new StockError("bad_qty");
+    targets.set(e.warehouseId, roundQty(e.quantity));
+  }
+  if (targets.size === 0) throw new StockError("empty");
+
+  const warehouseIds = [...targets.keys()];
+  const warehouses = await prisma.warehouse.findMany({
+    where: { id: { in: warehouseIds }, isActive: true },
+    select: { id: true },
+  });
+  if (warehouses.length !== warehouseIds.length) throw new StockError("warehouse_missing");
+
+  const { movementIds } = await prisma.$transaction(async (tx) => {
+    const balances = await tx.stockBalance.findMany({
+      where: { stockItemId: item.id, warehouseId: { in: warehouseIds } },
+      select: { warehouseId: true, quantity: true },
+    });
+    const current = new Map(balances.map((b) => [b.warehouseId, Number(b.quantity)]));
+
+    // `opening` means "first stock ever" - true only while the pair has no
+    // movement rows. Anything later corrects an existing trail.
+    const seen = new Set(
+      (
+        await tx.stockMovement.findMany({
+          where: { stockItemId: item.id, warehouseId: { in: warehouseIds } },
+          select: { warehouseId: true },
+          distinct: ["warehouseId"],
+        })
+      ).map((m) => m.warehouseId),
+    );
+
+    const ids: string[] = [];
+    for (const [warehouseId, target] of targets) {
+      const delta = roundQty(target - (current.get(warehouseId) ?? 0));
+      if (delta === 0) continue; // unchanged: no movement noise
+      const kind: StockMovementKind =
+        !seen.has(warehouseId) && delta > 0 ? "opening" : "adjustment";
+      const { movementId } = await applyMovement(tx, {
+        kind,
+        direction: kind === "opening" ? "in" : "signed",
+        itemId: item.id,
+        itemCode: item.code,
+        warehouseId,
+        qty: delta,
+        // Base-UoM input: the modal types quantities in the item's own unit,
+        // so no conversion edge is involved.
+        perLine: [{ uomId: item.uomId, qty: delta, baseQty: delta }],
+        enteredById: input.enteredById ?? null,
+        note: null,
+        occurredAt: new Date(),
+        refType: null,
+        refId: null,
+      });
+      ids.push(movementId);
+    }
+    return { movementIds: ids };
+  });
+
+  if (movementIds.length > 0) {
+    await recordAudit({
+      accountId: input.enteredById ?? null,
+      action: "stock_levels_set",
+      entity: "stock_item",
+      entityId: item.id,
+      after: {
+        item: item.code,
+        changed: movementIds.length,
+        targets: Object.fromEntries(targets),
+      },
+    });
+  }
+  return { itemCode: item.code, changed: movementIds.length, movementIds };
+}
+
 export type MovementFilters = {
   stockItemId?: string;
   warehouseId?: string;

@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
+import { LOCALE_COOKIE } from "./i18n/locale-cookie";
 import proxy from "./proxy";
 
 /**
- * Auth gate + locale preservation (PLAN §8, and the P9 fix), plus the platform
- * default locale (Settings → "ডিফল্ট ভাষা").
+ * Auth gate + locale preservation (PLAN §8 and the P9 fix), the platform
+ * default locale (Settings → "ডিফল্ট ভাষা") and the preference cookie that
+ * keeps an explicit language pick across a change to that default.
  *
  * The gate must bounce unauthenticated requests to /login while keeping the
  * ORIGINAL locale prefix in both the login URL and the callback - dropping it
@@ -13,6 +15,7 @@ import proxy from "./proxy";
  *
  * `platformDefaultLocale` reads AppSetting from the database; it is mocked
  * here so these tests stay DB-free and can drive both possible settings.
+ * `gb_locale` is read straight off the request, so each case passes it in.
  */
 const platform = vi.hoisted(() => ({ locale: "bn" }));
 
@@ -27,15 +30,40 @@ beforeEach(() => {
   platform.locale = "bn";
 });
 
-function req(path: string, withSession = false): NextRequest {
-  return new NextRequest(`http://localhost${path}`, {
-    headers: withSession ? { cookie: SESSION } : {},
-  });
+function req(path: string, withSession = false, cookie?: string): NextRequest {
+  const headers: Record<string, string> = {};
+  if (withSession) headers.cookie = SESSION;
+  if (cookie) headers.cookie = [headers.cookie, cookie].filter(Boolean).join("; ");
+  return new NextRequest(`http://localhost${path}`, { headers });
 }
 
-async function locationOf(path: string, withSession = false): Promise<string | null> {
-  const res = await proxy(req(path, withSession));
-  return res.headers.get("location");
+async function responseFor(path: string, withSession = false, cookie?: string) {
+  return proxy(req(path, withSession, cookie));
+}
+
+async function locationOf(path: string, withSession = false, cookie?: string): Promise<string | null> {
+  return (await responseFor(path, withSession, cookie)).headers.get("location");
+}
+
+/** Path of the redirect, or null when the response is not a redirect. */
+async function locationPathOf(path: string, withSession = false, cookie?: string): Promise<string | null> {
+  const location = await locationOf(path, withSession, cookie);
+  return location === null ? null : new URL(location).pathname;
+}
+
+/**
+ * Where a bare path is served FROM. next-intl rewrites internally so the url
+ * in the address bar never changes - `location` alone cannot see that.
+ */
+async function rewriteOf(path: string, withSession = false, cookie?: string): Promise<string | null> {
+  const raw = (await responseFor(path, withSession, cookie)).headers.get("x-middleware-rewrite");
+  return raw === null ? null : new URL(raw).pathname;
+}
+
+/** `gb_locale` the response sets, or null when it leaves the cookie alone. */
+async function preferenceSetBy(path: string, withSession = false, cookie?: string): Promise<string | null> {
+  const res = await responseFor(path, withSession, cookie);
+  return res.cookies.get(LOCALE_COOKIE)?.value ?? null;
 }
 
 describe("unauthenticated requests are gated", () => {
@@ -101,30 +129,33 @@ describe("authenticated requests pass", () => {
 });
 
 describe("platform default locale (AppSetting.defaultLocale)", () => {
-  it("leaves bare paths alone when the platform default is bn", async () => {
-    // bn IS the routing default, so `as-needed` keeps the URL bare.
-    const loc = await locationOf("/stock", true);
-    expect(loc === null || !loc.includes("/bn/")).toBe(true);
+  it("serves a bare path in the platform default WITHOUT touching the url", async () => {
+    // bn is the default here, so the bare path is rewritten internally and the
+    // address bar stays /stock. A /bn/ prefix would be remembered as a pick
+    // and would then survive the next change to the default.
+    expect(await locationOf("/stock", true)).toBeNull();
+    expect(await rewriteOf("/stock", true)).toBe("/bn/stock");
+    expect(await rewriteOf("/", true)).toBe("/bn");
   });
 
-  it("redirects a bare path to the platform default when it is en", async () => {
+  it("follows a platform default of en on the very next request", async () => {
+    // The whole point of the Settings dropdown: the url carries no state, so
+    // flipping the setting is visible on the visitor's next refresh.
     platform.locale = "en";
-    expect(await locationOf("/stock", true)).toContain("/en/stock");
-    expect(await locationOf("/stock/movements", true)).toContain("/en/stock/movements");
-  });
-
-  it("makes the root path explicit too", async () => {
-    platform.locale = "en";
-    expect(await locationOf("/", true)).toContain("/en");
+    expect(await locationOf("/stock", true)).toBeNull();
+    expect(await rewriteOf("/stock", true)).toBe("/en/stock");
+    expect(await rewriteOf("/stock/movements", true)).toBe("/en/stock/movements");
+    expect(await rewriteOf("/", true)).toBe("/en");
   });
 
   it("never re-prefixes a path that already names its locale", async () => {
     platform.locale = "en";
-    // A null location means "no redirect at all", which is what we want.
-    const en = await locationOf("/en/stock", true);
-    expect(en === null || !en.includes("/en/en/")).toBe(true);
-    const bn = await locationOf("/bn/stock", true);
-    expect(bn === null || !bn.includes("/en/")).toBe(true);
+    // /bn/... is the NON-default locale: kept exactly as requested.
+    expect(await locationOf("/bn/stock", true)).toBeNull();
+    expect(await rewriteOf("/bn/stock", true)).toBeNull();
+    // /en/... IS the default locale now, so `as-needed` canonicalises it to
+    // the bare url - which renders English anyway.
+    expect(await locationPathOf("/en/stock", true)).toBe("/stock");
   });
 
   it("does not localise the health probe or API routes", async () => {
@@ -133,11 +164,59 @@ describe("platform default locale (AppSetting.defaultLocale)", () => {
     expect(await locationOf("/api/cron/reports", true)).toBeNull();
   });
 
-  it("sends an unauthenticated bare path to the platform login in one hop", async () => {
+  it("sends an unauthenticated bare path to the login page in one hop", async () => {
     platform.locale = "en";
-    const loc = await locationOf("/stock");
-    expect(loc).toContain("/en/login?");
+    // BARE, not /en/login: /login renders the platform default itself, so
+    // prefixing the bounce here would only buy an extra hop.
+    expect(await locationPathOf("/stock")).toBe("/login");
     // ...and still records where to come back to.
-    expect(loc).toContain("callbackUrl=%2Fstock");
+    expect(await locationOf("/stock")).toContain("callbackUrl=%2Fstock");
+  });
+});
+
+describe("the locale preference cookie (gb_locale)", () => {
+  it("records the auto space a bare path renders in", async () => {
+    expect(await preferenceSetBy("/stock", true)).toBe("a:bn");
+    platform.locale = "en";
+    expect(await preferenceSetBy("/stock", true)).toBe("a:en");
+  });
+
+  it("keeps an explicit pick on a bare path when the default changes", async () => {
+    platform.locale = "en";
+    // They chose Bengali earlier: an English default must not take that away.
+    expect(await rewriteOf("/stock", true, "gb_locale=e:bn")).toBe("/bn/stock");
+    // The pick is already recorded - no need to rewrite the cookie.
+    expect(await preferenceSetBy("/stock", true, "gb_locale=e:bn")).toBeNull();
+  });
+
+  it("keeps an explicit pick on its prefixed path", async () => {
+    platform.locale = "en";
+    expect(await locationOf("/bn/stock", true, "gb_locale=e:bn")).toBeNull();
+    expect(await preferenceSetBy("/bn/stock", true, "gb_locale=e:bn")).toBeNull();
+  });
+
+  it("follows a default change instead of keeping an AUTO prefix", async () => {
+    // Auto-browsing /bn/... while Bengali was the default: that prefix was
+    // generated for them, never chosen, so a new default has to win.
+    platform.locale = "bn";
+    expect(await locationOf("/bn/stock", true, "gb_locale=a:bn")).toBeNull();
+
+    platform.locale = "en";
+    expect(await locationPathOf("/bn/stock", true, "gb_locale=a:bn")).toBe("/stock");
+    expect(await preferenceSetBy("/bn/stock", true, "gb_locale=a:bn")).toBe("a:en");
+  });
+
+  it("believes a locale link sent to an auto visitor", async () => {
+    // Someone shared /bn/stock with a visitor who was browsing English: do
+    // NOT bounce them to the default - and remember it as a real pick.
+    platform.locale = "en";
+    expect(await locationOf("/bn/stock", true, "gb_locale=a:en")).toBeNull();
+    expect(await preferenceSetBy("/bn/stock", true, "gb_locale=a:en")).toBe("e:bn");
+  });
+
+  it("treats a prefixed path with no cookie at all as a deliberate pick", async () => {
+    platform.locale = "en";
+    expect(await locationOf("/bn/stock", true)).toBeNull();
+    expect(await preferenceSetBy("/bn/stock", true)).toBe("e:bn");
   });
 });

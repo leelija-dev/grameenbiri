@@ -1,16 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { prisma } from "@/lib/db";
-import { assignBook } from "@/server/registers/books";
 import {
   RecordError,
   addRecordMovement,
   addRecordPayment,
   closeRecord,
-  createRecord,
   getRecordDetail,
-  listRecordsForWeek,
-  listWeeks,
   listWeeksForAgent,
   openWeekForAgent,
   reopenRecord,
@@ -27,17 +23,11 @@ import { FIX, cleanFixtures, resetRecords, seedFixtures } from "../../../test/se
  * Lifecycle under test: draft -> final save (locked) -> close (immutable
  * snapshot) -> reopen (admin). Plus row-scoped visibility (§6.3), the Sl. No.
  * sequence and carry-forward between weeks.
- *
- * Ctx is `{ userId, canAssign }`; the fixture book is UNASSUNTED, so a
- * non-admin cannot mutate it (canMutateBook requires an exact match).
  */
 
 const admin = { userId: FIX.userId, canAssign: true };
-const stranger = { userId: "someone-else", canAssign: false };
 
-/** Week 1 of the fixture (Mon 2026-11-30 .. Sun 2026-12-06). */
-const W1 = { start: "2026-11-30", end: "2026-12-06" };
-/** Week 2 - the record tests are allowed to CLOSE. */
+/** Week 2 of the fixture - the record tests are allowed to CLOSE. */
 const W2 = { start: "2026-12-07", end: "2026-12-13" };
 /** A later week, for sequence and carry-forward tests. */
 const W3 = "2026-12-14";
@@ -55,89 +45,6 @@ async function seedEntries(recordId: string = FIX.recordId, dateIso = day(1)): P
   await saveDailyEntries(recordId, [{ dateIso, net: 1000, scrap: 100 }], admin);
 }
 
-describe("createRecord", () => {
-  it("rejects an unparseable week", async () => {
-    await expect(
-      createRecord({ bookId: FIX.bookId, agentId: FIX.agentId, weekStartIso: "nope" }, admin),
-    ).rejects.toMatchObject({ code: "bad_date" });
-  });
-
-  it("rejects an unknown agent", async () => {
-    await expect(
-      createRecord({ bookId: FIX.bookId, agentId: "ghost", weekStartIso: W3 }, admin),
-    ).rejects.toMatchObject({ code: "not_found" });
-  });
-
-  it("rejects a duplicate book+agent+week", async () => {
-    await createRecord({ bookId: FIX.bookId, agentId: FIX.agentId, weekStartIso: W3 }, admin);
-    await expect(
-      createRecord({ bookId: FIX.bookId, agentId: FIX.agentId, weekStartIso: W3 }, admin),
-    ).rejects.toMatchObject({ code: "exists" });
-  });
-
-  it("refuses a caller who cannot mutate the book (row scoping)", async () => {
-    await expect(
-      createRecord({ bookId: FIX.bookId, agentId: FIX.agentId, weekStartIso: W3 }, stranger),
-    ).rejects.toMatchObject({ code: "forbidden" });
-  });
-
-  it("numbers records sequentially within a week (Sl. No.)", async () => {
-    const first = await createRecord(
-      { bookId: FIX.bookId, agentId: FIX.agentId, weekStartIso: W3 },
-      admin,
-    );
-    const second = await createRecord(
-      { bookId: FIX.bookId, agentId: FIX.agentId2, weekStartIso: W3 },
-      admin,
-    );
-
-    // recordCodeFor zero-pads: 01, 02, ...
-    expect(first.recordCode).toBe("01");
-    expect(second.recordCode).toBe("02");
-    expect(second.weekStart.toISOString().slice(0, 10)).toBe(W3);
-    expect(second.weekEnd.toISOString().slice(0, 10)).toBe("2026-12-20");
-  });
-
-  it("starts as a manual draft when nothing precedes it", async () => {
-    const record = await createRecord(
-      { bookId: FIX.bookId, agentId: FIX.agentId, weekStartIso: W0 },
-      admin,
-    );
-    expect(record.openingSource).toBe("manual");
-    expect(record.isFinal).toBe(false);
-    expect(record.status).toBe("open");
-  });
-
-  it("carries forward when the previous week was closed", async () => {
-    // Close week 2, then ask for week 3: openingSource must be "carry".
-    await seedEntries(FIX.recordId2, W2.start);
-    await saveRecordFinal(FIX.recordId2, admin);
-    await closeRecord(FIX.recordId2, admin);
-
-    const record = await createRecord(
-      { bookId: FIX.bookId, agentId: FIX.agentId, weekStartIso: W3 },
-      admin,
-    );
-    expect(record.openingSource).toBe("carry");
-  });
-
-  it("writes an audit row", async () => {
-    const record = await createRecord(
-      { bookId: FIX.bookId, agentId: FIX.agentId, weekStartIso: W3 },
-      admin,
-    );
-    const audit = await prisma.auditLog.findFirst({
-      where: { action: "weekly_record_created", entityId: record.id },
-    });
-    // Assert against what the record actually says: an earlier test may have
-    // closed week 2, in which case this record legitimately carries forward.
-    expect(audit?.after).toMatchObject({
-      recordCode: "01",
-      openingSource: record.openingSource,
-    });
-  });
-});
-
 describe("openWeekForAgent (the agent page's flow)", () => {
   it("rejects an unparseable week", async () => {
     await expect(
@@ -151,12 +58,11 @@ describe("openWeekForAgent (the agent page's flow)", () => {
     ).rejects.toMatchObject({ code: "not_found" });
   });
 
-  it("opens a BOOKLESS record - the book column is gone from this flow", async () => {
+  it("opens a week record with a deterministic manual opening", async () => {
     // W0 precedes every fixture record, so its opening source is deterministic
     // ("manual") regardless of what an earlier test closed.
     const record = await openWeekForAgent({ agentId: FIX.agentId, weekStartIso: W0 }, admin);
 
-    expect(record.registerBookId).toBeNull();
     expect(record.agentId).toBe(FIX.agentId);
     expect(record.status).toBe("open");
     expect(record.openingSource).toBe("manual");
@@ -198,18 +104,6 @@ describe("openWeekForAgent (the agent page's flow)", () => {
     });
   });
 
-  it("leaves the book pages' records untouched", async () => {
-    await openWeekForAgent({ agentId: FIX.agentId, weekStartIso: W3 }, admin);
-
-    // The fixture records still belong to their book: opening from the agent
-    // page must not steal or reassign them.
-    const fixture = await prisma.weeklyRecord.findUniqueOrThrow({
-      where: { id: FIX.recordId },
-      select: { registerBookId: true },
-    });
-    expect(fixture.registerBookId).toBe(FIX.bookId);
-    expect(await listRecordsForWeek(FIX.bookId, W1.start, admin)).toHaveLength(1);
-  });
 });
 
 describe("listWeeksForAgent", () => {
@@ -312,7 +206,7 @@ describe("saveDailyEntries", () => {
       admin,
     );
 
-    const detail = await getRecordDetail(FIX.recordId, admin);
+    const detail = await getRecordDetail(FIX.recordId);
     expect(detail.entries[0]?.note).toBe("Return from Pintu");
   });
 
@@ -337,12 +231,6 @@ describe("saveDailyEntries", () => {
     expect(
       await prisma.registerDailyEntry.count({ where: { weeklyRecordId: FIX.recordId } }),
     ).toBe(0);
-  });
-
-  it("refuses a caller who cannot mutate the book", async () => {
-    await expect(
-      saveDailyEntries(FIX.recordId, [{ dateIso: day(1), net: 1, scrap: 0 }], stranger),
-    ).rejects.toMatchObject({ code: "forbidden" });
   });
 
   it("is blocked once the record is final", async () => {
@@ -471,7 +359,7 @@ describe("getRecordDetail", () => {
     );
     await addRecordPayment(FIX.recordId, { kind: "advance", amount: 300 }, admin);
 
-    const detail = await getRecordDetail(FIX.recordId, admin);
+    const detail = await getRecordDetail(FIX.recordId);
 
     expect(detail.entries).toHaveLength(1);
     expect(detail.entries[0].net).toBe(1000);
@@ -488,39 +376,10 @@ describe("getRecordDetail", () => {
   it("reports canEdit=false once final", async () => {
     await seedEntries();
     await saveRecordFinal(FIX.recordId, admin);
-    const detail = await getRecordDetail(FIX.recordId, admin);
+    const detail = await getRecordDetail(FIX.recordId);
     expect(detail.canEdit).toBe(false);
   });
 
-  it("is visible to a stranger while the book is unassigned", async () => {
-    await expect(getRecordDetail(FIX.recordId, stranger)).resolves.toBeDefined();
-  });
-
-  it("is hidden once the book is assigned to somebody else (row scoping)", async () => {
-    await assignBook(FIX.bookId, FIX.ownerId, FIX.userId);
-    try {
-      await expect(getRecordDetail(FIX.recordId, stranger)).rejects.toMatchObject({
-        code: "forbidden",
-      });
-      // The owner still sees it.
-      await expect(
-        getRecordDetail(FIX.recordId, { userId: FIX.ownerId, canAssign: false }),
-      ).resolves.toBeDefined();
-    } finally {
-      await assignBook(FIX.bookId, null, FIX.userId);
-    }
-  });
-
-  it("refuses writes from a stranger while assigned to somebody else", async () => {
-    await assignBook(FIX.bookId, FIX.ownerId, FIX.userId);
-    try {
-      await expect(
-        saveDailyEntries(FIX.recordId, [{ dateIso: day(1), net: 1, scrap: 0 }], stranger),
-      ).rejects.toMatchObject({ code: "forbidden" });
-    } finally {
-      await assignBook(FIX.bookId, null, FIX.userId);
-    }
-  });
 });
 
 describe("closeRecord / reopenRecord", () => {
@@ -576,16 +435,6 @@ describe("closeRecord / reopenRecord", () => {
     await expect(prisma.weeklyClosing.delete({ where: { id: closing!.id } })).rejects.toThrow();
   });
 
-  it("reopen is admin-only", async () => {
-    await seedEntries(FIX.recordId2, W2.start);
-    await saveRecordFinal(FIX.recordId2, admin);
-    await closeRecord(FIX.recordId2, admin);
-
-    await expect(reopenRecord(FIX.recordId2, stranger)).rejects.toMatchObject({
-      code: "forbidden",
-    });
-  });
-
   it("reopen restores a fully editable draft", async () => {
     await seedEntries(FIX.recordId2, W2.start);
     await saveRecordFinal(FIX.recordId2, admin);
@@ -611,6 +460,7 @@ describe("closeRecord / reopenRecord", () => {
     await seedEntries(FIX.recordId2, W2.start);
     await saveRecordFinal(FIX.recordId2, admin);
     await closeRecord(FIX.recordId2, admin);
+
     const firstCount = await prisma.weeklyClosing.count({
       where: { weeklyRecordId: FIX.recordId2 },
     });
@@ -626,31 +476,3 @@ describe("closeRecord / reopenRecord", () => {
   });
 });
 
-describe("week listing", () => {
-  it("returns 8 week cells and attaches the fixture record", async () => {
-    const anchor = new Date("2026-12-03T12:00:00Z"); // inside W1
-    const cells = await listWeeks(FIX.bookId, admin, anchor);
-
-    expect(cells).toHaveLength(8); // 5 back + this + 2 ahead
-    const mine = cells.find((c) => c.recordId === FIX.recordId);
-    expect(mine).toBeDefined();
-    expect(mine!.weekStart).toBe(W1.start);
-    expect(mine!.status).toBe("open");
-    expect(mine!.agentName).toBe("Service Agent");
-  });
-
-  it("lists the records of one week", async () => {
-    const records = await listRecordsForWeek(FIX.bookId, W1.start, admin);
-    expect(records.map((r) => r.id)).toContain(FIX.recordId);
-    expect(records.every((r) => r.weekStart.toISOString().slice(0, 10) === W1.start)).toBe(true);
-  });
-
-  it("refuses a caller who cannot see the book", async () => {
-    await assignBook(FIX.bookId, FIX.ownerId, FIX.userId);
-    try {
-      await expect(listWeeks(FIX.bookId, stranger)).rejects.toMatchObject({ code: "missing" });
-    } finally {
-      await assignBook(FIX.bookId, null, FIX.userId);
-    }
-  });
-});

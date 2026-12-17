@@ -17,7 +17,7 @@ import {
 import { listDispatches } from "@/server/agents/dispatches";
 import { getRecordDetail, listWeeksForAgent } from "@/server/registers/records";
 
-import { openWeekAction } from "../../registers/actions";
+import { openWeekAction } from "../actions";
 import { AddMovementForm } from "@/components/agent-week/add-movement-form";
 import { AddPaymentForm } from "@/components/agent-week/add-payment-form";
 import { DailyEntriesForm } from "@/components/agent-week/daily-entries-form";
@@ -112,12 +112,17 @@ export default async function AgentDetailPage({
   const spage = pageNum(sp, "spage");
   const session = await auth();
   const userId = session?.user?.id ?? "";
-  const [canDispatch, canSettle, canEntry, canClose, canAssign] = await Promise.all([
+  const [canDispatch, canSettle, canEntry, canClose, canCorrect, canViewWeek] = await Promise.all([
     hasPermission(userId, "agent.dispatch_write"),
     hasPermission(userId, "agent.settlement_write"),
     hasPermission(userId, "register.entry"),
     hasPermission(userId, "register.close"),
-    hasPermission(userId, "register.assign_books"),
+    // Reopening a closed week is an admin correction (was register.assign_books).
+    hasPermission(userId, "data.correct"),
+    // The week sheet is register data: agents are visible to anyone with
+    // agent.read, but the sheet keeps its own gate (admin toggles it per user,
+    // exactly as PLAN §6 specified for agent handlers).
+    hasPermission(userId, "register.read"),
   ]);
 
   const agent = await prisma.agent.findFirst({
@@ -134,10 +139,10 @@ export default async function AgentDetailPage({
   const activeWeek = requested ?? cells[5]?.weekStart ?? null;
   const activeCell = cells.find((c) => c.weekStart === activeWeek) ?? null;
 
-  // The selected week's sheet - null until the week is opened.
-  const detail = activeCell?.recordId
-    ? await getRecordDetail(activeCell.recordId, { userId, canAssign })
-    : null;
+  // The selected week's sheet - null until the week is opened, and only for
+  // someone who may see register data at all.
+  const detail =
+    activeCell?.recordId && canViewWeek ? await getRecordDetail(activeCell.recordId) : null;
 
   const [items, warehouses, dispatches, settlements, dispatchCount, settlementCount] =
     await Promise.all([
@@ -258,7 +263,7 @@ export default async function AgentDetailPage({
       </div>
 
       {/* ---- Week sheet: open it, or edit it ---------------------------- */}
-      {!detail ? (
+      {!canViewWeek ? null : !detail ? (
         <section className="rounded-2xl border border-border bg-card p-5">
           <h2 className="font-semibold">{tr("sheetTitle")} — {activeWeek}</h2>
           <p className="mt-1 text-sm text-muted-foreground">{t("openWeekHint")}</p>
@@ -506,7 +511,7 @@ export default async function AgentDetailPage({
                 reopen: tr("reopen"),
               }}
             />
-          ) : canAssign ? (
+          ) : canCorrect ? (
             <RecordActions
               recordId={record!.id}
               returnTo={`/agents/${id}?week=${activeWeek ?? ""}`}

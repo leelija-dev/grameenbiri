@@ -23,7 +23,9 @@ test("queues a report and serves the generated file", async ({ page }) => {
   await expect(row).toBeVisible();
   await expect(row.getByText("প্রস্তুত", { exact: true })).toBeVisible({ timeout: 30_000 });
 
-  const link = row.locator('a[href^="/reports/download/"]');
+  // The href is locale-prefixed (/bn/reports/download/...) once the compile
+  // time default locale is not the rendered one, so match on the path only.
+  const link = row.locator('a[href*="/reports/download/"]');
   await expect(link).toBeVisible();
   await expect(link).toHaveText(/ডাউনলোড/);
 

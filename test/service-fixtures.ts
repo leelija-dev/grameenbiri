@@ -40,6 +40,9 @@ export const FIX = {
   week2End: "2026-12-13",
   warehouseId: "svc-wh-1",
   warehouseCode: "SVC-WH-1",
+  /** Second warehouse: multi-warehouse balance tests need a real pair. */
+  warehouseId2: "svc-wh-2",
+  warehouseCode2: "SVC-WH-2",
   itemId: "svc-item-1",
   itemCode: "SVC-RAW-1",
   /** Second item: lets a test dispatch one item successfully and another not. */
@@ -100,7 +103,10 @@ async function clearRecordChildren(recordId: string): Promise<void> {
 export async function cleanFixtures(): Promise<void> {
   await cleanPayments();
   await prisma.stockBalance.deleteMany({
-    where: { stockItemId: { in: [FIX.itemId, FIX.itemId2] }, warehouseId: FIX.warehouseId },
+    where: {
+      stockItemId: { in: [FIX.itemId, FIX.itemId2] },
+      warehouseId: { in: [FIX.warehouseId, FIX.warehouseId2] },
+    },
   });
   // Item and warehouse are deliberately NOT deleted: stock_movement rows are
   // append-only and reference them forever, so deleting would violate the FK.
@@ -108,10 +114,10 @@ export async function cleanFixtures(): Promise<void> {
   // catalog: created once, then reused by every run.
   await clearRecordChildren(FIX.recordId);
   await clearRecordChildren(FIX.recordId2);
-  // Every record for this book except the one that may hold append-only
-  // closings - that one is reset by seedFixtures rather than deleted.
+  // Every record except the one that may hold append-only closings - that one
+  // is reset by seedFixtures rather than deleted.
   await prisma.weeklyRecord.deleteMany({
-    where: { registerBookId: FIX.bookId, id: { not: FIX.recordId2 } },
+    where: { id: { not: FIX.recordId2 } },
   });
   // Dispatches reference the agent, so they have to go first.
   await prisma.agentDispatchItem.deleteMany({});
@@ -139,13 +145,8 @@ export async function resetRecords(): Promise<void> {
   // Records a test created (for sequence/carry-forward checks) are removed
   // between tests so a duplicate-key error cannot masquerade as a real one.
   // Only record 2 may be closed, so nothing here has append-only children.
-  // Bookless records (opened from the agent page) are included: they carry no
-  // book, so a registerBookId-only filter would leave them behind.
   await prisma.weeklyRecord.deleteMany({
-    where: {
-      id: { notIn: [FIX.recordId, FIX.recordId2] },
-      OR: [{ registerBookId: FIX.bookId }, { registerBookId: null }],
-    },
+    where: { id: { notIn: [FIX.recordId, FIX.recordId2] } },
   });
 }
 
@@ -192,7 +193,10 @@ async function ensureGlobalConversion(fromCode: string, toCode: string, factor: 
  */
 export async function resetBalances(): Promise<void> {
   await prisma.stockBalance.updateMany({
-    where: { stockItemId: { in: [FIX.itemId, FIX.itemId2] }, warehouseId: FIX.warehouseId },
+    where: {
+      stockItemId: { in: [FIX.itemId, FIX.itemId2] },
+      warehouseId: { in: [FIX.warehouseId, FIX.warehouseId2] },
+    },
     data: { quantity: 0 },
   });
   // item 2 usually has no balance row at all (it exists to be the item that
@@ -292,12 +296,6 @@ export async function seedFixtures(): Promise<void> {
     create: { id: FIX.agentId2, code: FIX.agentCode2, name: "Service Agent 2", payPerBiri: 0.18 },
   });
 
-  await prisma.registerBook.upsert({
-    where: { id: FIX.bookId },
-    update: { code: FIX.bookCode, deletedAt: null, isActive: true },
-    create: { id: FIX.bookId, code: FIX.bookCode, name: "Service Book" },
-  });
-
   await prisma.weeklyRecord.upsert({
     where: { id: FIX.recordId },
     // Reset in case an earlier run left it final (final is mutable; only
@@ -306,7 +304,6 @@ export async function seedFixtures(): Promise<void> {
     create: {
       id: FIX.recordId,
       recordCode: "1",
-      registerBookId: FIX.bookId,
       agentId: FIX.agentId,
       weekStart: new Date(FIX.weekStart),
       weekEnd: new Date(FIX.weekEnd),
@@ -321,7 +318,6 @@ export async function seedFixtures(): Promise<void> {
     create: {
       id: FIX.recordId2,
       recordCode: "1",
-      registerBookId: FIX.bookId,
       agentId: FIX.agentId,
       weekStart: new Date(FIX.week2Start),
       weekEnd: new Date(FIX.week2End),
@@ -335,6 +331,19 @@ export async function seedFixtures(): Promise<void> {
     where: { id: FIX.warehouseId },
     update: { code: FIX.warehouseCode },
     create: { id: FIX.warehouseId, code: FIX.warehouseCode, nameBn: "গুদাম", nameEn: "Main" },
+  });
+
+  // Second warehouse for multi-warehouse balance tests. `isActive: true` in
+  // the update: a crashed test that deactivated it must not stay deactivated.
+  await prisma.warehouse.upsert({
+    where: { id: FIX.warehouseId2 },
+    update: { code: FIX.warehouseCode2, isActive: true },
+    create: {
+      id: FIX.warehouseId2,
+      code: FIX.warehouseCode2,
+      nameBn: "দ্বিতীয় গুদাম",
+      nameEn: "Second",
+    },
   });
 
   await prisma.stockItem.upsert({
@@ -364,9 +373,8 @@ export async function seedFixtures(): Promise<void> {
   // Packaging conversion: map every brand to the fixture item so a packaging
   // entry has somewhere to put its packets. Rates are reset to 0 too - the
   // conversion-config suite writes real rates, and without this every later
-  // file would inherit them (a packaging entry would then REQUIRE a source
-  // line and fail with bad_source). A suite that needs a real draw sets the
-  // rates itself.
+  // file would inherit them. The single packet item an entry posts under
+  // (no brand split yet) points at the same fixture item.
   await prisma.appSetting.upsert({
     where: { id: "singleton" },
     update: {
@@ -378,6 +386,7 @@ export async function seedFixtures(): Promise<void> {
       gramItemId: FIX.itemId,
       filterItemId: FIX.itemId,
       otherItemId: FIX.itemId,
+      packagingOutputItemId: FIX.itemId,
     },
     create: {
       id: "singleton",
@@ -385,6 +394,7 @@ export async function seedFixtures(): Promise<void> {
       gramItemId: FIX.itemId,
       filterItemId: FIX.itemId,
       otherItemId: FIX.itemId,
+      packagingOutputItemId: FIX.itemId,
     },
   });
 

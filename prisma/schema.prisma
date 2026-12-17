@@ -42,7 +42,6 @@ model User {
   permissionOverrides UserPermission[]
   sessions          UserSession[]
   auditLogs         AuditLog[]
-  registerBooks     RegisterBook[]
   enteredEntries    RegisterDailyEntry[]  @relation("EntryEnteredBy")
   recordedPayments  RecordPayment[]       @relation("PaymentRecordedBy")
   packagingEntries  PackagingEntry[]      @relation("PackagingEnteredBy")
@@ -254,6 +253,7 @@ model StockItem {
   conversionGram     AppSetting[]       @relation("ConversionGram")
   conversionFilter   AppSetting[]       @relation("ConversionFilter")
   conversionOther    AppSetting[]       @relation("ConversionOther")
+  conversionOutput   AppSetting[]       @relation("ConversionOutput")
 
   @@index([kind, isActive])
 }
@@ -394,25 +394,8 @@ model ProductionBatchItem {
 }
 
 // ---------------------------------------------------------------------------
-// Registers (core module - PLAN §5.3)
+// Agent weeks (the register sheet's data - the BOOK concept is gone)
 // ---------------------------------------------------------------------------
-
-model RegisterBook {
-  id              String    @id @default(cuid())
-  code            String    @unique @db.VarChar(64)
-  name            String    @db.VarChar(191)
-  /// Ownership drives row-level scoping: staff see only their own book.
-  staffAccountId  String?
-  staffAccount    User?     @relation(fields: [staffAccountId], references: [id], onDelete: SetNull)
-  isActive        Boolean   @default(true)
-  deletedAt       DateTime?
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
-
-  weeklyRecords WeeklyRecord[]
-
-  @@index([staffAccountId])
-}
 
 enum WeeklyRecordStatus {
   open
@@ -426,14 +409,8 @@ enum OpeningSource {
 
 model WeeklyRecord {
   id             String            @id @default(cuid())
-  /// "Sl. No." display code - sequential per book per week.
+  /// "Sl. No." display code - sequential within the week.
   recordCode     String            @db.VarChar(16)
-  /// TEMPORARY: nullable while the agent page coexists with the book pages.
-  /// Records opened from the agent page carry no book; the column and the
-  /// book-based unique keys are dropped (and the agent-week key added) once
-  /// the register routes are deleted.
-  registerBookId String?
-  registerBook   RegisterBook?     @relation(fields: [registerBookId], references: [id])
   agentId        String
   agent          Agent             @relation(fields: [agentId], references: [id])
   weekStart      DateTime          @db.Date // Monday (configurable app setting)
@@ -455,8 +432,8 @@ model WeeklyRecord {
   materials    RecordMaterial[]
   closings     WeeklyClosing[]
 
-  @@unique([registerBookId, agentId, weekStart])
-  @@unique([registerBookId, weekStart, recordCode])
+  @@unique([agentId, weekStart])
+  @@unique([weekStart, recordCode])
   @@index([status, weekStart])
 }
 
@@ -694,7 +671,6 @@ model PackagingEntry {
 // ---------------------------------------------------------------------------
 
 enum PaymentPartyType {
-  weekly_record
   agent
   staff
 }
@@ -774,7 +750,7 @@ model JobQueue {
 model AppSetting {
   id                 String   @id @default("singleton")
   weekStartDay      Int      @default(1) // 1 = Monday (PLAN: configurable later)
-  defaultLocale      String   @default("bn") @db.VarChar(5)
+  defaultLocale      String   @default("en") @db.VarChar(5)
   currency           String   @default("INR") @db.VarChar(8)
   passwordMinLength  Int      @default(8)
   sessionLifetimeHours Int    @default(12)
@@ -800,6 +776,12 @@ model AppSetting {
   filterItem    StockItem? @relation("ConversionFilter", fields: [filterItemId], references: [id], onDelete: SetNull)
   otherItemId   String?  @db.VarChar(64)
   otherItem     StockItem? @relation("ConversionOther", fields: [otherItemId], references: [id], onDelete: SetNull)
+  /// Packet item a packaging entry adds back to the output warehouse while
+  /// the entry records no brand split (one IN line for the whole draw). The
+  /// per-brand mappings above stay for when the split is added. Null = the
+  /// entry cannot post its output yet.
+  packagingOutputItemId String?  @db.VarChar(64)
+  packagingOutputItem   StockItem? @relation("ConversionOutput", fields: [packagingOutputItemId], references: [id], onDelete: SetNull)
 
   updatedAt          DateTime @updatedAt
 }

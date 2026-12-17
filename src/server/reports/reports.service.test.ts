@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 import {
   addRecordMovement,
   closeRecord,
-  createRecord,
+  openWeekForAgent,
   saveDailyEntries,
   saveRecordFinal,
 } from "@/server/registers/records";
@@ -71,7 +71,8 @@ function report(key: string) {
 
 describe("registry", () => {
   it("exposes every report with unique keys and both labels", () => {
-    expect(REPORTS).toHaveLength(9);
+    // 9 originals + agent_sheets (the /agent-report page's export).
+    expect(REPORTS).toHaveLength(10);
     const keys = REPORTS.map((r) => r.key);
     expect(new Set(keys).size).toBe(keys.length);
     for (const r of REPORTS) {
@@ -212,9 +213,10 @@ describe("weekly_register", () => {
 
     expect(sheet.title).toContain("Register 1"); // fixture recordCode
     expect(sheet.title).toContain("Service Agent");
-    expect(sheet.meta[0]).toContain("Service Book");
-    expect(sheet.meta[3]).toContain("Status: open");
-    expect(sheet.meta[3]).not.toContain("final");
+    // meta[0] used to be the book line; with books gone it is the agent.
+    expect(sheet.meta[0]).toContain("Agent: Service Agent");
+    expect(sheet.meta[2]).toContain("Status: open");
+    expect(sheet.meta[2]).not.toContain("final");
 
     const daily = sheet.sections.find((s) => s.heading === "Daily entries")!;
     expect(daily.columns).toEqual(["Date", "Net", "Scrap", "Total"]);
@@ -243,7 +245,7 @@ describe("weekly_register", () => {
 
     const sheet = await report("weekly_register").fetch({ recordId: FIX.recordId2 });
 
-    expect(sheet.meta[3]).toContain("Status: closed / final");
+    expect(sheet.meta[2]).toContain("Status: closed / final");
 
     const materials = sheet.sections.find((s) => s.heading === "Materials")!;
     expect(materials.columns).toEqual(["Material", "Provided", "Expense (খরচ)", "Balance (জের)"]);
@@ -274,16 +276,16 @@ describe("scrap_analysis", () => {
     });
 
     expect(sheet.title).toBe("Scrap % analysis");
-    expect(sheet.sections[0].columns).toEqual(["Book", "Agent", "Week", "Net", "Scrap", "Scrap %"]);
+    expect(sheet.sections[0].columns).toEqual(["Agent", "Week", "Net", "Scrap", "Scrap %"]);
     expect(Number(sheet.meta[1].replace(/\D/g, ""))).toBeGreaterThanOrEqual(2);
 
-    const withEntries = sheet.sections[0].rows.find((r) => r[2] === FIX.weekStart);
+    const withEntries = sheet.sections[0].rows.find((r) => r[1] === FIX.weekStart);
     expect(withEntries).toBeDefined();
-    expect(withEntries!.slice(3)).toEqual([1000, 100, "9.09%"]);
+    expect(withEntries!.slice(2)).toEqual([1000, 100, "9.09%"]);
 
-    const empty = sheet.sections[0].rows.find((r) => r[2] === FIX.week2Start);
+    const empty = sheet.sections[0].rows.find((r) => r[1] === FIX.week2Start);
     expect(empty).toBeDefined();
-    expect(empty!.slice(3)).toEqual([0, 0, "—"]); // total == 0 branch
+    expect(empty!.slice(2)).toEqual([0, 0, "—"]); // total == 0 branch
   });
 });
 
@@ -299,8 +301,8 @@ describe("agent_statement", () => {
   });
 
   it("combines the settlement estimate with the dispatch ledger", async () => {
-    const record = await createRecord(
-      { bookId: FIX.bookId, agentId: FIX.agentId2, weekStartIso: W4.start },
+    const record = await openWeekForAgent(
+      { agentId: FIX.agentId2, weekStartIso: W4.start },
       admin,
     );
     await saveDailyEntries(record.id, [{ dateIso: W4.start, net: 1000, scrap: 100 }], admin);

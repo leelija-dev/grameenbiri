@@ -7,6 +7,7 @@ import {
   listBalances,
   listMovements,
   prepareMovement,
+  setItemStock,
   type CreateMovementInput,
 } from "@/server/stock/movements";
 
@@ -261,5 +262,153 @@ describe("queries", () => {
     const mine = rows.find((r) => r.stockItemId === FIX.itemId && r.warehouseId === FIX.warehouseId);
     expect(Number(mine!.quantity)).toBe(700);
     expect(mine!.uomCode).toBe("gram");
+  });
+});
+
+describe("setItemStock (absolute levels from the Items-page stock modal)", () => {
+  /** Balance of the fixture item in ONE warehouse (NaN = no row yet). */
+  const balanceAt = async (warehouseId: string): Promise<number> => {
+    const row = await prisma.stockBalance.findUnique({
+      where: { stockItemId_warehouseId: { stockItemId: FIX.itemId, warehouseId } },
+    });
+    return row ? Number(row.quantity) : Number.NaN;
+  };
+
+  /** How many movements a pair already has - decides opening vs adjustment. */
+  const priorMoves = (warehouseId: string) =>
+    prisma.stockMovement.count({ where: { stockItemId: FIX.itemId, warehouseId } });
+
+  it("sets absolute levels for BOTH warehouses in one call", async () => {
+    // stock_movement is append-only, so history survives across runs: the
+    // expected kind is derived from each pair's actual history instead of
+    // assuming a fresh database. `opening` fires only for a never-moved
+    // pair (true on the very first run against a new database).
+    const prior1 = await priorMoves(FIX.warehouseId);
+    const prior2 = await priorMoves(FIX.warehouseId2);
+
+    const { changed, movementIds } = await setItemStock({
+      stockItemId: FIX.itemId,
+      entries: [
+        { warehouseId: FIX.warehouseId, quantity: 800 },
+        { warehouseId: FIX.warehouseId2, quantity: 120 },
+      ],
+      enteredById: FIX.userId,
+    });
+
+    expect(changed).toBe(2);
+    expect(movementIds).toHaveLength(2);
+    expect(await balanceAt(FIX.warehouseId)).toBe(800);
+    expect(await balanceAt(FIX.warehouseId2)).toBe(120);
+
+    // Movement rows carry the DELTA, not the absolute target.
+    const m1 = await prisma.stockMovement.findUniqueOrThrow({ where: { id: movementIds[0] } });
+    const m2 = await prisma.stockMovement.findUniqueOrThrow({ where: { id: movementIds[1] } });
+    expect(Number(m1.quantity)).toBe(800);
+    expect(Number(m2.quantity)).toBe(120);
+    expect(m1.kind).toBe(prior1 === 0 ? "opening" : "adjustment");
+    expect(m2.kind).toBe(prior2 === 0 ? "opening" : "adjustment");
+    expect(m1.enteredById).toBe(FIX.userId);
+  });
+
+  it("lowers with a DELTA adjustment and skips entries that did not change", async () => {
+    await setItemStock({
+      stockItemId: FIX.itemId,
+      entries: [{ warehouseId: FIX.warehouseId, quantity: 800 }],
+    });
+
+    const down = await setItemStock({
+      stockItemId: FIX.itemId,
+      entries: [{ warehouseId: FIX.warehouseId, quantity: 650 }],
+    });
+    expect(down.changed).toBe(1);
+    expect(await balanceAt(FIX.warehouseId)).toBe(650);
+    const m = await prisma.stockMovement.findUniqueOrThrow({ where: { id: down.movementIds[0] } });
+    expect(m.kind).toBe("adjustment"); // the pair has history after the set above
+    expect(Number(m.quantity)).toBe(-150);
+
+    // Re-saving the same numbers posts NOTHING (zero-qty movements are invalid).
+    const again = await setItemStock({
+      stockItemId: FIX.itemId,
+      entries: [{ warehouseId: FIX.warehouseId, quantity: 650 }],
+    });
+    expect(again.changed).toBe(0);
+    expect(again.movementIds).toEqual([]);
+    expect(await balanceAt(FIX.warehouseId)).toBe(650);
+  });
+
+  it("shows the new level in the balance matrix (the /stock section)", async () => {
+    await setItemStock({
+      stockItemId: FIX.itemId,
+      entries: [{ warehouseId: FIX.warehouseId, quantity: 640 }],
+    });
+
+    const rows = await listBalances();
+    const mine = rows.find((r) => r.stockItemId === FIX.itemId && r.warehouseId === FIX.warehouseId);
+    expect(Number(mine!.quantity)).toBe(640);
+
+    // The items-page column is the total across active warehouses.
+    const total = rows
+      .filter((r) => r.stockItemId === FIX.itemId)
+      .reduce((sum, r) => sum + Number(r.quantity), 0);
+    expect(total).toBe(640);
+  });
+
+  it("rejects invalid targets without touching the balance", async () => {
+    await setItemStock({
+      stockItemId: FIX.itemId,
+      entries: [{ warehouseId: FIX.warehouseId, quantity: 400 }],
+    });
+
+    for (const quantity of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await expect(
+        setItemStock({
+          stockItemId: FIX.itemId,
+          entries: [{ warehouseId: FIX.warehouseId, quantity }],
+        }),
+      ).rejects.toMatchObject({ code: "bad_qty" });
+    }
+    await expect(
+      setItemStock({ stockItemId: FIX.itemId, entries: [] }),
+    ).rejects.toMatchObject({ code: "empty" });
+    expect(await balanceAt(FIX.warehouseId)).toBe(400); // untouched
+  });
+
+  it("rejects unknown items, unknown warehouses and INACTIVE warehouses", async () => {
+    await expect(
+      setItemStock({
+        stockItemId: "no-such-item",
+        entries: [{ warehouseId: FIX.warehouseId, quantity: 5 }],
+      }),
+    ).rejects.toMatchObject({ code: "item_inactive" });
+    await expect(
+      setItemStock({ stockItemId: FIX.itemId, entries: [{ warehouseId: "no-such-wh", quantity: 5 }] }),
+    ).rejects.toMatchObject({ code: "warehouse_missing" });
+
+    await prisma.warehouse.update({ where: { id: FIX.warehouseId2 }, data: { isActive: false } });
+    try {
+      await expect(
+        setItemStock({
+          stockItemId: FIX.itemId,
+          entries: [{ warehouseId: FIX.warehouseId2, quantity: 5 }],
+        }),
+      ).rejects.toMatchObject({ code: "warehouse_missing" });
+    } finally {
+      await prisma.warehouse.update({ where: { id: FIX.warehouseId2 }, data: { isActive: true } });
+    }
+  });
+
+  it("writes one audit row for the correction", async () => {
+    await setItemStock({
+      stockItemId: FIX.itemId,
+      entries: [{ warehouseId: FIX.warehouseId, quantity: 999 }],
+      enteredById: FIX.userId,
+    });
+
+    const audit = await prisma.auditLog.findFirst({
+      where: { action: "stock_levels_set", entityId: FIX.itemId, accountId: FIX.userId },
+      orderBy: { createdAt: "desc" },
+    });
+    expect(audit).not.toBeNull();
+    expect(audit?.after).toMatchObject({ item: FIX.itemCode, changed: 1 });
   });
 });

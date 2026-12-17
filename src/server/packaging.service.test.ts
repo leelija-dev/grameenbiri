@@ -28,6 +28,17 @@ beforeEach(async () => {
   // Packaging rows are not append-only, and the running balance reads the
   // WHOLE table (previousBalance is not scoped to a user), so start clean.
   await prisma.packagingEntry.deleteMany({});
+  // The stock-draw tests below move real quantities and clear the packet-item
+  // mapping; put both back so the next suite starts from the fixture.
+  await prisma.stockBalance.upsert({
+    where: { stockItemId_warehouseId: { stockItemId: FIX.itemId, warehouseId: FIX.warehouseId } },
+    update: { quantity: 0 },
+    create: { stockItemId: FIX.itemId, warehouseId: FIX.warehouseId, quantity: 0 },
+  });
+  await prisma.appSetting.update({
+    where: { id: "singleton" },
+    data: { packagingOutputItemId: FIX.itemId },
+  });
 });
 
 function entry(entryDateIso: string, patch: Partial<PackagingInput> = {}): PackagingInput {
@@ -40,8 +51,7 @@ function entry(entryDateIso: string, patch: Partial<PackagingInput> = {}): Packa
     bag: 0,
     work: 0,
     payAmount: 0,
-    // No source draw by default: with the fixture rates at 0 the requirement
-    // is 0, so nothing has to be taken out of the warehouse.
+    // No source draw by default: a money-only row posts no stock at all.
     sources: [],
     outputWarehouseId: FIX.warehouseId,
     actorId: FIX.userId,
@@ -120,6 +130,78 @@ describe("server-computed totals", () => {
       where: { action: "packaging_entry_created", entityId: created.id },
     });
     expect(audit?.after).toMatchObject({ totalPic: 40, work: 500, balance: 500 });
+  });
+});
+
+describe("stock draw (no brand split)", () => {
+  const line = (qty: number) => ({
+    stockItemId: FIX.itemId,
+    warehouseId: FIX.warehouseId,
+    quantity: qty,
+  });
+
+  const movements = (entryId: string, kind: "to_packaging" | "from_packaging") =>
+    // Scoped to THIS entry: stock_movements is append-only, so an unscoped
+    // query also returns every row earlier runs ever wrote.
+    prisma.stockMovement.findMany({
+      where: { kind, refType: "packaging_entry", refId: entryId },
+    });
+
+  it("posts whatever the source lines add up to, back in under the packet item", async () => {
+    await prisma.stockBalance.update({
+      where: { stockItemId_warehouseId: { stockItemId: FIX.itemId, warehouseId: FIX.warehouseId } },
+      data: { quantity: 1000 },
+    });
+
+    // No brand counts, no rates: the source total IS the requirement, so a
+    // 70 + 50 draw is accepted exactly as typed and posted back as one line.
+    const created = await createPackagingEntry(
+      entry("2026-12-01", { sources: [line(70), line(50)] }),
+    );
+
+    const out = await movements(created.id, "to_packaging");
+    expect(out.map((m) => Number(m.quantity)).sort((a, b) => a - b)).toEqual([50, 70]);
+
+    const into = await movements(created.id, "from_packaging");
+    expect(into).toHaveLength(1);
+    expect(Number(into[0].quantity)).toBe(120);
+    expect(into[0].stockItemId).toBe(FIX.itemId);
+
+    // 1000 − 120 out + 120 back in: the round trip is a stock move, not a loss.
+    const balance = await prisma.stockBalance.findUnique({
+      where: { stockItemId_warehouseId: { stockItemId: FIX.itemId, warehouseId: FIX.warehouseId } },
+    });
+    expect(Number(balance?.quantity)).toBe(1000);
+  });
+
+  it("refuses a draw with no output warehouse", async () => {
+    await expect(
+      createPackagingEntry(entry("2026-12-01", { sources: [line(10)], outputWarehouseId: "" })),
+    ).rejects.toMatchObject({ code: "bad_output" });
+    expect(await prisma.packagingEntry.count()).toBe(0);
+  });
+
+  it("refuses a draw when no packet item is configured", async () => {
+    await prisma.appSetting.update({
+      where: { id: "singleton" },
+      data: { packagingOutputItemId: null },
+    });
+
+    await expect(
+      createPackagingEntry(entry("2026-12-01", { sources: [line(10)] })),
+    ).rejects.toMatchObject({ code: "conversion_missing" });
+    expect(await prisma.packagingEntry.count()).toBe(0);
+  });
+
+  it("posts no movement at all for a money-only row", async () => {
+    const before = await prisma.stockMovement.count({ where: { refType: "packaging_entry" } });
+
+    await createPackagingEntry(
+      entry("2026-12-01", { work: 500, outputWarehouseId: "" }),
+    );
+
+    expect(await prisma.packagingEntry.count()).toBe(1);
+    expect(await prisma.stockMovement.count({ where: { refType: "packaging_entry" } })).toBe(before);
   });
 });
 

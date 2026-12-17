@@ -18,7 +18,7 @@ const WRITEISH = [".write", ".entry", ".manage", ".correct", ".close", "_write"]
 
 describe("permission catalog", () => {
   it("has 25 unique codes (PLAN §6)", () => {
-    expect(PERMISSIONS).toHaveLength(25);
+    expect(PERMISSIONS).toHaveLength(24);
     expect(new Set(PERMISSION_CODES).size).toBe(PERMISSIONS.length);
   });
 
@@ -94,7 +94,7 @@ describe("role matrix vs PLAN §6", () => {
   });
 
   it("counts match PLAN §6", () => {
-    expect(ROLE_MATRIX.admin).toHaveLength(25);
+    expect(ROLE_MATRIX.admin).toHaveLength(24);
     expect(ROLE_MATRIX.agent_handler).toHaveLength(12);
     expect(ROLE_MATRIX.packaging).toHaveLength(9);
     expect(ROLE_MATRIX.register_entry).toHaveLength(10);

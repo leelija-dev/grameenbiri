@@ -1,4 +1,4 @@
-import { addMovementAction } from "@/app/[locale]/(app)/registers/actions";
+import { addMovementAction } from "@/app/[locale]/(app)/agents/actions";
 
 type ItemOpt = { id: string; code: string; nameEn: string };
 

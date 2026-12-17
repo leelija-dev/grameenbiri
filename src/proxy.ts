@@ -2,30 +2,81 @@ import createIntlMiddleware from "next-intl/middleware";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
+import {
+  LOCALE_COOKIE,
+  LOCALE_COOKIE_MAX_AGE,
+  parseLocalePreference,
+  resolveLocale,
+  serializeLocalePreference,
+  type LocaleResolution,
+} from "./i18n/locale-cookie";
 import { platformDefaultLocale } from "./i18n/platform-locale";
-import { routing, unlocalizeHref } from "./i18n/routing";
+import { routing, unlocalizeHref, type AppLocale } from "./i18n/routing";
 
-const intl = createIntlMiddleware(routing);
+/**
+ * next-intl snapshots its routing config when the middleware is created
+ * (`receiveRoutingConfig` returns a fresh object), so the platform default can
+ * only be injected by building the middleware per default-locale. Two locales,
+ * built once each - creating one is an object spread.
+ *
+ * - BARE path: built with the RESOLVED locale, which makes next-intl serve the
+ *   path through an internal rewrite - the address bar never changes, so the
+ *   next request resolves the setting again. This is what keeps a Settings
+ *   change visible on refresh instead of pinning the visitor to a prefix.
+ * - PREFIXED path: built with the compile-time default. The rendered locale
+ *   comes from the prefix either way; this only stops `as-needed` from
+ *   stripping `/bn/...` (which would cost a redirect on every navigation)
+ *   while still canonicalising the redundant `/en/...` to bare.
+ */
+const intlByDefaultLocale = new Map<AppLocale, ReturnType<typeof createIntlMiddleware>>();
+
+function intlFor(defaultLocale: AppLocale): ReturnType<typeof createIntlMiddleware> {
+  let intl = intlByDefaultLocale.get(defaultLocale);
+  if (!intl) {
+    intl = createIntlMiddleware({ ...routing, defaultLocale });
+    intlByDefaultLocale.set(defaultLocale, intl);
+  }
+  return intl;
+}
 
 /** Auth.js session cookie names (secure variant used under HTTPS). */
 const SESSION_COOKIES = ["authjs.session-token", "__Secure-authjs.session-token"];
 
-/** Locale prefix carried by the path, or "" when the path is bare. */
-function pathLocalePrefix(pathname: string): string {
-  if (pathname === "/en" || pathname.startsWith("/en/")) return "/en";
-  if (pathname === "/bn" || pathname.startsWith("/bn/")) return "/bn";
+/** Locale named by the path prefix, or "" when the path is bare. */
+function pathLocale(pathname: string): AppLocale | "" {
+  for (const locale of routing.locales) {
+    if (pathname === `/${locale}` || pathname.startsWith(`/${locale}/`)) return locale;
+  }
   return "";
+}
+
+/** Persist the resolved preference when it differs from what the request had. */
+function withPreference<T extends NextResponse>(
+  response: T,
+  resolution: LocaleResolution | null,
+  previous: string | undefined,
+): T {
+  const next = resolution?.preference ? serializeLocalePreference(resolution.preference) : null;
+  if (next === null || next === previous) return response;
+  response.cookies.set(LOCALE_COOKIE, next, {
+    path: "/",
+    maxAge: LOCALE_COOKIE_MAX_AGE,
+    sameSite: "lax",
+  });
+  return response;
 }
 
 /**
  * Next 16 renamed the middleware convention to `proxy`.
  *
  * Three jobs:
- *  1. Locale handling via next-intl. Locale detection is OFF
- *     (see i18n/routing.ts), so an explicit /en prefix always wins.
- *  2. Platform default locale: a path with NO prefix means "no preference",
- *     so it is redirected to AppSetting.defaultLocale when that differs from
- *     the routing default. Probes and API routes are never localised.
+ *  1. Locale handling via next-intl. Locale detection is OFF (see
+ *     i18n/routing.ts), so an explicit /bn prefix always wins.
+ *  2. Platform default locale: a path with NO prefix means "no preference", so
+ *     it renders in `AppSetting.defaultLocale` (i18n/platform-locale.ts), read
+ *     live and never turned into a URL prefix - see i18n/locale-cookie.ts for
+ *     how an explicit pick is kept across a settings change. Probes and API
+ *     routes are never localised.
  *  3. Auth gate: no session cookie on a protected path -> bounce to /login.
  *     This is a fast presence check ONLY - authoritative validation (registry
  *     row, revocation, permissions) happens in the (app) layout via auth().
@@ -42,51 +93,51 @@ export default async function proxy(request: NextRequest) {
   // the gate would bounce a public page to itself with a callback loop.
   const barePath = unlocalizeHref(pathname);
   const isPublic = barePath === "/login" || pathname.startsWith("/api/") || pathname === "/health";
-  const pathPrefix = pathLocalePrefix(pathname);
+  const prefix = pathLocale(pathname);
 
   // Only routes that actually render UI take a locale. `/api/*` and `/health`
   // are already excluded by the matcher; this keeps direct calls (tests) and
-  // any future matcher change from redirecting a cron probe to /en/health.
+  // any future matcher change from redirecting a cron probe to /bn/health.
   const isLocalisedRoute = !pathname.startsWith("/api/") && pathname !== "/health";
 
-  // A bare path carries no preference -> resolve the platform default. Costs
-  // nothing when the path already has a prefix (the common /en case).
-  const platformLocale =
-    isLocalisedRoute && pathPrefix === "" ? await platformDefaultLocale() : null;
+  // Resolve the locale for this request: the live platform default plus the
+  // visitor's remembered preference. Costs nothing when the path already has a
+  // prefix AND the setting is cached (the common case).
+  const previousPreference = request.cookies.get(LOCALE_COOKIE)?.value;
+  const resolution = isLocalisedRoute
+    ? resolveLocale({
+        defaultLocale: await platformDefaultLocale(),
+        prefix: prefix === "" ? null : prefix,
+        preference: parseLocalePreference(previousPreference),
+      })
+    : null;
 
   if (!isPublic) {
     const hasSession = SESSION_COOKIES.some((name) => request.cookies.has(name));
     if (!hasSession) {
-      // Preserve the locale prefix: /en/stocks -> /en/login, /bn/stocks ->
-      // /bn/login (which next-intl canonicalises), /stocks -> /login, or
-      // /{platform}/login when the platform default is not the routing
-      // default. Dropping the prefix here used to make the login page
-      // negotiate Accept-Language, flipping a Bengali deep link to English
-      // for the rest of the session.
-      // callbackUrl is the RAW pathname (already locale-prefixed when present).
-      const localePrefix =
-        pathPrefix !== ""
-          ? pathPrefix
-          : platformLocale && platformLocale !== routing.defaultLocale
-            ? `/${platformLocale}`
-            : "";
-      const loginUrl = new URL(`${localePrefix}/login`, request.url);
+      // Preserve the locale prefix: /bn/stocks -> /bn/login, /en/stocks ->
+      // /en/login, and a BARE path stays bare - /login renders the resolved
+      // locale itself (the platform default, or the visitor's own pick), so
+      // prefixing it here would only add a hop. callbackUrl is the RAW
+      // pathname (already locale-prefixed when present).
+      const loginUrl = new URL(prefix === "" ? "/login" : `/${prefix}/login`, request.url);
       loginUrl.searchParams.set("callbackUrl", pathname);
-      return NextResponse.redirect(loginUrl);
+      return withPreference(NextResponse.redirect(loginUrl), resolution, previousPreference);
     }
   }
 
-  // Bare path + a platform default that differs from the routing default ->
-  // make the locale explicit so next-intl renders it. `as-needed` only
-  // prefixes locales that are NOT routing.defaultLocale, so this is the one
-  // place a platform default other than bn can take effect.
-  if (platformLocale && platformLocale !== routing.defaultLocale) {
+  if (resolution === null) return NextResponse.next();
+
+  // The platform default moved on from under an auto visitor: drop them on the
+  // bare url, which re-resolves (and re-writes the auto space) from scratch.
+  if (resolution.redirectToBare) {
     const url = request.nextUrl.clone();
-    url.pathname = `/${platformLocale}${pathname === "/" ? "" : pathname}`;
-    return NextResponse.redirect(url);
+    url.pathname = barePath;
+    return withPreference(NextResponse.redirect(url), resolution, previousPreference);
   }
 
-  return intl(request);
+  const intl = prefix === "" ? intlFor(resolution.locale) : intlFor(routing.defaultLocale);
+  return withPreference(intl(request), resolution, previousPreference);
 }
 
 export const config = {

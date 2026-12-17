@@ -1,14 +1,15 @@
 "use server";
 
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { getLocale } from "next-intl/server";
 
 import { prisma } from "@/lib/db";
 import { auth } from "@/lib/auth";
 import { recordAudit } from "@/lib/audit";
 import { requirePermission } from "@/lib/permissions";
 import { parseNum } from "@/lib/format";
-import { localizeHref } from "@/i18n/routing";
+import { LOCALE_COOKIE } from "@/i18n/locale-cookie";
+import { resetPlatformLocaleCache } from "@/i18n/platform-locale";
 
 export async function saveSettingsAction(formData: FormData): Promise<void> {
   const session = await auth();
@@ -58,6 +59,19 @@ export async function saveSettingsAction(formData: FormData): Promise<void> {
     after,
   });
 
-  const locale = await getLocale();
-  redirect(`${localizeHref("/admin/settings", locale)}?msg=1`);
+  // The proxy reads AppSetting.defaultLocale from its OWN bundle, so an
+  // in-module cache would keep serving the old value until its TTL expired.
+  // The cache lives on globalThis (i18n/platform-locale.ts) - drop it here and
+  // the very next request sees the new default.
+  resetPlatformLocaleCache();
+
+  // Changing the default also drops THIS visitor's remembered language pick:
+  // an admin who had chosen Bengali would otherwise keep rendering Bengali and
+  // conclude the setting did not take. Everyone else's pick is untouched.
+  if (before?.defaultLocale !== after?.defaultLocale) (await cookies()).delete(LOCALE_COOKIE);
+
+  // Always return on the BARE url - it re-resolves the platform default, so
+  // the page you land on is the language you just saved. A locale-prefixed
+  // redirect would either pin the old prefix or be re-interpreted as a pick.
+  redirect("/admin/settings?msg=1");
 }

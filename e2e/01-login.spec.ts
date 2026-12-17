@@ -8,7 +8,7 @@ test("signs in with email and lands on the dashboard", async ({ page }) => {
   await login(page, ADMIN.email, ADMIN.password);
   await expect(page).toHaveURL(/\/dashboard/);
   await expect(page.getByRole("navigation").first()).toBeVisible();
-  await expect(page.getByRole("link", { name: "রেজিস্টার" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "এজেন্ট", exact: true })).toBeVisible();
 });
 
 test("signs in with the phone number", async ({ page }) => {

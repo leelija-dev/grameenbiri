@@ -46,10 +46,29 @@ vi.mock("next/navigation", async (importOriginal) => {
 });
 
 // getLocale()/getTranslations() read middleware-set request state that does
-// not exist in a bare test process. Tests run in bn - the client's default.
+// not exist in a bare test process. Tests run in the DEFAULT locale (en, see
+// i18n/routing.ts) - so localizeHref() targets are bare, exactly as a request
+// with no locale prefix renders.
 vi.mock("next-intl/server", () => ({
-  getLocale: async () => "bn",
+  getLocale: async () => "en",
   getTranslations: async () => (key: string) => key,
   getMessages: async () => ({}),
   setRequestLocale: () => undefined,
 }));
+
+// Server actions may write cookies (the settings save drops the visitor's
+// remembered language pick - see i18n/locale-cookie.ts). Next allows that in a
+// Server Action, but a bare test process has no request scope, so the writes
+// are recorded in @test/action-context instead of being thrown.
+vi.mock("next/headers", async () => {
+  const { deletedCookies } = await import("@test/action-context");
+  return {
+    cookies: async () => ({
+      get: () => undefined,
+      set: () => undefined,
+      delete: (name: string) => {
+        deletedCookies.push(name);
+      },
+    }),
+  };
+});

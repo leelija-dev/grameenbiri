@@ -1,4 +1,4 @@
-import { saveEntriesAction } from "@/app/[locale]/(app)/registers/actions";
+import { saveEntriesAction } from "@/app/[locale]/(app)/agents/actions";
 import { Num } from "@/components/num";
 
 type DayRow = {
