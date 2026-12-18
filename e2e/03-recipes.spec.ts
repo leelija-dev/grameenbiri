@@ -47,11 +47,15 @@ test("create and activate a recipe, run a batch, block an oversized one", async 
 
   // --- balances moved atomically -----------------------------------------
   await goto(page, "/stock");
+  // Scoped to the balances SECTION: /stock redirects to the Raw Material
+  // menu, which also renders a movement ledger naming the same items, so an
+  // unscoped filter matches a balance row AND a ledger row (strict mode).
   // `:visible` picks the table at md+ and the mobile card below it, so the
   // same assertion covers both projects.
-  const tobaccoRow = page.locator("tr:visible, li:visible").filter({ hasText: "E2E-TOBACCO" });
-  const leafRow = page.locator("tr:visible, li:visible").filter({ hasText: "E2E-LEAF" });
-  const blendRow = page.locator("tr:visible, li:visible").filter({ hasText: "E2E-BLEND" });
+  const balances = page.locator('section:has(h2:text("কাঁচা মালের ব্যালেন্স"))');
+  const tobaccoRow = balances.locator("tr:visible, li:visible").filter({ hasText: "E2E-TOBACCO" });
+  const leafRow = balances.locator("tr:visible, li:visible").filter({ hasText: "E2E-LEAF" });
+  const blendRow = balances.locator("tr:visible, li:visible").filter({ hasText: "E2E-BLEND" });
   await expect(tobaccoRow).toContainText("৯,৯৪০"); // 10000 − 60
   await expect(leafRow).toContainText("৯,৯৬০"); // 10000 − 40
   await expect(blendRow).toContainText("১০০"); // output

@@ -48,6 +48,12 @@ const WH = "e2e-wh";
 const TOBACCO = "e2e-tobacco";
 const LEAF = "e2e-leaf";
 const BLEND = "e2e-blend";
+// Stock split (2026-12-17): the Agent Biri menu handles `finished` (loose biri
+// handed back by an agent) and the Packaged Product menu handles `brand`
+// (the packed product). Fixed ids so the journeys can select them by value.
+const BIRI = "e2e-biri";
+const PACKET = "e2e-packet";
+const PACKAGER = "e2e-pk-1";
 const AG1 = "e2e-ag-1";
 const AG2 = "e2e-ag-2";
 const AG3 = "e2e-ag-3";
@@ -112,6 +118,22 @@ async function main() {
       nameBn: "মিশ্রণ (ইউটিএস)",
       nameEn: "E2E Blend",
       kind: "blend" as const,
+      consumptionPerPic: null,
+    },
+    {
+      id: BIRI,
+      code: "E2E-BIRI",
+      nameBn: "বিডি (ইউটিএস)",
+      nameEn: "E2E Biri",
+      kind: "finished" as const,
+      consumptionPerPic: null,
+    },
+    {
+      id: PACKET,
+      code: "E2E-PACKET",
+      nameBn: "প্যাকেট (ইউটিএস)",
+      nameEn: "E2E Packet",
+      kind: "brand" as const,
       consumptionPerPic: null,
     },
   ];
@@ -222,6 +244,14 @@ async function main() {
   }
   console.log(`agents: ${agents.map((a) => a.code).join(", ")}`);
 
+  // 6b. One packaging agent (Stock → Agent Biri hands biri to it, Stock →
+  //     Packaged Product receives batches back from it).
+  await prisma.packagingAgent.upsert({
+    where: { id: PACKAGER },
+    update: {},
+    create: { id: PACKAGER, code: "E2E-PK-1", name: "E2E Packer", phone: "01700000009" },
+  });
+  console.log(`packaging agent: E2E-PK-1`);
   // 7. One already-closed week for AG-2, LAST week (Monday of last week).
   //    Kept out of the weeks the week journeys write to, so their
   //    "Sl. 01" assertions stay stable.

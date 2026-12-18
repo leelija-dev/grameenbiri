@@ -50,6 +50,9 @@ model User {
   notifications     Notification[]
   stockRates        StockItemRate[]       @relation("RateCreatedBy")
   stockMovements    StockMovement[]       @relation("MovementEnteredBy")
+  purchaseReceipts  PurchaseReceipt[]     @relation("PurchaseEnteredBy")
+  biriAssignments   BiriAssignment[]      @relation("AssignmentEnteredBy")
+  batchReceipts     PackagingBatchReceipt[] @relation("BatchReceiptEnteredBy")
 
   @@index([isActive])
 }
@@ -173,6 +176,8 @@ model Warehouse {
   balances  StockBalance[]
   movements StockMovement[]
   batches   ProductionBatch[]
+  assignments     BiriAssignment[]
+  batchReceipts   PackagingBatchReceipt[]
 }
 
 enum UomKind {
@@ -246,6 +251,8 @@ model StockItem {
   recordMaterials    RecordMaterial[]
   dispatchItems      AgentDispatchItem[]
   agentMaterials     AgentMaterial[]
+  biriAssignments    BiriAssignment[]
+  batchReceipts      PackagingBatchReceipt[]
   /// Back-relations for the packaging conversion mapping (AppSetting): which
   /// finished item each brand's packets land as in warehouse stock. Lists
   /// (not one-to-one) because the SAME finished item may serve two brands.
@@ -291,8 +298,10 @@ enum StockMovementKind {
   mix_out
   to_agent
   from_agent
+  /// Finished biri handed back by a field agent (Stock → Agent Biri menu).
+  biri_received
   to_packaging
-  /// Packaged product added back to warehouse stock by a packaging entry.
+  /// Packaged product added back to warehouse stock by a batch receipt.
   from_packaging
   adjustment
   return
@@ -662,6 +671,103 @@ model PackagingEntry {
   enteredBy  User?    @relation("PackagingEnteredBy", fields: [enteredById], references: [id], onDelete: SetNull)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
+
+  @@index([entryDate])
+}
+
+// ---------------------------------------------------------------------------
+// Stock split (client request 2026-12-17): raw material / agent biri /
+// packaged product - each movement owned by the menu that causes it.
+// ---------------------------------------------------------------------------
+
+model PackagingAgent {
+  id        String    @id @default(cuid())
+  code      String    @unique @db.VarChar(64)
+  name      String    @db.VarChar(191)
+  phone     String?   @db.VarChar(32)
+  isActive  Boolean   @default(true)
+  deletedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  assignments BiriAssignment[]
+  receipts    PackagingBatchReceipt[]
+}
+
+/// A purchased raw-material lot: header only. Each line is a `purchase`
+/// StockMovement stamped refType="purchase_receipt" / refId=<id> (the same
+/// join the packaging page already uses), so the ledger stays the single
+/// source of quantity truth.
+model PurchaseReceipt {
+  id           String    @id @default(cuid())
+  supplier     String?   @db.VarChar(191)
+  receiptDate  DateTime  @db.Date
+  note         String?   @db.VarChar(511)
+  /// Scanned/photo receipt. BLOB in MariaDB so `mysqldump` backups capture it.
+  imageBytes   Bytes?
+  imageMime    String?   @db.VarChar(63)
+  /// Optional document-level total (money) - quantities live on the movements.
+  totalAmount  Decimal?  @db.Decimal(18, 2)
+  enteredById  String?
+  enteredBy    User?     @relation("PurchaseEnteredBy", fields: [enteredById], references: [id], onDelete: SetNull)
+  createdAt    DateTime  @default(now())
+
+  @@index([receiptDate])
+}
+
+/// Received finished biri handed to a packaging agent. Creating the
+/// assignment posts the `to_packaging` OUT movement; a batch receipt that
+/// references it flips status to `completed`.
+model BiriAssignment {
+  id                String            @id @default(cuid())
+  packagingAgentId String
+  packagingAgent    PackagingAgent    @relation(fields: [packagingAgentId], references: [id])
+  stockItemId       String
+  stockItem         StockItem         @relation(fields: [stockItemId], references: [id])
+  warehouseId       String
+  warehouse         Warehouse         @relation(fields: [warehouseId], references: [id])
+  quantity          Decimal           @db.Decimal(18, 3)
+  status            AssignmentStatus  @default(open)
+  /// The OUT movement this assignment posted (refType=biri_assignment).
+  movementId        String?           @unique
+  /// The received-biri movement this batch came from, when linked.
+  receivedMovementId String?
+  assignedAt        DateTime          @default(now())
+  completedAt       DateTime?
+  note              String?           @db.VarChar(511)
+  enteredById       String?
+  enteredBy         User?             @relation("AssignmentEnteredBy", fields: [enteredById], references: [id], onDelete: SetNull)
+  createdAt         DateTime          @default(now())
+
+  receipts PackagingBatchReceipt[]
+
+  @@index([packagingAgentId, assignedAt])
+}
+
+enum AssignmentStatus {
+  open
+  completed
+}
+
+/// Finished/ready packaged product received back from a packaging agent in
+/// a batch. Posts the `from_packaging` IN movement.
+model PackagingBatchReceipt {
+  id                 String           @id @default(cuid())
+  entryDate          DateTime         @db.Date
+  batchNo            String?          @db.VarChar(64)
+  packagingAgentId   String?
+  packagingAgent     PackagingAgent?  @relation(fields: [packagingAgentId], references: [id])
+  assignmentId       String?
+  assignment         BiriAssignment?  @relation(fields: [assignmentId], references: [id])
+  stockItemId        String
+  stockItem          StockItem        @relation(fields: [stockItemId], references: [id])
+  warehouseId        String
+  warehouse          Warehouse        @relation(fields: [warehouseId], references: [id])
+  quantity           Decimal          @db.Decimal(18, 3)
+  note               String?          @db.VarChar(511)
+  enteredById        String?
+  enteredBy          User?            @relation("BatchReceiptEnteredBy", fields: [enteredById], references: [id], onDelete: SetNull)
+  createdAt          DateTime         @default(now())
 
   @@index([entryDate])
 }

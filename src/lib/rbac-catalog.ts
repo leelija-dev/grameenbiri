@@ -21,6 +21,12 @@ export const PERMISSIONS: PermissionDef[] = [
 
   { code: "stock.read", nameEn: "View stock", nameBn: "স্টক দেখুন" },
   { code: "stock.write", nameEn: "Record stock movements", nameBn: "স্টক লেনদেন লিখুন" },
+  // Stock split (2026-12-17): one write code per contextual menu, so a staff
+  // member can purchase raw material without also being able to hand biri to
+  // a packaging agent.
+  { code: "stock.purchase", nameEn: "Record raw material purchases", nameBn: "কাঁচা মাল ক্রয় লিখুন" },
+  { code: "stock.assign", nameEn: "Receive/assign agent biri", nameBn: "এজেন্টের বিডি গ্রহণ/হস্তান্তর" },
+  { code: "stock.receive", nameEn: "Receive packaged batches", nameBn: "প্যাকেজড ব্যাচ গ্রহণ করুন" },
   { code: "production.batch_write", nameEn: "Run production batches", nameBn: "প্রোডাকশন ব্যাচ চালান" },
   { code: "warehouse.manage", nameEn: "Manage warehouses", nameBn: "গুদাম ব্যবস্থাপনা" },
   { code: "recipe.read", nameEn: "View recipes", nameBn: "রেসিপি দেখুন" },
@@ -60,6 +66,9 @@ export const ROLE_MATRIX: Record<string, string[]> = {
   agent_handler: [
     "stock.read",
     "stock.write",
+    "stock.purchase",
+    "stock.assign",
+    "stock.receive",
     "production.batch_write",
     "recipe.read",
     "agent.read",
@@ -74,6 +83,7 @@ export const ROLE_MATRIX: Record<string, string[]> = {
   ],
   packaging: [
     "stock.read",
+    "stock.receive",
     "recipe.read",
     "register.read",
     "agent.read",

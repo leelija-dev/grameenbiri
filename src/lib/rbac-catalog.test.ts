@@ -17,8 +17,8 @@ import { PERMISSIONS, PERMISSION_CODES, ROLE_MATRIX, ROLE_NAMES } from "./rbac-c
 const WRITEISH = [".write", ".entry", ".manage", ".correct", ".close", "_write"];
 
 describe("permission catalog", () => {
-  it("has 25 unique codes (PLAN §6)", () => {
-    expect(PERMISSIONS).toHaveLength(24);
+  it("has 27 unique codes (PLAN §6 + stock split 2026-12-17)", () => {
+    expect(PERMISSIONS).toHaveLength(27);
     expect(new Set(PERMISSION_CODES).size).toBe(PERMISSIONS.length);
   });
 
@@ -93,10 +93,10 @@ describe("role matrix vs PLAN §6", () => {
     expect(ROLE_MATRIX.packaging).not.toContain("register.entry");
   });
 
-  it("counts match PLAN §6", () => {
-    expect(ROLE_MATRIX.admin).toHaveLength(24);
-    expect(ROLE_MATRIX.agent_handler).toHaveLength(12);
-    expect(ROLE_MATRIX.packaging).toHaveLength(9);
+  it("counts match PLAN §6 (stock split adds 3 codes)", () => {
+    expect(ROLE_MATRIX.admin).toHaveLength(27);
+    expect(ROLE_MATRIX.agent_handler).toHaveLength(15);
+    expect(ROLE_MATRIX.packaging).toHaveLength(10);
     expect(ROLE_MATRIX.register_entry).toHaveLength(10);
     expect(ROLE_MATRIX.viewer).toHaveLength(7);
   });

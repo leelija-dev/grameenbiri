@@ -37,9 +37,12 @@ export const APP_NAV: NavItem[] = [
     icon: BoxesIcon,
     seePermission: "stock.read",
     children: [
-      { href: "/stock", labelKey: "navBalances", seePermission: "stock.read" },
+      // Stock split (2026-12-17): the generic Balances/Movements pages are
+      // gone - each menu owns the movements that its own workflow causes.
+      { href: "/stock/raw", labelKey: "navRaw", seePermission: "stock.read" },
+      { href: "/stock/agent-biri", labelKey: "navAgentBiri", seePermission: "stock.read" },
+      { href: "/stock/packaged", labelKey: "navPackaged", seePermission: "stock.read" },
       { href: "/stock/items", labelKey: "navItems", seePermission: "stock.read" },
-      { href: "/stock/movements", labelKey: "navMovements", seePermission: "stock.read" },
       { href: "/stock/recipes", labelKey: "navRecipes", seePermission: "recipe.read" },
       { href: "/stock/warehouses", labelKey: "navWarehouses", seePermission: "stock.read" },
     ],

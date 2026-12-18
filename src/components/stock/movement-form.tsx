@@ -6,7 +6,6 @@ import { Num } from "@/components/num";
 import { useTranslations } from "next-intl";
 import { useMemo, useState } from "react";
 
-import { recordMovementAction } from "./actions";
 import {
   sumMixedToBase,
   uomsForItem,
@@ -18,11 +17,14 @@ type UomOpt = { id: string; code: string };
 type WhOpt = { id: string; code: string };
 
 /**
- * Manual movement kinds. `from_packaging` is deliberately absent: those
- * movements are posted by a packaging entry (one per brand line) and letting
- * one be typed here would double-count the same packaged stock.
+ * Manual movement kinds. `from_packaging` is deliberately absent: that
+ * movement is posted by a batch receipt (Stock → Packaged Product) and
+ * letting one be typed here would double-count the same packaged stock.
+ * `biri_received` and `to_packaging` are absent too - they belong to the
+ * Agent Biri menu's own forms. Callers pass an explicit `kinds` list, so a
+ * menu can only ever post the movements it owns.
  */
-const KINDS = [
+const ALL_KINDS = [
   "opening",
   "purchase",
   "mix_in",
@@ -56,6 +58,11 @@ function directionOf(kind: string): "in" | "out" | "signed" {
  * Movement entry form (PLAN M3). Mixed-UoM lines ("2 bag + 300 g") are
  * summed to the item's base UoM client-side for the LIVE preview only -
  * the server recomputes everything and owns the transaction.
+ *
+ * `kinds` scopes the type dropdown to the movements the hosting menu owns
+ * (the stock split), and `action` is that menu's server action, so a form
+ * rendered under Stock → Raw Material can never post a movement kind from
+ * another menu's pipeline.
  */
 export function MovementForm({
   items,
@@ -63,15 +70,19 @@ export function MovementForm({
   uoms,
   edges,
   balances,
+  kinds = ALL_KINDS,
+  action,
 }: {
   items: ItemOpt[];
   warehouses: WhOpt[];
   uoms: UomOpt[];
   edges: ConversionEdge[];
   balances: Record<string, number>;
+  kinds?: readonly string[];
+  action: (formData: FormData) => void | Promise<void>;
 }) {
   const t = useTranslations("Stock");
-  const [kind, setKind] = useState<string>("purchase");
+  const [kind, setKind] = useState<string>(kinds[0] ?? "opening");
   const [itemId, setItemId] = useState(items[0]?.id ?? "");
   const [warehouseId, setWarehouseId] = useState(warehouses[0]?.id ?? "");
   const [lines, setLines] = useState<{ uomId: string; qty: string }[]>([
@@ -120,7 +131,7 @@ export function MovementForm({
             : t("errEmpty");
 
   return (
-    <form action={recordMovementAction} className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-5">
+    <form action={action} className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-5">
       <div className="grid gap-4 sm:grid-cols-3">
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="mv-kind">{t("fieldKindMove")}</Label>
@@ -131,9 +142,9 @@ export function MovementForm({
             onChange={(e) => setKind(e.target.value)}
             className="h-10 rounded-md border border-input bg-background px-2 text-sm"
           >
-            {KINDS.map((k) => (
+            {kinds.map((k) => (
               <option key={k} value={k}>
-                {t(KIND_LABEL[k] as "kindOpening")}
+                {t((KIND_LABEL[k] ?? "kindOpening") as "kindOpening")}
               </option>
             ))}
           </select>

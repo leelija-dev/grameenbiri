@@ -16,7 +16,7 @@ import { MovementForm } from "./movement-form";
  */
 
 // The server action is a form target only; submitting is E2E's job.
-vi.mock("./actions", () => ({ recordMovementAction: vi.fn() }));
+const recordMovementAction = vi.fn();
 
 const UOMS = [
   { id: "u-g", code: "g" },
@@ -46,6 +46,7 @@ function Form(overrides: Partial<Parameters<typeof MovementForm>[0]> = {}) {
       uoms={UOMS}
       edges={EDGES}
       balances={BALANCES}
+      action={recordMovementAction}
       {...overrides}
     />
   );

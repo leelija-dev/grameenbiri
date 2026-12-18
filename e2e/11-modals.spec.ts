@@ -111,6 +111,13 @@ const MODALS: Modal[] = [
     path: "/stock/warehouses",
     open: (p) => button(p, "সংশোধন"),
   },
+  {
+    // Stock split (2026-12-17): quick-create for a packaging agent, reachable
+    // from both the Agent Biri and Packaged Product menus.
+    name: "packaging-agent/create",
+    path: "/stock/agent-biri",
+    open: (p) => button(p, "নতুন প্যাকেজিং এজেন্ট"),
+  },
 
   // --- money ---------------------------------------------------------------
   {

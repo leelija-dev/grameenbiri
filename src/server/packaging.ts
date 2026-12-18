@@ -1,6 +1,5 @@
 import { prisma } from "@/lib/db";
 import { recordAudit } from "@/lib/audit";
-import { applyMovement, prepareMovement } from "@/server/stock/movements";
 
 /**
  * Packaging register (PLAN M5/M7 - mirrors product packaging.png).
@@ -9,25 +8,17 @@ import { applyMovement, prepareMovement } from "@/server/stock/movements";
  *   Balance   = previous row's balance + work − pay  (running dues, like the
  *               register sheet; computed in date order, never trusted)
  *
- * Stock (packaging <-> warehouse): an entry is also a stock transaction -
+ * Stock (stock split 2026-12-17): an entry is MONEY + COUNTS ONLY. The two
+ * movements it used to post are now owned by the menus that cause them -
  *
- *   source lines  -> to_packaging   OUT of the warehouse
- *                    (the finished biri received from agents that gets packed)
- *   their total   -> from_packaging IN  under the configured packet item
- *                    (no brand split is recorded yet: one IN line for the
- *                    whole draw, item set on /admin/conversion)
+ *   biri handed to the packaging agent -> to_packaging   OUT (Agent Biri menu)
+ *   packaged product received back     -> from_packaging IN  (Packaged Product
+ *                                         menu, one batch receipt per batch)
  *
- * The source lines ARE the requirement - their total is whatever was typed,
- * so there is nothing to reconcile them against. A brand split (one IN line
- * per brand, biri drawn = packets x rate) is a later, additive change: the
- * per-brand rates and item mappings are already stored.
- *
- * Everything is posted in ONE transaction: if any line cannot be applied
- * (insufficient stock above all), no entry and no movement are written.
- *
- * Staff entries are create-only; corrections are admin-only (data.correct)
- * with before/after in the audit log. Counts/rates/sources are immutable once
- * posted - the stock has already moved, so a correction is limited to money.
+ * so an entry never moves stock and never needs a warehouse or source lines.
+ * Counts are immutable once posted (the sheet is day-wise and other money
+ * reads them); corrections are admin-only (data.correct) with before/after
+ * in the audit log and a forward cascade of the running balance.
  */
 
 export class PackagingError extends Error {
@@ -36,10 +27,7 @@ export class PackagingError extends Error {
       | "bad_date"
       | "bad_qty"
       | "missing"
-      | "forbidden"
-      | "bad_source"
-      | "bad_output"
-      | "conversion_missing",
+      | "forbidden",
   ) {
     super(code);
     this.name = "PackagingError";
@@ -52,19 +40,12 @@ const MONEY = (v: number) => Math.round(v * 100) / 100;
 /** The four register columns; kept for the brand split an entry will record. */
 type Brand = "bindu" | "gram" | "filter" | "other";
 
-export type PackagingSourceLine = {
-  stockItemId: string;
-  warehouseId: string;
-  /** Quantity in the source item's BASE uom. */
-  quantity: number;
-};
-
-/** Conversion config every packaging entry computes its stock draw from. */
+/** Conversion rates snapshotted onto every entry at posting time. */
 export type ConversionConfig = {
   rates: Record<Brand, number>;
   /** Finished item each brand's packets are added as; null = not mapped. */
   items: Record<Brand, string | null>;
-  /** Packet item the whole draw is added back as while no split is recorded. */
+  /** Packet item a batch receipt is received under (Admin > Conversion). */
   outputItemId: string | null;
 };
 
@@ -98,10 +79,6 @@ export type PackagingInput = {
   payDateIso?: string | null;
   payAmount: number;
   remarks?: string | null;
-  /** Warehouse the packaged product is added to (one per entry). */
-  outputWarehouseId: string;
-  /** Finished biri drawn OUT of these lines; their total is posted back IN. */
-  sources: PackagingSourceLine[];
   actorId: string;
 };
 
@@ -130,28 +107,6 @@ export async function createPackagingEntry(input: PackagingInput) {
 
   const config = await getConversionConfig();
 
-  // --- source lines: the finished biri drawn OUT. They ARE the requirement,
-  // so their total is simply what was typed - nothing to reconcile.
-  let drawn = 0;
-  for (const line of input.sources) {
-    if (!Number.isFinite(line.quantity) || line.quantity <= 0) throw new PackagingError("bad_qty");
-    if (!line.stockItemId || !line.warehouseId) throw new PackagingError("bad_source");
-    drawn += line.quantity;
-  }
-  drawn = QTY(drawn);
-
-  // --- output: ONE line back IN under the configured packet item, for the
-  // whole draw. Nothing to post when no stock was taken (a money-only row).
-  const outputs: { qty: number; itemId: string }[] = [];
-  if (drawn > 0) {
-    const itemId = config.outputItemId;
-    if (!itemId) throw new PackagingError("conversion_missing");
-    // Packets have to land somewhere; without a warehouse the IN movement has
-    // no home (prepareMovement would only say "warehouse missing" later).
-    if (!input.outputWarehouseId) throw new PackagingError("bad_output");
-    outputs.push({ qty: drawn, itemId });
-  }
-
   const prev = await previousBalance(entryDate);
   const balance = MONEY(prev + input.work - input.payAmount);
 
@@ -159,84 +114,29 @@ export async function createPackagingEntry(input: PackagingInput) {
   const clash = await prisma.packagingEntry.findFirst({ where: { entryDate }, select: { id: true } });
   if (clash) throw new PackagingError("bad_date");
 
-  // --- prepare every movement BEFORE the transaction (reads take no locks).
-  // Quantities are held in each item's own base uom, so one line in that unit
-  // converts as identity - no conversion path is needed.
-  const itemIds = [
-    ...new Set([...input.sources.map((s) => s.stockItemId), ...outputs.map((o) => o.itemId)]),
-  ];
-  const items = await prisma.stockItem.findMany({
-    where: { id: { in: itemIds }, deletedAt: null },
-    select: { id: true, uomId: true },
-  });
-  if (items.length !== itemIds.length) throw new PackagingError("bad_source");
-  const uomById = new Map(items.map((i) => [i.id, i.uomId]));
-
-  const sourceMoves = await Promise.all(
-    input.sources.map((line) =>
-      prepareMovement({
-        kind: "to_packaging",
-        stockItemId: line.stockItemId,
-        warehouseId: line.warehouseId,
-        lines: [{ uomId: uomById.get(line.stockItemId)!, qty: line.quantity }],
-        enteredById: input.actorId,
-        note: `packaging ${input.entryDateIso}`,
-        occurredAt: entryDate,
-        refType: "packaging_entry",
-      }),
-    ),
-  );
-  const outputMoves = await Promise.all(
-    outputs.map((o) =>
-      prepareMovement({
-        kind: "from_packaging",
-        stockItemId: o.itemId,
-        warehouseId: input.outputWarehouseId,
-        lines: [{ uomId: uomById.get(o.itemId)!, qty: o.qty }],
-        enteredById: input.actorId,
-        note: `packaging ${input.entryDateIso}`,
-        occurredAt: entryDate,
-        refType: "packaging_entry",
-      }),
-    ),
-  );
-
-  // --- one transaction: entry + every movement. applyMovement's atomic
-  // `quantity >= qty` guard throws StockError("insufficient") and rolls the
-  // WHOLE thing back, so a short warehouse can never leave a half-posted day.
-  const { entry, movementIds } = await prisma.$transaction(async (tx) => {
-    const created = await tx.packagingEntry.create({
-      data: {
-        entryDate,
-        bindu: input.bindu,
-        gram: input.gram,
-        filter: input.filter,
-        other: input.other,
-        totalPic,
-        rateBindu: config.rates.bindu,
-        rateGram: config.rates.gram,
-        rateFilter: config.rates.filter,
-        rateOther: config.rates.other,
-        bag: input.bag,
-        work: input.work,
-        payDate: input.payDateIso ? new Date(input.payDateIso) : null,
-        payAmount: input.payAmount,
-        balance,
-        remarks: input.remarks ?? null,
-        enteredById: input.actorId,
-      },
-    });
-
-    const ids: string[] = [];
-    for (const prepared of sourceMoves) {
-      const applied = await applyMovement(tx, { ...prepared, refId: created.id });
-      ids.push(applied.movementId);
-    }
-    for (const prepared of outputMoves) {
-      const applied = await applyMovement(tx, { ...prepared, refId: created.id });
-      ids.push(applied.movementId);
-    }
-    return { entry: created, movementIds: ids };
+  // Money + counts only: the biri OUT is posted by the Agent Biri menu's
+  // assignment and the packaged IN by the Packaged Product menu's batch
+  // receipt, so there is no stock movement - and nothing to roll back - here.
+  const entry = await prisma.packagingEntry.create({
+    data: {
+      entryDate,
+      bindu: input.bindu,
+      gram: input.gram,
+      filter: input.filter,
+      other: input.other,
+      totalPic,
+      rateBindu: config.rates.bindu,
+      rateGram: config.rates.gram,
+      rateFilter: config.rates.filter,
+      rateOther: config.rates.other,
+      bag: input.bag,
+      work: input.work,
+      payDate: input.payDateIso ? new Date(input.payDateIso) : null,
+      payAmount: input.payAmount,
+      balance,
+      remarks: input.remarks ?? null,
+      enteredById: input.actorId,
+    },
   });
 
   await recordAudit({
@@ -250,10 +150,6 @@ export async function createPackagingEntry(input: PackagingInput) {
       work: input.work,
       pay: input.payAmount,
       balance,
-      sourcesTotal: drawn,
-      sources: input.sources.map((s) => ({ item: s.stockItemId, wh: s.warehouseId, qty: s.quantity })),
-      outputs: outputs.map((o) => ({ item: o.itemId, qty: o.qty })),
-      movements: movementIds,
     },
   });
   return entry;

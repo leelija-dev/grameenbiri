@@ -22,9 +22,11 @@ const DIRECTION: Record<StockMovementKind, "in" | "out" | "signed"> = {
   purchase: "in",
   mix_in: "in",
   from_agent: "in",
+  // Finished biri handed back by a field agent (Stock → Agent Biri menu).
+  biri_received: "in",
   return: "in",
-  // Packaged product added back by a packaging entry - the mirror of
-  // to_packaging, posted by the packaging flow and never by hand.
+  // Packaged product added back by a batch receipt - the mirror of
+  // to_packaging, posted by the Batch receipt flow and never by hand.
   from_packaging: "in",
   mix_out: "out",
   to_agent: "out",
@@ -347,6 +349,10 @@ export type MovementFilters = {
   stockItemId?: string;
   warehouseId?: string;
   kind?: StockMovementKind;
+  /** Contextual ledger: one menu shows several kinds at once. */
+  kinds?: StockMovementKind[];
+  /** Only rows stamped by one posting flow (e.g. purchase_receipt). */
+  refType?: string;
   take?: number;
   skip?: number;
 };
@@ -357,6 +363,8 @@ export async function listMovements(filters: MovementFilters = {}) {
       ...(filters.stockItemId ? { stockItemId: filters.stockItemId } : {}),
       ...(filters.warehouseId ? { warehouseId: filters.warehouseId } : {}),
       ...(filters.kind ? { kind: filters.kind } : {}),
+      ...(filters.kinds ? { kind: { in: filters.kinds } } : {}),
+      ...(filters.refType ? { refType: filters.refType } : {}),
     },
     orderBy: { occurredAt: "desc" },
     take: filters.take ?? 100,
@@ -365,6 +373,19 @@ export async function listMovements(filters: MovementFilters = {}) {
       stockItem: { select: { code: true, nameEn: true, nameBn: true, uom: { select: { code: true } } } },
       warehouse: { select: { code: true } },
       enteredBy: { select: { name: true } },
+    },
+  });
+}
+
+/** Row count matching listMovements' filters (pagination for the ledgers). */
+export async function countMovements(filters: MovementFilters = {}): Promise<number> {
+  return prisma.stockMovement.count({
+    where: {
+      ...(filters.stockItemId ? { stockItemId: filters.stockItemId } : {}),
+      ...(filters.warehouseId ? { warehouseId: filters.warehouseId } : {}),
+      ...(filters.kind ? { kind: filters.kind } : {}),
+      ...(filters.kinds ? { kind: { in: filters.kinds } } : {}),
+      ...(filters.refType ? { refType: filters.refType } : {}),
     },
   });
 }

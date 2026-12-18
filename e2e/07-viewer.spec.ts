@@ -17,7 +17,9 @@ test("viewer can read agents but is bounced off admin pages", async ({ page }) =
   await goto(page, "/agents");
   await expect(page.getByRole("heading", { name: "এজেন্ট" })).toBeVisible();
   await goto(page, "/stock");
-  await expect(page.getByRole("heading", { name: "স্টক" })).toBeVisible();
+  // /stock redirects to the Raw Material menu (stock split 2026-12-17).
+  // `exact`: the balances h2 ("Raw material balances") contains the h1's text.
+  await expect(page.getByRole("heading", { name: "কাঁচা মাল", exact: true })).toBeVisible();
 
   // No write affordance on the week sheet (register.entry is not in the
   // viewer role): an unopened week's open button is disabled, and a DRAFT

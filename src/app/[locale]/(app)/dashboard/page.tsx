@@ -54,7 +54,7 @@ export default async function DashboardPage() {
 
   const cards = [
     { label: t("kpiOpenWeeks"), value: <Num value={openWeeks} />, href: can("agent.read") ? "/agents" : null, danger: false },
-    { label: t("kpiLowStock"), value: <Num value={low} />, href: can("stock.read") ? "/stock" : null, danger: low > 0 },
+    { label: t("kpiLowStock"), value: <Num value={low} />, href: can("stock.read") ? "/stock/raw" : null, danger: low > 0 },
     { label: t("kpiWeekNet"), value: <Num value={weekNet} />, href: can("agent.read") ? "/agents" : null, danger: false },
     { label: t("kpiWeekPic"), value: <Num value={weekPic} />, href: null, danger: false },
   ];
