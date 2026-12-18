@@ -1,7 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { prisma } from "@/lib/db";
-import { AgentError, createAgent, getAgent, listAgents } from "@/server/agents";
+import { AgentError, createAgent, getAgent, listAgents, updateAgent } from "@/server/agents";
 
 import { FIX, seedFixtures } from "../../../test/service-fixtures";
 
@@ -138,5 +138,69 @@ describe("createAgent", () => {
     });
     expect(audit?.after).toMatchObject({ code: `${PREFIX}a`, payPerBiri: 0.25 });
     expect(audit?.accountId).toBe(FIX.userId);
+  });
+});
+
+describe("updateAgent", () => {
+  it("updates the scalars and writes an audit row with before/after", async () => {
+    const created = await createAgent(
+      agentInput(`${PREFIX}u1`, { phone: "01700000001", address: "পুরনো" }),
+      FIX.userId,
+    );
+
+    const agent = await updateAgent(
+      { id: created.id, name: "Renamed", phone: null, address: "নতুন ঠিকানা", payPerBiri: 0.4 },
+      FIX.userId,
+    );
+
+    expect(agent.name).toBe("Renamed");
+    expect(agent.phone).toBeNull();
+    expect(agent.address).toBe("নতুন ঠিকানা");
+    expect(Number(agent.payPerBiri)).toBe(0.4);
+
+    const audit = await prisma.auditLog.findFirst({
+      where: { action: "agent_updated", entityId: created.id },
+    });
+    expect(audit?.before).toMatchObject({ name: "New Agent", payPerBiri: 0.25 });
+    expect(audit?.after).toMatchObject({ name: "Renamed", payPerBiri: 0.4 });
+    expect(audit?.accountId).toBe(FIX.userId);
+  });
+
+  it("leaves the code and the material list alone", async () => {
+    const created = await createAgent(agentInput(`${PREFIX}u2`), FIX.userId);
+
+    await updateAgent({ id: created.id, name: "Renamed", payPerBiri: 0.3 }, FIX.userId);
+
+    const after = await getAgent(created.id);
+    expect(after.code).toBe(`${PREFIX}u2`);
+    expect(after.materials).toHaveLength(1);
+    expect(after.materials[0].stockItemId).toBe(FIX.itemId);
+  });
+
+  it("rejects a negative pay rate", async () => {
+    const created = await createAgent(agentInput(`${PREFIX}u3`), FIX.userId);
+    await expect(
+      updateAgent({ id: created.id, name: "x", payPerBiri: -1 }, FIX.userId),
+    ).rejects.toMatchObject({ code: "bad_rate" });
+  });
+
+  it("allows a zero pay rate", async () => {
+    const created = await createAgent(agentInput(`${PREFIX}u4`), FIX.userId);
+    const agent = await updateAgent({ id: created.id, name: "x", payPerBiri: 0 }, FIX.userId);
+    expect(Number(agent.payPerBiri)).toBe(0);
+  });
+
+  it("rejects an unknown id", async () => {
+    await expect(
+      updateAgent({ id: "ghost", name: "x", payPerBiri: 1 }, FIX.userId),
+    ).rejects.toMatchObject({ code: "missing" });
+  });
+
+  it("rejects a soft-deleted agent", async () => {
+    const created = await createAgent(agentInput(`${PREFIX}u5`), FIX.userId);
+    await prisma.agent.update({ where: { id: created.id }, data: { deletedAt: new Date() } });
+    await expect(
+      updateAgent({ id: created.id, name: "x", payPerBiri: 1 }, FIX.userId),
+    ).rejects.toMatchObject({ code: "missing" });
   });
 });

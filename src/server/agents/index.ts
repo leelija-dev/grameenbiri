@@ -68,3 +68,45 @@ export async function createAgent(
   });
   return agent;
 }
+
+/**
+ * Edit an agent's basic data - exactly the scalars the create form collects
+ * MINUS the code and the material list: `code` is the handle other records
+ * quote (and is unique), `materials` was decided at creation.
+ */
+export async function updateAgent(
+  input: {
+    id: string;
+    name: string;
+    phone?: string | null;
+    address?: string | null;
+    payPerBiri: number;
+  },
+  actorId: string,
+) {
+  if (input.payPerBiri < 0) throw new AgentError("bad_rate");
+  const before = await prisma.agent.findFirst({
+    where: { id: input.id, deletedAt: null },
+    select: { id: true, code: true, name: true, phone: true, address: true, payPerBiri: true },
+  });
+  if (!before) throw new AgentError("missing");
+
+  const agent = await prisma.agent.update({
+    where: { id: input.id },
+    data: {
+      name: input.name,
+      phone: input.phone ?? null,
+      address: input.address ?? null,
+      payPerBiri: input.payPerBiri,
+    },
+  });
+  await recordAudit({
+    accountId: actorId,
+    action: "agent_updated",
+    entity: "agent",
+    entityId: agent.id,
+    before: { ...before, payPerBiri: Number(before.payPerBiri) },
+    after: { name: input.name, phone: input.phone ?? null, address: input.address ?? null, payPerBiri: input.payPerBiri },
+  });
+  return agent;
+}

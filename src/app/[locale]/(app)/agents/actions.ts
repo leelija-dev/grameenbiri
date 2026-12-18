@@ -10,7 +10,7 @@ import { localizeHref } from "@/i18n/routing";
 import { DispatchError, createDispatch, recordMaterialReturn } from "@/server/agents/dispatches";
 import { SettlementError, settleAgent } from "@/server/agents/settlement";
 import { StockError } from "@/server/stock/movements";
-import { AgentError, createAgent } from "@/server/agents";
+import { AgentError, createAgent, updateAgent } from "@/server/agents";
 import {
   RecordError,
   addRecordMovement,
@@ -60,7 +60,11 @@ function mapErr(e: unknown): string {
     };
     return map[e.code] ?? "not_found";
   }
-  if (e instanceof AgentError) return e.code === "duplicate" ? "agent_dup" : "bad_qty";
+  if (e instanceof AgentError) {
+    if (e.code === "duplicate") return "agent_dup";
+    if (e.code === "missing") return "agent_missing";
+    return "bad_qty";
+  }
   throw e;
 }
 
@@ -158,6 +162,32 @@ export async function createAgentAction(formData: FormData): Promise<void> {
     redirect(withParams(to, locale, { err: mapErr(e) }));
   }
   redirect(withParams(to, locale, { msg: "agent_created" }));
+}
+
+/**
+ * Edit the basic data collected at creation (code + materials are creation-
+ * only). Lands back on whoever posted it: the list dialog posts `/agents`,
+ * the statement header posts `/agents/[id]`.
+ */
+export async function updateAgentAction(formData: FormData): Promise<void> {
+  const actorId = await requireCtx("agent.manage");
+  const locale = await getLocale();
+  const id = String(formData.get("id") ?? "");
+  const name = String(formData.get("name") ?? "").trim();
+  const phone = String(formData.get("phone") ?? "").trim() || null;
+  const address = String(formData.get("address") ?? "").trim() || null;
+  const payPerBiri = parseNum(String(formData.get("payPerBiri")));
+  const back = returnPath(formData, "/agents");
+
+  if (!id || !name || Number.isNaN(payPerBiri)) {
+    redirect(withParams(back, locale, { err: "bad_qty" }));
+  }
+  try {
+    await updateAgent({ id, name, phone, address, payPerBiri }, actorId);
+  } catch (e) {
+    redirect(withParams(back, locale, { err: mapErr(e) }));
+  }
+  redirect(withParams(back, locale, { msg: "agent_updated" }));
 }
 
 // ---------------------------------------------------------------------------

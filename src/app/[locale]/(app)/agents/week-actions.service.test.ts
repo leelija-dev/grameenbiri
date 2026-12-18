@@ -13,6 +13,7 @@ import {
   reopenRecordAction,
   saveEntriesAction,
   saveFinalAction,
+  updateAgentAction,
 } from "./actions";
 
 /**
@@ -55,6 +56,10 @@ describe("session and permission gates", () => {
     actAs(null);
     await expect(createAgentAction(form({ code: "x", name: "x", payPerBiri: "1" }))).rejects.toThrow();
     expect(lastRedirect()).toBe("/login");
+    await expect(
+      updateAgentAction(form({ id: "x", name: "x", payPerBiri: "1" })),
+    ).rejects.toThrow();
+    expect(lastRedirect()).toBe("/login");
   });
 
   it("every action refuses a user without the permission", async () => {
@@ -63,6 +68,7 @@ describe("session and permission gates", () => {
     // concurrently and reject before the assertion attached a handler.
     const attempts: Array<[string, () => Promise<void>]> = [
       ["agent", () => createAgentAction(form({ code: "x", name: "x", payPerBiri: "1" }))],
+      ["agent edit", () => updateAgentAction(form({ id: "x", name: "x", payPerBiri: "1" }))],
       [
         "open week",
         () => openWeekAction(form({ agentId: FIX.agentId, weekStart: W3 })),
@@ -101,6 +107,68 @@ describe("createAgentAction", () => {
     expect(lastRedirect()).toBe("/agents?msg=agent_created");
     const agent = await prisma.agent.findFirstOrThrow({ where: { code: `${PREFIX}AG2` } });
     expect(Number(agent.payPerBiri)).toBe(0.25);
+  });
+});
+
+describe("updateAgentAction", () => {
+  // Created through the same action the dialog uses, so the test never
+  // touches a fixture agent another test may be reading.
+  async function newAgent(code: string) {
+    await createAgentAction(form({ code, name: "Original", payPerBiri: "0.21" })).catch(
+      () => undefined,
+    );
+    return prisma.agent.findFirstOrThrow({ where: { code } });
+  }
+
+  it("saves the scalars, parsing a BENGALI pay rate, and lands back on the statement", async () => {
+    const agent = await newAgent(`${PREFIX}UPD`);
+
+    await updateAgentAction(
+      form({
+        id: agent.id,
+        name: "Renamed",
+        phone: "01711000000",
+        address: "রাজশাহী",
+        payPerBiri: "০.৩০",
+        returnTo: `/agents/${agent.id}`,
+      }),
+    ).catch(() => undefined);
+
+    expect(lastRedirect()).toBe(`/agents/${agent.id}?msg=agent_updated`);
+    const after = await prisma.agent.findFirstOrThrow({ where: { id: agent.id } });
+    expect(after.name).toBe("Renamed");
+    expect(after.phone).toBe("01711000000");
+    expect(Number(after.payPerBiri)).toBe(0.3);
+    // The code is locked in the edit form and never posted.
+    expect(after.code).toBe(`${PREFIX}UPD`);
+  });
+
+  it("lands on the list when the list dialog posted it", async () => {
+    const agent = await newAgent(`${PREFIX}UPD2`);
+
+    await updateAgentAction(
+      form({ id: agent.id, name: "Renamed", payPerBiri: "0.3" }),
+    ).catch(() => undefined);
+
+    expect(lastRedirect()).toBe("/agents?msg=agent_updated");
+  });
+
+  it("rejects an unknown agent with err=agent_missing", async () => {
+    await updateAgentAction(
+      form({ id: "ghost", name: "x", payPerBiri: "1" }),
+    ).catch(() => undefined);
+
+    expect(lastRedirect()).toBe("/agents?err=agent_missing");
+  });
+
+  it("rejects a negative pay rate with err=bad_qty", async () => {
+    const agent = await newAgent(`${PREFIX}UPD3`);
+
+    await updateAgentAction(
+      form({ id: agent.id, name: "x", payPerBiri: "-1" }),
+    ).catch(() => undefined);
+
+    expect(lastRedirect()).toBe("/agents?err=bad_qty");
   });
 });
 

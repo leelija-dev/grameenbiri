@@ -18,6 +18,7 @@ import { listDispatches } from "@/server/agents/dispatches";
 import { getRecordDetail, listWeeksForAgent } from "@/server/registers/records";
 
 import { openWeekAction } from "../actions";
+import { AgentDialog } from "../agent-dialog";
 import { AddMovementForm } from "@/components/agent-week/add-movement-form";
 import { AddPaymentForm } from "@/components/agent-week/add-payment-form";
 import { DailyEntriesForm } from "@/components/agent-week/daily-entries-form";
@@ -53,6 +54,7 @@ const MSG: Record<string, { ns: Ns; key: string }> = {
   closed: { ns: "registers", key: "recordClosed" },
   reopened: { ns: "registers", key: "recordReopened" },
   record_created: { ns: "registers", key: "recordCreated" },
+  agent_updated: { ns: "agents", key: "agentUpdated" },
 };
 const ERR: Record<string, { ns: Ns; key: string }> = {
   errAlreadyReturned: { ns: "agents", key: "errAlreadyReturned" },
@@ -69,6 +71,7 @@ const ERR: Record<string, { ns: Ns; key: string }> = {
   forbidden: { ns: "registers", key: "errForbidden" },
   not_found: { ns: "registers", key: "errNotFound" },
   record_exists: { ns: "registers", key: "errRecordExists" },
+  agent_missing: { ns: "agents", key: "errAgentMissing" },
 };
 
 const KIND_LABEL: Record<string, string> = {
@@ -112,18 +115,21 @@ export default async function AgentDetailPage({
   const spage = pageNum(sp, "spage");
   const session = await auth();
   const userId = session?.user?.id ?? "";
-  const [canDispatch, canSettle, canEntry, canClose, canCorrect, canViewWeek] = await Promise.all([
-    hasPermission(userId, "agent.dispatch_write"),
-    hasPermission(userId, "agent.settlement_write"),
-    hasPermission(userId, "register.entry"),
-    hasPermission(userId, "register.close"),
-    // Reopening a closed week is an admin correction (was register.assign_books).
-    hasPermission(userId, "data.correct"),
-    // The week sheet is register data: agents are visible to anyone with
-    // agent.read, but the sheet keeps its own gate (admin toggles it per user,
-    // exactly as PLAN §6 specified for agent handlers).
-    hasPermission(userId, "register.read"),
-  ]);
+  const [canDispatch, canSettle, canEntry, canClose, canCorrect, canViewWeek, canManage] =
+    await Promise.all([
+      hasPermission(userId, "agent.dispatch_write"),
+      hasPermission(userId, "agent.settlement_write"),
+      hasPermission(userId, "register.entry"),
+      hasPermission(userId, "register.close"),
+      // Reopening a closed week is an admin correction (was register.assign_books).
+      hasPermission(userId, "data.correct"),
+      // The week sheet is register data: agents are visible to anyone with
+      // agent.read, but the sheet keeps its own gate (admin toggles it per user,
+      // exactly as PLAN §6 specified for agent handlers).
+      hasPermission(userId, "register.read"),
+      // Editing the agent's basic data is the same gate as creating one.
+      hasPermission(userId, "agent.manage"),
+    ]);
 
   const agent = await prisma.agent.findFirst({
     where: { id, deletedAt: null },
@@ -210,9 +216,25 @@ export default async function AgentDetailPage({
         <Link href="/agents" className="text-sm text-muted-foreground hover:underline">
           ← {t("agentsTitle")}
         </Link>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight">
-          {agent.name} <span className="font-mono text-base text-muted-foreground">({agent.code})</span>
-        </h1>
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-2xl font-semibold tracking-tight">
+            {agent.name}{" "}
+            <span className="font-mono text-base text-muted-foreground">({agent.code})</span>
+          </h1>
+          {canManage ? (
+            <AgentDialog
+              agent={{
+                id: agent.id,
+                code: agent.code,
+                name: agent.name,
+                phone: agent.phone,
+                address: agent.address,
+                payPerBiri: Number(agent.payPerBiri),
+              }}
+              returnTo={`/agents/${agent.id}`}
+            />
+          ) : null}
+        </div>
         <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
           <span>
             {t("payRate")}: <span className="font-mono text-foreground">{Number(agent.payPerBiri)}</span>
