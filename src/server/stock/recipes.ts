@@ -2,6 +2,7 @@ import type { RecipeStatus } from "@/generated/prisma/client";
 
 import { prisma } from "@/lib/db";
 import { recordAudit } from "@/lib/audit";
+import { applyMovement, StockError } from "./movements";
 import { roundQty } from "./uom";
 
 /**
@@ -27,6 +28,7 @@ export class RecipeError extends Error {
       | "bad_output"
       | "insufficient"
       | "bad_item"
+      | "already_reverted"
       | "duplicate",
     message?: string,
   ) {
@@ -166,7 +168,7 @@ export async function runBatch(input: RunBatchInput): Promise<{
 
   const recipe = await prisma.recipe.findFirst({
     where: { id: input.recipeId, deletedAt: null },
-    include: { items: true, outputStockItem: { select: { id: true, code: true } } },
+    include: { items: true, outputStockItem: { select: { id: true, code: true, uomId: true } } },
   });
   if (!recipe) throw new RecipeError("missing");
   if (recipe.status !== "active") throw new RecipeError("not_active");
@@ -183,39 +185,14 @@ export async function runBatch(input: RunBatchInput): Promise<{
     inputQty,
   );
 
+  // UoM + code of every consumed raw, for the ledger rows the batch posts.
+  const rawRows = await prisma.stockItem.findMany({
+    where: { id: { in: [...required.keys()] } },
+    select: { id: true, code: true, uomId: true },
+  });
+  const rawById = new Map(rawRows.map((r) => [r.id, r]));
+
   const result = await prisma.$transaction(async (tx) => {
-    // Consume every raw with the SAME atomic floor guard as movements.
-    for (const [stockItemId, qty] of required) {
-      await tx.stockBalance.upsert({
-        where: { stockItemId_warehouseId: { stockItemId, warehouseId: warehouse.id } },
-        update: {},
-        create: { stockItemId, warehouseId: warehouse.id, quantity: 0 },
-      });
-      const affected = await tx.$executeRaw`
-        UPDATE StockBalance
-        SET quantity = quantity - ${qty}, updatedAt = CURRENT_TIMESTAMP(3)
-        WHERE stockItemId = ${stockItemId} AND warehouseId = ${warehouse.id}
-          AND quantity >= ${qty}`;
-      if (affected === 0) throw new RecipeError("insufficient", stockItemId);
-    }
-
-    // Credit the blend output.
-    await tx.stockBalance.upsert({
-      where: {
-        stockItemId_warehouseId: { stockItemId: recipe.outputStockItemId, warehouseId: warehouse.id },
-      },
-      update: {},
-      create: {
-        stockItemId: recipe.outputStockItemId,
-        warehouseId: warehouse.id,
-        quantity: 0,
-      },
-    });
-    await tx.$executeRaw`
-      UPDATE StockBalance
-      SET quantity = quantity + ${input.outputQty}, updatedAt = CURRENT_TIMESTAMP(3)
-      WHERE stockItemId = ${recipe.outputStockItemId} AND warehouseId = ${warehouse.id}`;
-
     // Batch number: date-prefixed sequential per day.
     const todayCount = await tx.productionBatch.count({
       where: { producedAt: { gte: startOfUtcDay() } },
@@ -237,6 +214,57 @@ export async function runBatch(input: RunBatchInput): Promise<{
       },
       select: { id: true },
     });
+
+    // The batch IS the ledger: one mix_out per raw consumed, one mix_in for
+    // the blend output, stamped refType="batch"/refId=<batch id> so a revert
+    // (and the Ledger tab) can find them. Balances move through the SAME
+    // atomic floor guard as every other movement.
+    const occurredAt = new Date();
+    try {
+      for (const [stockItemId, qty] of required) {
+        if (qty <= 0) continue; // zero-qty movements are invalid
+        const raw = rawById.get(stockItemId);
+        await applyMovement(tx, {
+          kind: "mix_out",
+          direction: "out",
+          itemId: stockItemId,
+          itemCode: raw?.code ?? stockItemId,
+          warehouseId: warehouse.id,
+          qty,
+          perLine: [{ uomId: raw?.uomId ?? "", qty, baseQty: qty }],
+          enteredById: input.actorId ?? null,
+          note: input.note ?? null,
+          occurredAt,
+          refType: "batch",
+          refId: batch.id,
+        });
+      }
+      await applyMovement(tx, {
+        kind: "mix_in",
+        direction: "in",
+        itemId: recipe.outputStockItemId,
+        itemCode: recipe.outputStockItem.code,
+        warehouseId: warehouse.id,
+        qty: input.outputQty,
+        perLine: [
+          {
+            uomId: recipe.outputStockItem.uomId,
+            qty: input.outputQty,
+            baseQty: input.outputQty,
+          },
+        ],
+        enteredById: input.actorId ?? null,
+        note: input.note ?? null,
+        occurredAt,
+        refType: "batch",
+        refId: batch.id,
+      });
+    } catch (e) {
+      // The movement layer guards stock atomically; keep RecipeError's
+      // contract for every caller (the recipes action maps only RecipeError).
+      if (e instanceof StockError) throw new RecipeError("insufficient", e.message);
+      throw e;
+    }
     return { batchId: batch.id, batchNo };
   });
 
@@ -283,4 +311,109 @@ export async function listBatches(take = 50, skip = 0) {
       },
     },
   });
+}
+
+export type RevertBatchInput = {
+  batchId: string;
+  actorId?: string | null;
+  note?: string | null;
+};
+
+/** Batch ids already reverted (reverted badge on the Blend tab list). */
+export async function listRevertedBatchIds(): Promise<Set<string>> {
+  const rows = await prisma.stockMovement.findMany({
+    where: { refType: "batch_revert" },
+    select: { refId: true },
+    distinct: ["refId"],
+  });
+  return new Set(rows.map((r) => r.refId).filter((id): id is string => id !== null));
+}
+
+/**
+ * Revert a batch in one click: the exact opposite movements of the batch -
+ * mix_out the blend output (atomic floor: fails cleanly if it was already
+ * consumed), mix_in every raw back - all stamped refType="batch_revert" /
+ * refId=<batch id>. A second revert is rejected (the stamp IS the guard, so
+ * no schema change is needed), and the append-only ledger records both the
+ * original batch and its undo.
+ */
+export async function revertBatch(input: RevertBatchInput): Promise<{ movementIds: string[]; batchNo: string }> {
+  const batch = await prisma.productionBatch.findFirst({
+    where: { id: input.batchId },
+    include: {
+      recipe: { select: { outputStockItemId: true, outputStockItem: { select: { code: true, uomId: true } } } },
+      items: { select: { stockItemId: true, quantity: true } },
+    },
+  });
+  if (!batch) throw new RecipeError("missing");
+
+  const already = await prisma.stockMovement.findFirst({
+    where: { refType: "batch_revert", refId: batch.id },
+    select: { id: true },
+  });
+  if (already) throw new RecipeError("already_reverted");
+
+  const rawRows = await prisma.stockItem.findMany({
+    where: { id: { in: batch.items.map((i) => i.stockItemId) } },
+    select: { id: true, code: true, uomId: true },
+  });
+  const rawById = new Map(rawRows.map((r) => [r.id, r]));
+  const outputUomId = batch.recipe.outputStockItem.uomId;
+  const outputQty = Number(batch.outputQty);
+  const occurredAt = new Date();
+
+  const movementIds = await prisma.$transaction(async (tx) => {
+    const ids: string[] = [];
+    try {
+      const out = await applyMovement(tx, {
+        kind: "mix_out",
+        direction: "out",
+        itemId: batch.recipe.outputStockItemId,
+        itemCode: batch.recipe.outputStockItem.code,
+        warehouseId: batch.warehouseId,
+        qty: outputQty,
+        perLine: [{ uomId: outputUomId, qty: outputQty, baseQty: outputQty }],
+        enteredById: input.actorId ?? null,
+        note: input.note ?? null,
+        occurredAt,
+        refType: "batch_revert",
+        refId: batch.id,
+      });
+      ids.push(out.movementId);
+
+      for (const item of batch.items) {
+        const qty = Number(item.quantity);
+        if (qty <= 0) continue;
+        const raw = rawById.get(item.stockItemId);
+        const back = await applyMovement(tx, {
+          kind: "mix_in",
+          direction: "in",
+          itemId: item.stockItemId,
+          itemCode: raw?.code ?? item.stockItemId,
+          warehouseId: batch.warehouseId,
+          qty,
+          perLine: [{ uomId: raw?.uomId ?? "", qty, baseQty: qty }],
+          enteredById: input.actorId ?? null,
+          note: input.note ?? null,
+          occurredAt,
+          refType: "batch_revert",
+          refId: batch.id,
+        });
+        ids.push(back.movementId);
+      }
+    } catch (e) {
+      if (e instanceof StockError) throw new RecipeError("insufficient", e.message);
+      throw e;
+    }
+    return ids;
+  });
+
+  await recordAudit({
+    accountId: input.actorId ?? null,
+    action: "production_batch_reverted",
+    entity: "production_batch",
+    entityId: batch.id,
+    after: { batchNo: batch.batchNo, output: outputQty, raws: batch.items.length },
+  });
+  return { movementIds, batchNo: batch.batchNo };
 }

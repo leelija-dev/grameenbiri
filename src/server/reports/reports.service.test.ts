@@ -17,6 +17,7 @@ import {
   cleanPayments,
   resetRecords,
   seedFixtures,
+  setBalance,
 } from "../../../test/service-fixtures";
 
 /**
@@ -290,26 +291,17 @@ describe("scrap_analysis", () => {
 });
 
 describe("agent_statement", () => {
-  beforeAll(async () => {
-    await prisma.agentDispatch.create({
-      data: {
-        agentId: FIX.agentId2,
-        status: "open",
-        items: { create: { stockItemId: FIX.itemId, qtySent: 500 } },
-      },
-    });
-  });
-
-  it("combines the settlement estimate with the dispatch ledger", async () => {
+  it("combines the settlement estimate with the provided-material ledger", async () => {
     const record = await openWeekForAgent(
       { agentId: FIX.agentId2, weekStartIso: W4.start },
       admin,
     );
     await saveDailyEntries(record.id, [{ dateIso: W4.start, net: 1000, scrap: 100 }], admin);
     // 2000 g provided at 0.44 g/biri -> expected 4545.455 biri.
+    await setBalance(5000, FIX.itemId, FIX.warehouseId);
     await addRecordMovement(
       record.id,
-      { kind: "opening", stockItemId: FIX.itemId, qty: 2000 },
+      { kind: "given", stockItemId: FIX.itemId, qty: 2000 },
       admin,
     );
     await saveRecordFinal(record.id, admin);
@@ -333,11 +325,7 @@ describe("agent_statement", () => {
     expect(estimate.rows[0][2]).toBe(0.44);
     expect(Number(estimate.rows[0][3])).toBeCloseTo(4545.455, 2);
 
-    const dispatches = sheet.sections.find((s) => s.heading === "Dispatches")!;
-    expect(dispatches.rows).toHaveLength(1);
-    expect(dispatches.rows[0][1]).toBe("open");
-    expect(dispatches.rows[0][2]).toBe(FIX.itemCode);
-    expect(dispatches.rows[0].slice(3)).toEqual([500, 0]);
+    expect(sheet.sections.find((s) => s.heading === "Dispatches")).toBeUndefined();
 
     expect(sheet.totals![0]).toContain("Actual (standard): 1000");
     expect(sheet.totals![1]).toContain("Carried shortfall: 0"); // agent 2 has no earlier week

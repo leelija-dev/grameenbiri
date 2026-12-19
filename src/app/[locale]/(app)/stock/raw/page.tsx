@@ -1,46 +1,38 @@
-import { Badge, MobileCard, Pagination } from "@/components";
-import { Num } from "@/components/num";
+import type { ReactNode } from "react";
 import { getTranslations } from "next-intl/server";
 
-import { prisma } from "@/lib/db";
+import { Pagination } from "@/components";
 import { auth } from "@/lib/auth";
+import { prisma } from "@/lib/db";
 import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
 import { countMovements, listBalances, listMovements } from "@/server/stock/movements";
-import { countPurchaseReceipts, listPurchaseReceipts } from "@/server/stock/purchases";
-import { MovementForm } from "@/components/stock/movement-form";
+import { countPurchaseReceipts, listPurchaseReceipts, listReceiptReturnState } from "@/server/stock/purchases";
+import { listBatches, listRecipes, listRevertedBatchIds } from "@/server/stock/recipes";
+import type { StockMovementKind } from "@/generated/prisma/client";
 
-import { PurchaseForm } from "./purchase-form";
-import { recordCorrectionAction } from "./actions";
+import { RawTabs } from "./tabs";
+import { parseRawTab } from "./tab-config";
+import { BalancePanel } from "./balance-panel";
+import { AdjustmentPanel } from "./adjustment-panel";
+import { PurchasePanel, type ReturnView } from "./purchase-panel";
+import { BlendPanel } from "./blend-panel";
+import { LEDGER_KINDS, LedgerPanel, type LedgerFilters } from "./ledger-panel";
 
 export const metadata = { robots: { index: false, follow: false } };
 
 /**
- * Stock → Raw Material (stock split 2026-12-17): the raw side of the
- * business in ONE place - balances of raw/blend/packaging-material items,
- * purchase receipts (the movement that brings them in), and the correction
- * form for opening/mixing/returns. The ledger below shows exactly the kinds
- * this menu posts; other menus show their own.
+ * Stock → Raw Material (stock split 2026-12-17, tabs 2026-12-18): ONE menu
+ * with five URL-synced tabs (?tab=) - balances, adjustments, purchases
+ * (+ returns), blends (+ run/revert) and the full filtered ledger. The
+ * server renders exactly the active tab and fetches only what it needs;
+ * every panel keeps its own permission gate.
  */
 const RAW_KINDS = ["raw", "blend", "packaging_material"] as const;
 
-const LEDGER_KINDS = [
-  "purchase",
-  "mix_in",
-  "mix_out",
-  "opening",
-  "return",
-  "adjustment",
-] as const;
-
-const KIND_LABEL: Record<string, string> = {
-  opening: "kindOpening",
-  purchase: "kindPurchase",
-  mix_in: "kindMixIn",
-  mix_out: "kindMixOut",
-  return: "kindReturn",
-  adjustment: "kindAdjustment",
-};
+/** Movement kinds the Adjustment / Purchase mini-ledgers show. */
+const ADJUSTMENT_KINDS: StockMovementKind[] = ["opening", "adjustment", "return"];
+const PURCHASE_KINDS: StockMovementKind[] = ["purchase", "purchase_return"];
 
 const ERRORS: Record<string, string> = {
   insufficient: "errInsufficient",
@@ -51,71 +43,268 @@ const ERRORS: Record<string, string> = {
   bad_kind: "errBadKind",
   date: "errDate",
   image: "errImage",
+  too_much: "errTooMuch",
+  already_reverted: "errAlreadyReverted",
+  not_active: "errNotActive",
+  output: "errBatchOutput",
+  item: "errBadItem",
 };
+
+type Sp = {
+  msg?: string;
+  err?: string;
+  page?: string;
+  rpage?: string;
+  bpage?: string;
+  tab?: string;
+  return?: string;
+  fitem?: string;
+  fwh?: string;
+  fkind?: string;
+  ffrom?: string;
+  fto?: string;
+};
+
+/** Single value out of a search param (Next may hand back an array). */
+function str(v: string | string[] | undefined): string {
+  return Array.isArray(v) ? (v[0] ?? "") : (v ?? "");
+}
+
+/** `YYYY-MM-DD` → Date; `end` pushes it to the end of that day. */
+function parseDay(v: string, end: boolean): Date | undefined {
+  if (!v) return undefined;
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return undefined;
+  if (end) d.setHours(23, 59, 59, 999);
+  return d;
+}
+
+const ITEM_SELECT = {
+  id: true,
+  code: true,
+  nameEn: true,
+  uomId: true,
+  kind: true,
+} as const;
+const ITEM_ORDER = { orderBy: { code: "asc" as const }, where: { deletedAt: null, isActive: true }, select: ITEM_SELECT };
+const WH_SELECT = { orderBy: { code: "asc" as const }, where: { isActive: true }, select: { id: true, code: true } } as const;
 
 export default async function RawMaterialPage({
   searchParams,
 }: {
-  searchParams: Promise<{ msg?: string; err?: string; page?: string; rpage?: string }>;
+  searchParams: Promise<Sp>;
 }) {
   await requirePagePermission("stock.read");
 
   const t = await getTranslations("Stock");
   const sp = await searchParams;
+  const tab = parseRawTab(str(sp.tab));
   const { msg, err } = sp;
-  const page = pageNum(sp);
-  const rpage = pageNum(sp, "rpage");
+
   const session = await auth();
   const userId = session?.user?.id ?? "";
-  const [canWrite, canPurchase] = await Promise.all([
+  const [canWrite, canPurchase, canBatch] = await Promise.all([
     hasPermission(userId, "stock.write"),
     hasPermission(userId, "stock.purchase"),
+    hasPermission(userId, "production.batch_write"),
   ]);
 
-  const [
-    items,
-    warehouses,
-    uoms,
-    edges,
-    movements,
-    movementTotal,
-    receipts,
-    receiptTotal,
-  ] = await Promise.all([
-    prisma.stockItem.findMany({
-      where: { deletedAt: null, isActive: true },
-      orderBy: { code: "asc" },
-      select: { id: true, code: true, nameEn: true, uomId: true, kind: true },
-    }),
-    prisma.warehouse.findMany({
-      where: { isActive: true },
-      orderBy: { code: "asc" },
-      select: { id: true, code: true },
-    }),
-    prisma.uom.findMany({ orderBy: { code: "asc" }, select: { id: true, code: true } }),
-    prisma.uomConversion.findMany({
-      select: { stockItemId: true, fromUomId: true, toUomId: true, factor: true },
-    }),
-    listMovements({ kinds: [...LEDGER_KINDS], take: PAGE_SIZE, skip: skipFor(page) }),
-    countMovements({ kinds: [...LEDGER_KINDS] }),
-    listPurchaseReceipts(PAGE_SIZE, skipFor(rpage)),
-    countPurchaseReceipts(),
-  ]);
+  let panel: ReactNode = null;
 
-  // The form only offers raw-side items; the ledger shows every item that
-  // moved (a blend consumed by a mix_out belongs here too).
-  const rawItems = items.filter((i) => (RAW_KINDS as readonly string[]).includes(i.kind));
-  const formItems = rawItems.length > 0 ? rawItems : items;
+  if (tab === "balance") {
+    // Default tab: balances only - the full ledger lives on ?tab=ledger.
+    const allRows = await listBalances();
+    const rows = allRows.filter((r) => (RAW_KINDS as readonly string[]).includes(r.kind));
+    panel = <BalancePanel rows={rows} />;
+  } else if (tab === "adjustment") {
+    const page = pageNum(sp);
+    const [items, warehouses, uoms, edges, allRows, movements, total] = await Promise.all([
+      prisma.stockItem.findMany(ITEM_ORDER),
+      prisma.warehouse.findMany(WH_SELECT),
+      prisma.uom.findMany({ orderBy: { code: "asc" }, select: { id: true, code: true } }),
+      prisma.uomConversion.findMany({
+        select: { stockItemId: true, fromUomId: true, toUomId: true, factor: true },
+      }),
+      listBalances(),
+      listMovements({ kinds: ADJUSTMENT_KINDS, take: PAGE_SIZE, skip: skipFor(page) }),
+      countMovements({ kinds: ADJUSTMENT_KINDS }),
+    ]);
+    const rawItems = items.filter((i) => (RAW_KINDS as readonly string[]).includes(i.kind));
+    const formItems = rawItems.length > 0 ? rawItems : items;
 
-  const allRows = await listBalances();
-  const balanceRows = allRows.filter((r) => (RAW_KINDS as readonly string[]).includes(r.kind));
+    const balances: Record<string, number> = {};
+    for (const r of allRows) {
+      if ((RAW_KINDS as readonly string[]).includes(r.kind)) {
+        balances[`${r.stockItemId}>${r.warehouseId}`] = r.quantity;
+      }
+    }
 
-  const balances: Record<string, number> = {};
-  for (const r of balanceRows) balances[`${r.stockItemId}>${r.warehouseId}`] = r.quantity;
+    panel = (
+      <AdjustmentPanel
+        items={formItems}
+        warehouses={warehouses}
+        uoms={uoms}
+        edges={edges.map((e) => ({
+          stockItemId: e.stockItemId,
+          fromUomId: e.fromUomId,
+          toUomId: e.toUomId,
+          factor: Number(e.factor),
+        }))}
+        balances={balances}
+        movements={movements}
+        footer={<Pagination page={page} total={total} pageSize={PAGE_SIZE} params={sp} />}
+        canWrite={canWrite}
+      />
+    );
+  } else if (tab === "purchase") {
+    const page = pageNum(sp);
+    const rpage = pageNum(sp, "rpage");
+    const [items, warehouses, uoms, receipts, receiptTotal, movements, total] = await Promise.all([
+      prisma.stockItem.findMany(ITEM_ORDER),
+      prisma.warehouse.findMany(WH_SELECT),
+      prisma.uom.findMany({ orderBy: { code: "asc" }, select: { id: true, code: true } }),
+      listPurchaseReceipts(PAGE_SIZE, skipFor(rpage)),
+      countPurchaseReceipts(),
+      listMovements({ kinds: PURCHASE_KINDS, take: PAGE_SIZE, skip: skipFor(page) }),
+      countMovements({ kinds: PURCHASE_KINDS }),
+    ]);
+    const rawItems = items.filter((i) => (RAW_KINDS as readonly string[]).includes(i.kind));
+    const formItems = rawItems.length > 0 ? rawItems : items;
+
+    // ?return=<receiptId> opens that receipt's return form.
+    let returnView: ReturnView | null = null;
+    const returnId = str(sp.return);
+    if (returnId) {
+      const receipt = await prisma.purchaseReceipt.findUnique({
+        where: { id: returnId },
+        select: { id: true, supplier: true, receiptDate: true },
+      });
+      if (receipt) {
+        const lines = await listReceiptReturnState(returnId);
+        if (lines.length > 0) returnView = { receipt, lines };
+      }
+    }
+
+    panel = (
+      <PurchasePanel
+        items={formItems}
+        warehouses={warehouses}
+        uoms={uoms}
+        canPurchase={canPurchase}
+        receipts={receipts}
+        receiptTotal={receiptTotal}
+        rpage={rpage}
+        sp={sp}
+        returnView={returnView}
+        movements={movements}
+        footer={<Pagination page={page} total={total} pageSize={PAGE_SIZE} params={sp} />}
+      />
+    );
+  } else if (tab === "blend") {
+    const bpage = pageNum(sp, "bpage");
+    const [recipes, warehouses, batches, batchTotal, revertedIds, allRows] = await Promise.all([
+      listRecipes(),
+      prisma.warehouse.findMany(WH_SELECT),
+      listBatches(PAGE_SIZE, skipFor(bpage)),
+      prisma.productionBatch.count(),
+      listRevertedBatchIds(),
+      listBalances(),
+    ]);
+
+    // ONE query for every movement of the batches on this page: the batch's
+    // own mix_out/mix_in rows plus its revert, grouped per batch.
+    const batchIds = batches.map((b) => b.id);
+    const batchMoves = batchIds.length
+      ? await listMovements({ refTypes: ["batch", "batch_revert"], refIdIn: batchIds, take: 500 })
+      : [];
+    const movementsByBatch = new Map<string, typeof batchMoves>();
+    for (const m of batchMoves) {
+      if (!m.refId) continue;
+      const list = movementsByBatch.get(m.refId);
+      if (list) list.push(m);
+      else movementsByBatch.set(m.refId, [m]);
+    }
+    // Oldest first; within one batch post every row shares a timestamp, so
+    // the kind rank keeps the raws-consumed rows above the blend credit.
+    const rank = (m: (typeof batchMoves)[number]) =>
+      m.kind === "mix_out" ? 0 : m.kind === "mix_in" ? 1 : 2;
+    for (const list of movementsByBatch.values()) {
+      list.sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime() || rank(a) - rank(b));
+    }
+
+    const balances: Record<string, number> = {};
+    for (const r of allRows) {
+      if ((RAW_KINDS as readonly string[]).includes(r.kind)) {
+        balances[`${r.stockItemId}>${r.warehouseId}`] = r.quantity;
+      }
+    }
+
+    panel = (
+      <BlendPanel
+        recipes={recipes}
+        warehouses={warehouses}
+        balances={balances}
+        batches={batches}
+        batchTotal={batchTotal}
+        bpage={bpage}
+        sp={sp}
+        revertedIds={revertedIds}
+        movementsByBatch={movementsByBatch}
+        canBatch={canBatch}
+      />
+    );
+  } else {
+    // Ledger tab: this menu's kinds, narrowed by the filter bar.
+    const page = pageNum(sp);
+    const fkindRaw = str(sp.fkind);
+    const fkind = (LEDGER_KINDS as readonly string[]).includes(fkindRaw)
+      ? (fkindRaw as StockMovementKind)
+      : "";
+    const filters: LedgerFilters = {
+      fitem: str(sp.fitem),
+      fwh: str(sp.fwh),
+      fkind: fkindRaw,
+      ffrom: str(sp.ffrom),
+      fto: str(sp.fto),
+    };
+    const where = {
+      ...(fkind ? { kind: fkind } : { kinds: [...LEDGER_KINDS] as StockMovementKind[] }),
+      ...(filters.fitem ? { stockItemId: filters.fitem } : {}),
+      ...(filters.fwh ? { warehouseId: filters.fwh } : {}),
+      ...(parseDay(filters.ffrom, false) ? { from: parseDay(filters.ffrom, false) } : {}),
+      ...(parseDay(filters.fto, true) ? { to: parseDay(filters.fto, true) } : {}),
+    };
+    const [items, warehouses, movements, total] = await Promise.all([
+      prisma.stockItem.findMany(ITEM_ORDER),
+      prisma.warehouse.findMany(WH_SELECT),
+      listMovements({ ...where, take: PAGE_SIZE, skip: skipFor(page) }),
+      countMovements(where),
+    ]);
+
+    panel = (
+      <LedgerPanel
+        items={items}
+        warehouses={warehouses}
+        filters={filters}
+        movements={movements}
+        footer={<Pagination page={page} total={total} pageSize={PAGE_SIZE} params={sp} />}
+      />
+    );
+  }
 
   const errText = err ? t((ERRORS[err] ?? "errEmpty") as "errEmpty") : null;
   const msgText =
-    msg === "created" ? t("movementCreated") : msg === "purchased" ? t("purchaseCreated") : null;
+    msg === "created"
+      ? t("movementCreated")
+      : msg === "purchased"
+        ? t("purchaseCreated")
+        : msg === "returned"
+          ? t("returnCreated")
+          : msg === "mixed"
+            ? t("mixed")
+            : msg === "reverted"
+              ? t("revertCreated")
+              : null;
 
   return (
     <div className="flex flex-1 flex-col gap-6 p-6 lg:p-8">
@@ -133,241 +322,18 @@ export default async function RawMaterialPage({
         </div>
       ) : null}
 
-      {/* --- balances of raw-side items ---------------------------------- */}
-      <section className="rounded-2xl border border-border bg-card">
-        <div className="border-b border-border px-5 py-4">
-          <h2 className="font-semibold">{t("rawBalances")}</h2>
-        </div>
-        {balanceRows.length === 0 ? (
-          <p className="px-5 py-6 text-sm text-muted-foreground">{t("noBalances")}</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
-                  <th className="px-4 py-3">{t("colItem")}</th>
-                  <th className="px-4 py-3">{t("colWarehouse")}</th>
-                  <th className="px-4 py-3">{t("colQuantity")}</th>
-                  <th className="px-4 py-3">{t("colKind")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {balanceRows.map((r) => {
-                  const low = r.reorderLevel !== null && r.quantity <= r.reorderLevel;
-                  return (
-                    <tr
-                      key={`${r.stockItemId}>${r.warehouseId}`}
-                      className="border-b border-border/50 last:border-0"
-                    >
-                      <td className="px-4 py-2.5">
-                        <span className="font-mono text-xs text-muted-foreground">{r.itemCode}</span>{" "}
-                        <span className="font-medium">{r.itemNameEn}</span>
-                      </td>
-                      <td className="px-4 py-2.5 font-mono text-xs">{r.warehouseCode}</td>
-                      <td className="px-4 py-2.5">
-                        <span className={low ? "font-semibold text-destructive" : ""}>
-                          <Num value={r.quantity} />
-                        </span>{" "}
-                        <span className="text-xs text-muted-foreground">{r.uomCode}</span>
-                        {low ? (
-                          <Badge variant="destructive" className="ml-2">
-                            {t("lowStock")}
-                          </Badge>
-                        ) : null}
-                      </td>
-                      <td className="px-4 py-2.5 text-muted-foreground">
-                        {t(
-                          (r.kind === "blend"
-                            ? "kindBlend"
-                            : r.kind === "packaging_material"
-                              ? "kindPackaging"
-                              : "kindRaw") as "kindRaw",
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      <RawTabs
+        tab={tab}
+        labels={{
+          balance: t("tabBalance"),
+          adjustment: t("tabAdjustment"),
+          purchase: t("tabPurchase"),
+          blend: t("tabBlend"),
+          ledger: t("tabLedger"),
+        }}
+      />
 
-      {/* --- purchase receipt -------------------------------------------- */}
-      {canPurchase && formItems.length > 0 && warehouses.length > 0 ? (
-        <section className="flex flex-col gap-4">
-          <div>
-            <h2 className="text-lg font-semibold">{t("purchaseSection")}</h2>
-            <p className="text-sm text-muted-foreground">{t("purchaseSectionHint")}</p>
-          </div>
-          <PurchaseForm items={formItems} warehouses={warehouses} uoms={uoms} />
-        </section>
-      ) : null}
-
-      {receipts.length > 0 ? (
-        <section className="rounded-2xl border border-border bg-card">
-          <div className="border-b border-border px-5 py-4">
-            <h2 className="font-semibold">{t("receiptListTitle")}</h2>
-          </div>
-          <ul className="divide-y divide-border/50">
-            {receipts.map((r) => (
-              <li key={r.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm">
-                <div className="flex items-center gap-3">
-                  <span className="font-mono text-xs text-muted-foreground">
-                    {r.receiptDate.toISOString().slice(0, 10)}
-                  </span>
-                  <span className="font-medium">{r.supplier ?? "—"}</span>
-                  {r.totalAmount !== null ? (
-                    <span className="font-mono text-muted-foreground">
-                      ₹<Num value={Number(r.totalAmount)} />
-                    </span>
-                  ) : null}
-                  {r.note ? (
-                    <span className="max-w-48 truncate text-xs text-muted-foreground">{r.note}</span>
-                  ) : null}
-                </div>
-                <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                  <span>{r.enteredBy?.name ?? "—"}</span>
-                  {r.imageMime ? (
-                    <a
-                      href={`/stock/raw/receipt/${r.id}/image`}
-                      className="rounded-md border border-border px-2 py-1 font-medium hover:border-primary/50"
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {t("viewImage")}
-                    </a>
-                  ) : null}
-                </div>
-              </li>
-            ))}
-          </ul>
-          <div className="px-5 pb-4">
-            <Pagination page={rpage} total={receiptTotal} pageSize={PAGE_SIZE} params={sp} param="rpage" />
-          </div>
-        </section>
-      ) : null}
-
-      {/* --- corrections (opening / mix / return / adjustment) ------------ */}
-      {canWrite && formItems.length > 0 && warehouses.length > 0 ? (
-        <section className="flex flex-col gap-4">
-          <div>
-            <h2 className="text-lg font-semibold">{t("correctionSection")}</h2>
-            <p className="text-sm text-muted-foreground">{t("correctionSectionHint")}</p>
-          </div>
-          <MovementForm
-            items={formItems}
-            warehouses={warehouses}
-            uoms={uoms}
-            edges={edges.map((e) => ({
-              stockItemId: e.stockItemId,
-              fromUomId: e.fromUomId,
-              toUomId: e.toUomId,
-              factor: Number(e.factor),
-            }))}
-            balances={balances}
-            kinds={["opening", "mix_in", "mix_out", "return", "adjustment"]}
-            action={recordCorrectionAction}
-          />
-        </section>
-      ) : null}
-
-      {/* --- ledger ------------------------------------------------------- */}
-      <section className="flex flex-col gap-4">
-        <h2 className="text-lg font-semibold">{t("ledgerTitle")}</h2>
-        <div className="hidden overflow-x-auto rounded-2xl border border-border bg-card md:block">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
-                <th className="px-4 py-3">{t("colWhen")}</th>
-                <th className="px-4 py-3">{t("colType")}</th>
-                <th className="px-4 py-3">{t("colItem")}</th>
-                <th className="px-4 py-3">{t("colWarehouse")}</th>
-                <th className="px-4 py-3 text-right">{t("colQty")}</th>
-                <th className="px-4 py-3">{t("colBy")}</th>
-                <th className="px-4 py-3">{t("colNote")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {movements.map((m) => (
-                <tr key={m.id} className="border-b border-border/50 last:border-0">
-                  <td className="whitespace-nowrap px-4 py-2.5 text-xs text-muted-foreground">
-                    {m.occurredAt.toLocaleDateString()}
-                  </td>
-                  <td className="px-4 py-2.5">
-                    <Badge variant="secondary">
-                      {t((KIND_LABEL[m.kind] ?? "kindOpening") as "kindOpening")}
-                    </Badge>
-                  </td>
-                  <td className="px-4 py-2.5">
-                    <span className="font-mono text-xs text-muted-foreground">{m.stockItem.code}</span>{" "}
-                    {m.stockItem.nameEn}
-                  </td>
-                  <td className="px-4 py-2.5 font-mono text-xs">{m.warehouse.code}</td>
-                  <td className="px-4 py-2.5 text-right font-mono">
-                    <Num value={Number(m.quantity)} />{" "}
-                    <span className="text-xs text-muted-foreground">{m.stockItem.uom.code}</span>
-                  </td>
-                  <td className="px-4 py-2.5 text-muted-foreground">{m.enteredBy?.name ?? "—"}</td>
-                  <td className="max-w-40 truncate px-4 py-2.5 text-xs text-muted-foreground">
-                    {m.note ?? "—"}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        {movements.length === 0 ? (
-          <p className="rounded-2xl border border-border bg-card px-4 py-6 text-sm text-muted-foreground">
-            {t("noMovements")}
-          </p>
-        ) : (
-          <ul className="flex flex-col gap-3 md:hidden">
-            {movements.map((m) => (
-              <MobileCard
-                key={m.id}
-                title={m.stockItem.nameEn}
-                meta={<span className="font-mono">{m.stockItem.code}</span>}
-                badge={
-                  <Badge variant="secondary">
-                    {t((KIND_LABEL[m.kind] ?? "kindOpening") as "kindOpening")}
-                  </Badge>
-                }
-                fields={[
-                  {
-                    label: t("colWhen"),
-                    value: (
-                      <span className="text-xs font-normal text-muted-foreground">
-                        {m.occurredAt.toLocaleDateString()}
-                      </span>
-                    ),
-                  },
-                  {
-                    label: t("colWarehouse"),
-                    value: <span className="font-mono">{m.warehouse.code}</span>,
-                  },
-                  {
-                    label: t("colQty"),
-                    value: (
-                      <>
-                        <Num value={Number(m.quantity)} />{" "}
-                        <span className="text-xs font-normal text-muted-foreground">
-                          {m.stockItem.uom.code}
-                        </span>
-                      </>
-                    ),
-                  },
-                  { label: t("colBy"), value: m.enteredBy?.name ?? "—" },
-                  { label: t("colNote"), value: m.note ?? "—", full: true },
-                ]}
-              />
-            ))}
-          </ul>
-        )}
-
-        <Pagination page={page} total={movementTotal} pageSize={PAGE_SIZE} params={sp} />
-      </section>
+      {panel}
     </div>
   );
 }

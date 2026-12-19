@@ -4,10 +4,10 @@ import { prisma } from "@/lib/db";
 import { actAs, form, lastRedirect, resetActionContext } from "@test/action-context";
 import { FIX, seedFixtures } from "@test/service-fixtures";
 
-import { recordPaymentAction } from "./actions";
+import { recordMiscPaymentAction } from "./actions";
 
 /**
- * Payment action tests (PLAN M8): session -> permission -> parse -> service ->
+ * Misc-payment action tests: session -> permission -> parse -> service ->
  * redirect. The redirect target is the action's only user-visible outcome.
  */
 
@@ -19,74 +19,76 @@ beforeEach(async () => {
 });
 
 const base = {
-  partyType: "agent",
-  partyId: FIX.agentId,
-  kind: "advance",
+  payee: "Electricity bill",
   amount: "500",
   paidOn: "2026-12-01",
   method: "cash",
-  note: "weekly advance",
+  note: "monthly",
 };
 
-describe("recordPaymentAction", () => {
+describe("recordMiscPaymentAction", () => {
   it("sends a signed-out user to /login", async () => {
     actAs(null);
-    await expect(recordPaymentAction(form(base))).rejects.toThrow();
+    await expect(recordMiscPaymentAction(form(base))).rejects.toThrow();
     expect(lastRedirect()).toBe("/login");
   });
 
   it("refuses a user without payment.write", async () => {
     actAs("no-such-user");
-    await expect(recordPaymentAction(form(base))).rejects.toMatchObject({
+    await expect(recordMiscPaymentAction(form(base))).rejects.toMatchObject({
       name: "PermissionDenied",
     });
     expect(await prisma.paymentRecord.count()).toBe(0);
   });
 
-  it("stores the payment and redirects with msg=created", async () => {
-    await recordPaymentAction(form(base)).catch(() => undefined);
+  it("stores the misc payment and redirects with msg=created", async () => {
+    await recordMiscPaymentAction(form(base)).catch(() => undefined);
 
     expect(lastRedirect()).toBe("/payments?msg=created");
     const rows = await prisma.paymentRecord.findMany();
     expect(rows).toHaveLength(1);
     expect(Number(rows[0].amount)).toBe(500);
-    expect(rows[0].partyType).toBe("agent");
+    expect(rows[0].kind).toBe("misc");
+    expect(rows[0].payee).toBe("Electricity bill");
+    // No polymorphic party: misc rows keep both party columns null.
+    expect(rows[0].partyType).toBeNull();
+    expect(rows[0].partyId).toBeNull();
     expect(rows[0].recordedById).toBe(FIX.userId);
   });
 
   it("parses a BENGALI amount", async () => {
-    await recordPaymentAction(form({ ...base, amount: "১,২৫০" })).catch(() => undefined);
+    await recordMiscPaymentAction(form({ ...base, amount: "১,২৫০" })).catch(() => undefined);
 
     expect(lastRedirect()).toBe("/payments?msg=created");
     const rows = await prisma.paymentRecord.findMany();
     expect(Number(rows[0].amount)).toBe(1250);
   });
 
-  it("maps an unknown party to err=party", async () => {
-    await recordPaymentAction(form({ ...base, partyId: "ghost" })).catch(() => undefined);
-    expect(lastRedirect()).toBe("/payments?err=party");
+  it("maps a missing payee to err=payee", async () => {
+    await recordMiscPaymentAction(form({ ...base, payee: "  " })).catch(() => undefined);
+    expect(lastRedirect()).toBe("/payments?err=payee");
     expect(await prisma.paymentRecord.count()).toBe(0);
   });
 
   it("maps a zero amount to err=amount", async () => {
-    await recordPaymentAction(form({ ...base, amount: "০" })).catch(() => undefined);
+    await recordMiscPaymentAction(form({ ...base, amount: "০" })).catch(() => undefined);
     expect(lastRedirect()).toBe("/payments?err=amount");
     expect(await prisma.paymentRecord.count()).toBe(0);
   });
 
   it("maps a missing amount to err=amount (empty string is not a number)", async () => {
-    await recordPaymentAction(form({ ...base, amount: "" })).catch(() => undefined);
+    await recordMiscPaymentAction(form({ ...base, amount: "" })).catch(() => undefined);
     expect(lastRedirect()).toBe("/payments?err=amount");
   });
 
   it("maps an unparseable date to err=amount", async () => {
-    await recordPaymentAction(form({ ...base, paidOn: "not-a-date" })).catch(() => undefined);
+    await recordMiscPaymentAction(form({ ...base, paidOn: "not-a-date" })).catch(() => undefined);
     expect(lastRedirect()).toBe("/payments?err=amount");
     expect(await prisma.paymentRecord.count()).toBe(0);
   });
 
   it("coerces an unknown method rather than rejecting the payment", async () => {
-    await recordPaymentAction(form({ ...base, method: "cheque" })).catch(() => undefined);
+    await recordMiscPaymentAction(form({ ...base, method: "cheque" })).catch(() => undefined);
     expect(lastRedirect()).toBe("/payments?msg=created");
     const rows = await prisma.paymentRecord.findMany();
     expect(rows[0].method).toBe("other");

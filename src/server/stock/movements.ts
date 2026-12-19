@@ -31,6 +31,8 @@ const DIRECTION: Record<StockMovementKind, "in" | "out" | "signed"> = {
   mix_out: "out",
   to_agent: "out",
   to_packaging: "out",
+  // Purchased goods handed back to the supplier (Raw Material purchase return).
+  purchase_return: "out",
   adjustment: "signed",
 };
 
@@ -63,6 +65,8 @@ export type CreateMovementInput = {
   /** Traceability stamp set at INSERT time (append-only: no later UPDATE). */
   refType?: string | null;
   refId?: string | null;
+  /** Money for the line as entered (purchase receipts) - null for qty-only kinds. */
+  lineAmount?: number | null;
 };
 
 async function loadEdges(itemId: string): Promise<{ global: ConversionEdge[]; byItem: ConversionEdge[] }> {
@@ -98,6 +102,8 @@ export type PreparedMovement = {
   occurredAt: Date;
   refType: string | null;
   refId: string | null;
+  /** Money for the line as entered; carried to the row at INSERT time. */
+  lineAmount?: number | null;
 };
 
 /** Load + validate + sum OUTSIDE the transaction (reads don't need locks). */
@@ -150,6 +156,7 @@ export async function prepareMovement(input: CreateMovementInput): Promise<Prepa
     occurredAt: input.occurredAt ?? new Date(),
     refType: input.refType ?? null,
     refId: input.refId ?? null,
+    lineAmount: input.lineAmount ?? null,
   };
 }
 
@@ -202,6 +209,7 @@ export async function applyMovement(
       occurredAt: p.occurredAt,
       refType: p.refType,
       refId: p.refId,
+      lineAmount: p.lineAmount ?? null,
     },
     select: { id: true },
   });
@@ -353,19 +361,44 @@ export type MovementFilters = {
   kinds?: StockMovementKind[];
   /** Only rows stamped by one posting flow (e.g. purchase_receipt). */
   refType?: string;
+  /** Several posting flows at once (a batch and its revert). */
+  refTypes?: string[];
+  /** Only rows stamped with one refId (e.g. one receipt or one batch). */
+  refId?: string;
+  /** Several refIds at once - one query for a page of batches' movements. */
+  refIdIn?: string[];
+  /** occurredAt >= from (inclusive), for the Ledger tab date filter. */
+  from?: Date;
+  /** occurredAt <= to (inclusive, end of day when given a date). */
+  to?: Date;
   take?: number;
   skip?: number;
 };
 
+function whereFor(filters: MovementFilters) {
+  return {
+    ...(filters.stockItemId ? { stockItemId: filters.stockItemId } : {}),
+    ...(filters.warehouseId ? { warehouseId: filters.warehouseId } : {}),
+    ...(filters.kind ? { kind: filters.kind } : {}),
+    ...(filters.kinds ? { kind: { in: filters.kinds } } : {}),
+    ...(filters.refType ? { refType: filters.refType } : {}),
+    ...(filters.refTypes ? { refType: { in: filters.refTypes } } : {}),
+    ...(filters.refId ? { refId: filters.refId } : {}),
+    ...(filters.refIdIn ? { refId: { in: filters.refIdIn } } : {}),
+    ...(filters.from || filters.to
+      ? {
+          occurredAt: {
+            ...(filters.from ? { gte: filters.from } : {}),
+            ...(filters.to ? { lte: filters.to } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
 export async function listMovements(filters: MovementFilters = {}) {
   return prisma.stockMovement.findMany({
-    where: {
-      ...(filters.stockItemId ? { stockItemId: filters.stockItemId } : {}),
-      ...(filters.warehouseId ? { warehouseId: filters.warehouseId } : {}),
-      ...(filters.kind ? { kind: filters.kind } : {}),
-      ...(filters.kinds ? { kind: { in: filters.kinds } } : {}),
-      ...(filters.refType ? { refType: filters.refType } : {}),
-    },
+    where: whereFor(filters),
     orderBy: { occurredAt: "desc" },
     take: filters.take ?? 100,
     skip: filters.skip ?? 0,
@@ -379,15 +412,7 @@ export async function listMovements(filters: MovementFilters = {}) {
 
 /** Row count matching listMovements' filters (pagination for the ledgers). */
 export async function countMovements(filters: MovementFilters = {}): Promise<number> {
-  return prisma.stockMovement.count({
-    where: {
-      ...(filters.stockItemId ? { stockItemId: filters.stockItemId } : {}),
-      ...(filters.warehouseId ? { warehouseId: filters.warehouseId } : {}),
-      ...(filters.kind ? { kind: filters.kind } : {}),
-      ...(filters.kinds ? { kind: { in: filters.kinds } } : {}),
-      ...(filters.refType ? { refType: filters.refType } : {}),
-    },
-  });
+  return prisma.stockMovement.count({ where: whereFor(filters) });
 }
 
 export type BalanceRow = {

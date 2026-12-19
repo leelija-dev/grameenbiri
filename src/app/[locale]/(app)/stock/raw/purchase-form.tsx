@@ -1,6 +1,7 @@
 "use client";
 
 import { Button, Input, Label } from "@/components";
+import { parseNum } from "@/lib/format";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
@@ -10,7 +11,7 @@ type ItemOpt = { id: string; code: string; nameEn: string; uomId: string };
 type WhOpt = { id: string; code: string };
 type UomOpt = { id: string; code: string };
 
-type Line = { key: number; stockItemId: string; warehouseId: string; uomId: string; qty: string };
+type Line = { key: number; stockItemId: string; warehouseId: string; uomId: string; qty: string; amount: string };
 
 /**
  * Purchase receipt form (Stock → Raw Material). One row = one `purchase`
@@ -36,10 +37,15 @@ export function PurchaseForm({
       warehouseId: warehouses[0]?.id ?? "",
       uomId: items[0]?.uomId ?? "",
       qty: "",
+      amount: "",
     },
   ]);
   const [nextKey, setNextKey] = useState(2);
   const [fileName, setFileName] = useState("");
+  // Header total follows the sum of the line amounts until the user types
+  // their own (then their value wins - an override like a bill's grand total).
+  const [totalTouched, setTotalTouched] = useState(false);
+  const [manualTotal, setManualTotal] = useState("");
 
   const patch = (i: number, p: Partial<Line>) =>
     setRows((prev) => prev.map((r, idx) => (idx === i ? { ...r, ...p } : r)));
@@ -48,10 +54,18 @@ export function PurchaseForm({
 
   const ready = rows.length > 0 && rows.every((r) => r.stockItemId && r.warehouseId && r.qty !== "");
 
+  const computedTotal = rows.reduce((sum, r) => {
+    const v = parseNum(r.amount);
+    return sum + (Number.isFinite(v) && v > 0 ? v : 0);
+  }, 0);
+  const totalValue = totalTouched ? manualTotal : computedTotal > 0 ? String(computedTotal) : "";
+
   return (
+    // No card styling: the Purchase panel puts this form in a Dialog, whose
+    // popup already provides the surface (same as create-recipe-dialog).
     <form
       action={createPurchaseAction}
-      className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-5"
+      className="flex flex-col gap-4"
     >
       <div className="grid gap-4 sm:grid-cols-3">
         <div className="flex flex-col gap-1.5">
@@ -64,7 +78,18 @@ export function PurchaseForm({
         </div>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="pr-amount">{t("fieldTotalAmount")}</Label>
-          <Input id="pr-amount" name="totalAmount" type="text" inputMode="decimal" placeholder="0" />
+          <Input
+            id="pr-amount"
+            name="totalAmount"
+            type="text"
+            inputMode="decimal"
+            placeholder="0"
+            value={totalValue}
+            onChange={(e) => {
+              setTotalTouched(true);
+              setManualTotal(e.target.value);
+            }}
+          />
         </div>
       </div>
 
@@ -73,7 +98,7 @@ export function PurchaseForm({
         {/* The action reads rows by index, so the count travels with them. */}
         <input type="hidden" name="line_count" value={rows.length} />
         {rows.map((row, i) => (
-          <div key={row.key} className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_6rem_7rem_auto]">
+          <div key={row.key} className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_6rem_7rem_6rem_auto]">
             <select
               name={`line_item_${i}`}
               value={row.stockItemId}
@@ -125,6 +150,18 @@ export function PurchaseForm({
               aria-label={t("colQty")}
               className="h-10"
             />
+            <Input
+              name={`line_amount_${i}`}
+              type="text"
+              inputMode="decimal"
+              step="any"
+              min={0}
+              value={row.amount}
+              onChange={(e) => patch(i, { amount: e.target.value })}
+              placeholder="0"
+              aria-label={t("fieldLineAmount")}
+              className="h-10"
+            />
             <Button
               type="button"
               variant="ghost"
@@ -150,6 +187,7 @@ export function PurchaseForm({
                 warehouseId: warehouses[0]?.id ?? "",
                 uomId: items[0]?.uomId ?? "",
                 qty: "",
+                amount: "",
               },
             ]);
             setNextKey((k) => k + 1);

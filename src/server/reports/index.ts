@@ -2,7 +2,6 @@ import { prisma } from "@/lib/db";
 import { listBalances } from "@/server/stock/movements";
 import { listBatches } from "@/server/stock/recipes";
 import { computeSettlement } from "@/server/agents/settlement";
-import { listDispatches } from "@/server/agents/dispatches";
 import { agentSheetsToSheet, buildAgentReport } from "./agent-sheets";
 
 /**
@@ -184,7 +183,6 @@ async function scrapAnalysis(params: ReportParams): Promise<ReportSheet> {
 
 async function agentStatement(params: ReportParams): Promise<ReportSheet> {
   const settlement = await computeSettlement(params.agentId ?? "", params.weekStart ?? "");
-  const dispatches = await listDispatches(params.agentId, 100);
   const agent = await prisma.agent.findUniqueOrThrow({
     where: { id: params.agentId ?? "" },
     select: { name: true, code: true },
@@ -205,19 +203,6 @@ async function agentStatement(params: ReportParams): Promise<ReportSheet> {
           m.rate,
           m.provided > 0 ? m.expected : "",
         ]),
-      },
-      {
-        heading: "Dispatches",
-        columns: ["Date", "Status", "Item", "Sent", "Returned"],
-        rows: dispatches.flatMap((d) =>
-          d.items.map((i) => [
-            iso(d.dispatchedAt),
-            d.status,
-            i.stockItem.code,
-            Number(i.qtySent),
-            Number(i.qtyReturned),
-          ]),
-        ),
       },
     ],
     totals: [
@@ -284,8 +269,8 @@ async function paymentLedger(params: ReportParams): Promise<ReportSheet> {
         columns: ["Date", "Party type", "Party", "Kind", "Amount", "Method", "By", "Note"],
         rows: payments.map((p) => [
           iso(p.paidOn),
-          p.partyType,
-          p.partyId,
+          p.partyType ?? "misc",
+          p.payee ?? p.partyId ?? "",
           p.kind,
           Number(p.amount),
           p.method,

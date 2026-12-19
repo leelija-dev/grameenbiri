@@ -131,7 +131,9 @@ export function MovementForm({
             : t("errEmpty");
 
   return (
-    <form action={action} className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-5">
+    // No card styling: the hosting panel puts this form in a Dialog, whose
+    // popup already provides the surface (same as create-recipe-dialog).
+    <form action={action} className="flex flex-col gap-4">
       <div className="grid gap-4 sm:grid-cols-3">
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="mv-kind">{t("fieldKindMove")}</Label>

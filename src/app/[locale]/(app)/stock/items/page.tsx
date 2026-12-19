@@ -34,7 +34,7 @@ export default async function ItemsPage({
     ? await hasPermission(session.user.id, "data.correct")
     : false;
 
-  const [items, uoms, itemCount, warehouses] = await Promise.all([
+  const [items, uoms, itemCount, warehouses, recipes] = await Promise.all([
     prisma.stockItem.findMany({
       where: { deletedAt: null },
       orderBy: { code: "asc" },
@@ -42,6 +42,7 @@ export default async function ItemsPage({
       take: PAGE_SIZE,
       include: {
         uom: { select: { id: true, code: true } },
+        recipe: { select: { code: true, version: true } },
         rates: { orderBy: { effectiveFrom: "desc" }, take: 1 },
         balances: { select: { warehouseId: true, quantity: true } },
       },
@@ -54,6 +55,13 @@ export default async function ItemsPage({
       where: { isActive: true },
       orderBy: { code: "asc" },
       select: { id: true, code: true },
+    }),
+    // Recipes a blend item may name: draft/active only (archived are retired
+    // definitions). Same list feeds every dialog on this page.
+    prisma.recipe.findMany({
+      where: { deletedAt: null, status: { in: ["draft", "active"] } },
+      orderBy: [{ code: "asc" }, { version: "desc" }],
+      select: { id: true, code: true, version: true, nameEn: true },
     }),
   ]);
   const activeWarehouseIds = new Set(warehouses.map((w) => w.id));
@@ -77,7 +85,9 @@ export default async function ItemsPage({
       ? t("errDup")
       : err === "rate"
         ? t("errRate")
-        : err === "stockqty"
+        : err === "recipe"
+          ? t("errRecipe")
+          : err === "stockqty"
           ? t("errBadQty")
           : err === "stockins"
             ? t("errInsufficient")
@@ -113,7 +123,7 @@ export default async function ItemsPage({
           <h1 className="text-2xl font-semibold tracking-tight">{t("itemsTitle")}</h1>
           <p className="text-sm text-muted-foreground">{t("itemsSubtitle")}</p>
         </div>
-        {canManage ? <ItemDialog uoms={uoms} /> : null}
+        {canManage ? <ItemDialog uoms={uoms} recipes={recipes} /> : null}
       </div>
 
       {msgText ? (
@@ -152,6 +162,19 @@ export default async function ItemsPage({
                 <td className="px-4 py-2.5 font-mono text-xs">{item.uom.code}</td>
                 <td className="px-4 py-2.5">
                   <Badge variant="outline">{kindLabel(item.kind)}</Badge>
+                  {item.kind === "blend" ? (
+                    <div
+                      className={
+                        item.recipe
+                          ? "mt-1 font-mono text-xs text-muted-foreground"
+                          : "mt-1 text-xs text-destructive"
+                      }
+                    >
+                      {item.recipe
+                        ? `${item.recipe.code} v${item.recipe.version}`
+                        : t("recipeMissing")}
+                    </div>
+                  ) : null}
                   {!item.isActive ? (
                     <Badge variant="destructive" className="ml-1.5">
                       {t("kindFinished")}
@@ -193,6 +216,7 @@ export default async function ItemsPage({
                   {canManage ? (
                     <ItemDialog
                       uoms={uoms}
+                      recipes={recipes}
                       item={{
                         id: item.id,
                         code: item.code,
@@ -200,6 +224,7 @@ export default async function ItemsPage({
                         nameEn: item.nameEn,
                         uomId: item.uomId,
                         kind: item.kind,
+                        recipeId: item.recipeId,
                         reorderLevel: item.reorderLevel === null ? null : Number(item.reorderLevel),
                         consumptionPerPic:
                           item.consumptionPerPic === null ? null : Number(item.consumptionPerPic),
@@ -236,6 +261,13 @@ export default async function ItemsPage({
               badge={
                 <>
                   <Badge variant="outline">{kindLabel(item.kind)}</Badge>
+                  {item.kind === "blend" ? (
+                    <span className="w-full text-xs font-normal text-muted-foreground">
+                      {item.recipe
+                        ? `${item.recipe.code} v${item.recipe.version}`
+                        : t("recipeMissing")}
+                    </span>
+                  ) : null}
                   {!item.isActive ? (
                     <Badge variant="destructive">{t("kindFinished")}</Badge>
                   ) : null}
@@ -286,6 +318,7 @@ export default async function ItemsPage({
                     {canManage ? (
                       <ItemDialog
                         uoms={uoms}
+                        recipes={recipes}
                         item={{
                           id: item.id,
                           code: item.code,
@@ -293,6 +326,7 @@ export default async function ItemsPage({
                           nameEn: item.nameEn,
                           uomId: item.uomId,
                           kind: item.kind,
+                          recipeId: item.recipeId,
                           reorderLevel:
                             item.reorderLevel === null ? null : Number(item.reorderLevel),
                           consumptionPerPic:

@@ -14,7 +14,6 @@ import {
   SettlementError,
   type SettlementResult,
 } from "@/server/agents/settlement";
-import { listDispatches } from "@/server/agents/dispatches";
 import { getRecordDetail, listWeeksForAgent } from "@/server/registers/records";
 
 import { openWeekAction } from "../actions";
@@ -22,10 +21,9 @@ import { AgentDialog } from "../agent-dialog";
 import { AddMovementForm } from "@/components/agent-week/add-movement-form";
 import { AddPaymentForm } from "@/components/agent-week/add-payment-form";
 import { DailyEntriesForm } from "@/components/agent-week/daily-entries-form";
+import { MovementRow } from "@/components/agent-week/movement-row";
 import { RecordActions } from "@/components/agent-week/record-actions";
 
-import { DispatchForm } from "./dispatch-form";
-import { ReturnForm } from "./return-form";
 import { SettleButton } from "./settle-button";
 
 export const metadata = { robots: { index: false, follow: false } };
@@ -44,11 +42,11 @@ export const metadata = { robots: { index: false, follow: false } };
 
 type Ns = "agents" | "registers";
 const MSG: Record<string, { ns: Ns; key: string }> = {
-  dispatch: { ns: "agents", key: "dispatchCreated" },
-  return: { ns: "agents", key: "materialReturned" },
   settled: { ns: "agents", key: "settled" },
   entries: { ns: "registers", key: "entriesSaved" },
   movement: { ns: "registers", key: "movementAdded" },
+  movement_updated: { ns: "registers", key: "movementUpdated" },
+  movement_deleted: { ns: "registers", key: "movementDeleted" },
   payment: { ns: "registers", key: "paymentAdded" },
   final: { ns: "registers", key: "recordFinalized" },
   closed: { ns: "registers", key: "recordClosed" },
@@ -57,8 +55,6 @@ const MSG: Record<string, { ns: Ns; key: string }> = {
   agent_updated: { ns: "agents", key: "agentUpdated" },
 };
 const ERR: Record<string, { ns: Ns; key: string }> = {
-  errAlreadyReturned: { ns: "agents", key: "errAlreadyReturned" },
-  errDispatchQty: { ns: "agents", key: "errDispatchQty" },
   errNotClosed: { ns: "agents", key: "errNotClosed" },
   errEarlierOpen: { ns: "agents", key: "errEarlierOpen" },
   errSettleExists: { ns: "agents", key: "errSettleExists" },
@@ -68,6 +64,7 @@ const ERR: Record<string, { ns: Ns; key: string }> = {
   no_entries: { ns: "registers", key: "errNoEntries" },
   bad_date: { ns: "registers", key: "errDate" },
   bad_qty: { ns: "registers", key: "errQty" },
+  insufficient: { ns: "registers", key: "errInsufficient" },
   forbidden: { ns: "registers", key: "errForbidden" },
   not_found: { ns: "registers", key: "errNotFound" },
   record_exists: { ns: "registers", key: "errRecordExists" },
@@ -109,15 +106,12 @@ export default async function AgentDetailPage({
   const { id } = await params;
   const sp = await searchParams;
   const { week, msg, err } = sp;
-  // Dispatches and settlements are two independent lists on one page, so they
-  // get two keys: `page` and `spage`.
-  const page = pageNum(sp);
+  // Settlements are the only paginated list left on this page (`spage`).
   const spage = pageNum(sp, "spage");
   const session = await auth();
   const userId = session?.user?.id ?? "";
-  const [canDispatch, canSettle, canEntry, canClose, canCorrect, canViewWeek, canManage] =
+  const [canSettle, canEntry, canClose, canCorrect, canViewWeek, canManage] =
     await Promise.all([
-      hasPermission(userId, "agent.dispatch_write"),
       hasPermission(userId, "agent.settlement_write"),
       hasPermission(userId, "register.entry"),
       hasPermission(userId, "register.close"),
@@ -150,7 +144,7 @@ export default async function AgentDetailPage({
   const detail =
     activeCell?.recordId && canViewWeek ? await getRecordDetail(activeCell.recordId) : null;
 
-  const [items, warehouses, dispatches, settlements, dispatchCount, settlementCount] =
+  const [items, warehouses, biriItems, settlements, settlementCount] =
     await Promise.all([
       detail
         ? prisma.stockItem.findMany({
@@ -164,9 +158,13 @@ export default async function AgentDetailPage({
         orderBy: { code: "asc" },
         select: { id: true, code: true },
       }),
-      listDispatches(id, PAGE_SIZE, skipFor(page)),
+      // Where daily-entry output lands: the finished biri items only.
+      prisma.stockItem.findMany({
+        where: { deletedAt: null, isActive: true, kind: "finished" },
+        orderBy: { code: "asc" },
+        select: { id: true, code: true },
+      }),
       listSettlements(id, PAGE_SIZE, skipFor(spage)),
-      prisma.agentDispatch.count({ where: { agentId: id } }),
       prisma.agentSettlement.count({ where: { agentId: id } }),
     ]);
 
@@ -350,6 +348,8 @@ export default async function AgentDetailPage({
                 };
               })}
               canEdit={detail!.canEdit && canEntry}
+              warehouses={warehouses}
+              biriItems={biriItems}
               labels={{
                 date: tr("colDate"),
                 net: tr("colNet"),
@@ -357,11 +357,14 @@ export default async function AgentDetailPage({
                 total: tr("colTotal"),
                 note: tr("fieldNote"),
                 save: tr("saveEntries"),
+                warehouse: tr("fieldWarehouse2"),
+                biriItem: tr("biriItem"),
+                noBiriItem: tr("noBiriItem"),
               }}
             />
           </section>
 
-          {/* Materials (আমাক / পাওয়া / রিটার্ন) */}
+          {/* Movements: giving material to the agent (posts real stock) */}
           <section className="rounded-2xl border border-border bg-card">
             <div className="border-b border-border px-5 py-4">
               <h2 className="font-semibold">{tr("movementsSec")}</h2>
@@ -372,23 +375,28 @@ export default async function AgentDetailPage({
               ) : (
                 <ul className="mb-4 divide-y divide-border/50">
                   {detail!.movements.map((m) => (
-                    <li key={m.id} className="flex items-center justify-between gap-3 py-2 text-sm">
-                      <span>
-                        <Badge variant="secondary" className="mr-2">
-                          {tr((KIND_LABEL[m.kind] ?? "kindOpening") as "kindOpening")}
-                        </Badge>
-                        <span className="font-mono text-xs text-muted-foreground">
-                          {m.stockItem.code}
-                        </span>{" "}
-                        {m.stockItem.nameEn}
-                        {m.note ? (
-                          <span className="ml-2 text-xs text-muted-foreground">— {m.note}</span>
-                        ) : null}
-                      </span>
-                      <span className="font-mono">
-                        <Num value={m.quantity} />
-                      </span>
-                    </li>
+                    <MovementRow
+                      key={m.id}
+                      movement={{
+                        id: m.id,
+                        kind: m.kind,
+                        quantity: m.quantity,
+                        note: m.note,
+                        correctedAt: m.correctedAt ? m.correctedAt.toISOString() : null,
+                        stockItem: m.stockItem,
+                      }}
+                      agentId={id}
+                      returnTo={`/agents/${id}?week=${activeWeek ?? ""}`}
+                      canEdit={detail!.canEdit && canEntry}
+                      kindLabel={tr((KIND_LABEL[m.kind] ?? "kindOpening") as "kindOpening")}
+                      correctedLabel={tr("corrected")}
+                      editLabel={tr("edit")}
+                      deleteLabel={tr("delete")}
+                      saveLabel={tr("save")}
+                      cancelLabel={tr("cancel")}
+                      qtyLabel={tr("colQty")}
+                      noteLabel={tr("fieldNote")}
+                    />
                   ))}
                 </ul>
               )}
@@ -397,18 +405,13 @@ export default async function AgentDetailPage({
                   recordId={record!.id}
                   returnTo={`/agents/${id}?week=${activeWeek ?? ""}`}
                   items={items}
+                  warehouses={warehouses}
                   labels={{
-                    kind: tr("movementKindLabel"),
                     item: tr("materialStock"),
                     qty: tr("colQty"),
+                    warehouse: tr("fieldWarehouse2"),
                     note: tr("fieldNote"),
                     add: tr("addMovement"),
-                    kinds: {
-                      opening: tr("kindOpening"),
-                      given: tr("kindGiven"),
-                      received: tr("kindReceived"),
-                      returned: tr("kindReturned"),
-                    },
                   }}
                 />
               ) : null}
@@ -554,84 +557,6 @@ export default async function AgentDetailPage({
           ) : null}
         </>
       )}
-
-      {/* ---- Dispatch -------------------------------------------------- */}
-      <section className="rounded-2xl border border-border bg-card p-5">
-        <h2 className="mb-3 font-semibold">{t("dispatchesTitle")}</h2>
-        {canDispatch ? (
-          <div className="mb-4">
-            <DispatchForm
-              agentId={id}
-              warehouses={warehouses}
-              items={items}
-              labels={{
-                item: t("fieldDispatchItem"),
-                qty: t("fieldDispatchQty"),
-                warehouse: t("fieldWarehouse2"),
-                add: t("newDispatch"),
-                note: t("note"),
-              }}
-            />
-          </div>
-        ) : null}
-
-        {dispatches.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{t("noDispatches")}</p>
-        ) : (
-          <ul className="flex flex-col gap-4">
-            {dispatches.map((d) => (
-              <li key={d.id} className="rounded-xl border border-border bg-background p-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm text-muted-foreground">
-                    {d.dispatchedAt.toISOString().slice(0, 10)}
-                  </span>
-                  <Badge
-                    variant={d.status === "closed" ? "outline" : d.status === "partial" ? "default" : "secondary"}
-                  >
-                    {d.status === "closed"
-                      ? t("statusClosed")
-                      : d.status === "partial"
-                        ? t("statusPartial")
-                        : t("statusOpen")}
-                  </Badge>
-                </div>
-                <ul className="mt-2 flex flex-col gap-2">
-                  {d.items.map((it) => {
-                    const sent = Number(it.qtySent);
-                    const back = Number(it.qtyReturned);
-                    const remaining = sent - back;
-                    return (
-                      <li key={it.id} className="flex flex-wrap items-center justify-between gap-3 text-sm">
-                        <span>
-                          <span className="font-mono text-xs text-muted-foreground">
-                            {it.stockItem.code}
-                          </span>{" "}
-                          <span className="font-mono">
-                            <Num value={back} />/<Num value={sent} /> {it.stockItem.uom.code}
-                          </span>
-                        </span>
-                        {remaining > 1e-9 && canDispatch ? (
-                          <ReturnForm
-                            dispatchId={d.id}
-                            agentId={id}
-                            stockItemId={it.stockItemId}
-                            max={remaining}
-                            uomCode={it.stockItem.uom.code}
-                            label={t("recordReturn")}
-                            qtyLabel={t("returnQty")}
-                          />
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        <Pagination page={page} total={dispatchCount} pageSize={PAGE_SIZE} params={sp} />
-      </section>
 
       {/* ---- Settlement ------------------------------------------------ */}
       <section className="rounded-2xl border border-primary/40 bg-card p-5">

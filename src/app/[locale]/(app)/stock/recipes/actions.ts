@@ -8,7 +8,7 @@ import type { RecipeStatus } from "@/generated/prisma/client";
 import { auth } from "@/lib/auth";
 import { requirePermission } from "@/lib/permissions";
 import { localizeHref } from "@/i18n/routing";
-import { createRecipe, RecipeError, runBatch, setRecipeStatus } from "@/server/stock/recipes";
+import { createRecipe, RecipeError, setRecipeStatus } from "@/server/stock/recipes";
 
 function back(locale: string, params: Record<string, string>): string {
   const qs = new URLSearchParams(params).toString();
@@ -20,9 +20,6 @@ function mapErr(e: unknown): string {
     if (e.code === "bad_ratio_sum") return "ratio";
     if (e.code === "no_items") return "items";
     if (e.code === "duplicate") return "dup";
-    if (e.code === "insufficient") return "insufficient";
-    if (e.code === "not_active") return "not_active";
-    if (e.code === "bad_output") return "output";
     return "item";
   }
   throw e;
@@ -78,33 +75,4 @@ export async function setRecipeStatusAction(formData: FormData): Promise<void> {
     redirect(back(locale, { err: mapErr(e) }));
   }
   redirect(back(locale, { msg: "status" }));
-}
-
-export async function runBatchAction(formData: FormData): Promise<void> {
-  const session = await auth();
-  if (!session?.user?.id) redirect("/login");
-  await requirePermission(session.user.id, "production.batch_write");
-  const locale = await getLocale();
-
-  const recipeId = String(formData.get("recipeId") ?? "");
-  const warehouseId = String(formData.get("warehouseId") ?? "");
-  const outputQty = parseNum(String(formData.get("outputQty")));
-  const lossQty = parseNum(String(formData.get("lossQty") || "0"));
-  const note = String(formData.get("note") ?? "").trim() || null;
-
-  if (!recipeId || !warehouseId) redirect(back(locale, { err: "item" }));
-
-  try {
-    const result = await runBatch({
-      recipeId,
-      warehouseId,
-      outputQty,
-      lossQty,
-      note,
-      actorId: session.user.id,
-    });
-    redirect(back(locale, { msg: `batch:${result.batchNo}` }));
-  } catch (e) {
-    redirect(back(locale, { err: mapErr(e) }));
-  }
 }

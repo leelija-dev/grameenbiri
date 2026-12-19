@@ -228,6 +228,124 @@ describe("countActiveItems", () => {
   });
 });
 
+describe("blend recipe requirement", () => {
+  const RCP_PREFIX = "SVC-IT-RCP-";
+  let rcpSeq = 0;
+
+  /** Direct recipe row: the recipe SERVICE has its own suite; this only
+   *  needs a real id + status for the item side of the contract. */
+  async function makeRecipe(status: "draft" | "active" | "archived" = "draft") {
+    return prisma.recipe.create({
+      data: {
+        code: `${RCP_PREFIX}${++rcpSeq}`,
+        nameBn: "পরীক্ষামূলক রেসিপি",
+        nameEn: "Test Blend Recipe",
+        status,
+        outputStockItemId: FIX.itemId2,
+      },
+    });
+  }
+
+  // Outer beforeEach has already removed this suite's items; recipes go next
+  // (deleting a recipe would SetNull an item, and the items are gone anyway).
+  beforeEach(async () => {
+    await prisma.recipe.deleteMany({ where: { code: { startsWith: RCP_PREFIX } } });
+  });
+
+  it("rejects creating a blend item with no recipe", async () => {
+    await expect(createItem(item({ kind: "blend" }))).rejects.toMatchObject({
+      code: "bad_recipe",
+    });
+    // Rejected BEFORE the transaction: nothing half-written to clean up.
+    expect(await prisma.stockItem.count({ where: { code: { startsWith: PREFIX } } })).toBe(0);
+  });
+
+  it("rejects an unknown or archived recipe", async () => {
+    await expect(
+      createItem(item({ kind: "blend", recipeId: "no-such-recipe" })),
+    ).rejects.toMatchObject({ code: "bad_recipe" });
+
+    const archived = await makeRecipe("archived");
+    await expect(
+      createItem(item({ kind: "blend", recipeId: archived.id })),
+    ).rejects.toMatchObject({ code: "bad_recipe" });
+  });
+
+  it("accepts a draft or active recipe and stores it", async () => {
+    const draft = await makeRecipe("draft");
+    const created = await createItem(item({ kind: "blend", recipeId: draft.id }));
+    expect(created.recipeId).toBe(draft.id);
+
+    const active = await makeRecipe("active");
+    const second = await createItem(item({ kind: "blend", recipeId: active.id }));
+    expect(second.recipeId).toBe(active.id);
+  });
+
+  it("stores no recipe for a non-blend kind, whatever was submitted", async () => {
+    const recipe = await makeRecipe();
+    const created = await createItem(item({ kind: "raw", recipeId: recipe.id }));
+    expect(created.recipeId).toBeNull();
+  });
+
+  it("carries the recipe on the create audit row", async () => {
+    const recipe = await makeRecipe();
+    const created = await createItem(item({ kind: "blend", recipeId: recipe.id }));
+
+    const audit = await prisma.auditLog.findFirst({
+      where: { action: "stock_item_created", entityId: created.id },
+    });
+    expect((audit?.after as { recipeId?: string }).recipeId).toBe(recipe.id);
+  });
+
+  it("refuses to clear the recipe off a blend item", async () => {
+    const recipe = await makeRecipe();
+    const created = await createItem(item({ kind: "blend", recipeId: recipe.id }));
+
+    await expect(updateItem({ id: created.id, recipeId: null })).rejects.toMatchObject({
+      code: "bad_recipe",
+    });
+    const after = await prisma.stockItem.findFirstOrThrow({ where: { id: created.id } });
+    expect(after.recipeId).toBe(recipe.id);
+  });
+
+  it("moves a blend item to a new recipe and logs the change", async () => {
+    const first = await makeRecipe();
+    const second = await makeRecipe();
+    const created = await createItem(item({ kind: "blend", recipeId: first.id }));
+
+    await updateItem({ id: created.id, recipeId: second.id, actorId: FIX.userId });
+
+    const after = await prisma.stockItem.findFirstOrThrow({ where: { id: created.id } });
+    expect(after.recipeId).toBe(second.id);
+
+    const history = await prisma.auditLog.findMany({
+      where: { action: "stock_item_recipe_changed", entityId: created.id },
+    });
+    expect(history).toHaveLength(1);
+    const before = history[0].before as { recipeCode?: string | null } | null;
+    const changed = history[0].after as { recipeCode?: string | null } | null;
+    // Both sides carry the recipe CODE, not just the id: the old blend
+    // definition stays readable even if that recipe is later deleted.
+    expect(before?.recipeCode).toBe(first.code);
+    expect(changed?.recipeCode).toBe(second.code);
+  });
+
+  it("leaves the recipe untouched when the update does not submit one", async () => {
+    const recipe = await makeRecipe();
+    const created = await createItem(item({ kind: "blend", recipeId: recipe.id }));
+
+    await updateItem({ id: created.id, nameEn: "Renamed", actorId: FIX.userId });
+
+    const after = await prisma.stockItem.findFirstOrThrow({ where: { id: created.id } });
+    expect(after.recipeId).toBe(recipe.id);
+    expect(
+      await prisma.auditLog.count({
+        where: { action: "stock_item_recipe_changed", entityId: created.id },
+      }),
+    ).toBe(0);
+  });
+});
+
 /**
  * The dashboard's "Items at/below reorder level" KPI. The point of these
  * cases is the one a JOIN gets wrong: an item that has never had a balance

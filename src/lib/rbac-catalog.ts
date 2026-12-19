@@ -38,7 +38,6 @@ export const PERMISSIONS: PermissionDef[] = [
 
   { code: "agent.read", nameEn: "View agents", nameBn: "এজেন্ট দেখুন" },
   { code: "agent.manage", nameEn: "Manage agents", nameBn: "এজেন্ট ব্যবস্থাপনা" },
-  { code: "agent.dispatch_write", nameEn: "Dispatch/return agent stock", nameBn: "এজেন্ট স্টক পাঠান/ফেরান" },
   { code: "agent.settlement_write", nameEn: "Record agent settlements", nameBn: "এজেন্ট হিসাব লিখুন" },
 
   { code: "packaging.read", nameEn: "View packaging", nameBn: "প্যাকেজিং দেখুন" },
@@ -73,7 +72,6 @@ export const ROLE_MATRIX: Record<string, string[]> = {
     "recipe.read",
     "agent.read",
     "agent.manage",
-    "agent.dispatch_write",
     "agent.settlement_write",
     "packaging.read",
     "payment.read",

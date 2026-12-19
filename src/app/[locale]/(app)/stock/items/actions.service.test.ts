@@ -23,6 +23,7 @@ beforeAll(seedFixtures);
 beforeEach(async () => {
   resetActionContext();
   await prisma.stockItem.deleteMany({ where: { code: { startsWith: PREFIX } } });
+  await prisma.recipe.deleteMany({ where: { code: { startsWith: PREFIX } } });
 });
 
 // Teardown matters here: without it the LAST test's item survives into later
@@ -30,6 +31,7 @@ beforeEach(async () => {
 // it up - which turned a 1-material assertion in the settlement suite into 2.
 afterAll(async () => {
   await prisma.stockItem.deleteMany({ where: { code: { startsWith: PREFIX } } });
+  await prisma.recipe.deleteMany({ where: { code: { startsWith: PREFIX } } });
 });
 
 const base = {
@@ -117,6 +119,35 @@ describe("createItemAction", () => {
     expect(item.consumptionPerPic).toBeNull();
     expect(await prisma.stockItemRate.count({ where: { stockItemId: item.id } })).toBe(0);
   });
+
+  // The dialog only reveals the recipe select for kind = blend, so the empty
+  // form arriving here is exactly "user picked blend and submitted nothing".
+  it("rejects a blend item with no recipe with err=recipe", async () => {
+    await createItemAction(form({ ...base, kind: "blend" })).catch(() => undefined);
+
+    expect(lastRedirect()).toBe("/stock/items?err=recipe");
+    expect(await prisma.stockItem.count({ where: { code: { startsWith: PREFIX } } })).toBe(0);
+  });
+
+  it("creates a blend item once a recipe is chosen", async () => {
+    const recipe = await prisma.recipe.create({
+      data: {
+        code: `${PREFIX}RCP`,
+        nameBn: "রেসিপি",
+        nameEn: "Act Recipe",
+        outputStockItemId: FIX.itemId2,
+      },
+    });
+
+    await createItemAction(form({ ...base, kind: "blend", recipeId: recipe.id })).catch(
+      () => undefined,
+    );
+
+    expect(lastRedirect()).toBe("/stock/items?msg=created");
+    const item = await prisma.stockItem.findFirstOrThrow({ where: { code: `${PREFIX}1` } });
+    expect(item.kind).toBe("blend");
+    expect(item.recipeId).toBe(recipe.id);
+  });
 });
 
 describe("updateItemAction", () => {
@@ -179,6 +210,31 @@ describe("updateItemAction", () => {
     expect(lastRedirect()).toBe("/stock/items?err=rate");
     const after = await prisma.stockItem.findFirstOrThrow({ where: { id: item.id } });
     expect(Number(after.consumptionPerPic)).toBe(0.44); // unchanged
+  });
+
+  it("rejects a blend update whose recipe was cleared with err=recipe", async () => {
+    const recipe = await prisma.recipe.create({
+      data: {
+        code: `${PREFIX}RCP`,
+        nameBn: "রেসিপি",
+        nameEn: "Act Recipe",
+        outputStockItemId: FIX.itemId2,
+      },
+    });
+    await createItemAction(form({ ...base, kind: "blend", recipeId: recipe.id })).catch(
+      () => undefined,
+    );
+    const item = await prisma.stockItem.findFirstOrThrow({ where: { code: `${PREFIX}1` } });
+
+    // Empty select value: the dialog renders the field, so an empty string -
+    // not an absent field - is what a cleared dropdown submits.
+    await updateItemAction(
+      form({ id: item.id, nameBn: base.nameBn, nameEn: base.nameEn, recipeId: "" }),
+    ).catch(() => undefined);
+
+    expect(lastRedirect()).toBe("/stock/items?err=recipe");
+    const after = await prisma.stockItem.findFirstOrThrow({ where: { id: item.id } });
+    expect(after.recipeId).toBe(recipe.id); // unchanged
   });
 });
 

@@ -9,7 +9,7 @@
  *   DUE                    = prevDue + Total Pay − হপ্তা      (cumulative, carries
  *                            across weeks; negative = unpaid to the agent)
  *   per material:
- *     provided             = opening + Σ received (পাওয়া)
+ *     provided             = opening + Σ given (দেওয়া; legacy `received` rows count too)
  *     খরচ (expense)       = (netTotal + scrapTotal) × item.consumption_per_pic
  *     জের (balance)        = provided − খরচ   → next week's opening
  */
@@ -24,7 +24,7 @@ export type MaterialInput = {
   stockItemId: string;
   /** Opening balance carried into this week (জের of previous week / manual). */
   opening: number;
-  /** Σ received (পাওয়া) movements this week. */
+  /** Σ given (দেওয়া) movements this week; `received` field name kept for legacy rows. */
   received: number;
   /** consumptionPerPic: amount needed for one biri. */
   rate: number;

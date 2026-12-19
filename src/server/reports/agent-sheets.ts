@@ -279,7 +279,7 @@ export async function buildAgentReport(params: {
     );
 
     // The footer: identical inputs to getRecordDetail (ALL entries, opening +
-    // received movements, ALL payments, DUE from the previous closing).
+    // given movements, ALL payments, DUE from the previous closing).
     const prevDue = await prevDueFor(record);
     const materialInputs: MaterialInput[] = materials.map((m) => {
       let opening = 0;
@@ -287,7 +287,8 @@ export async function buildAgentReport(params: {
       for (const mv of record.movements) {
         if (mv.stockItemId !== m.stockItemId) continue;
         if (mv.kind === "opening") opening += Number(mv.quantity);
-        else if (mv.kind === "received") received += Number(mv.quantity);
+        // given = the current kind; received = legacy rows before the rename.
+        else if (mv.kind === "given" || mv.kind === "received") received += Number(mv.quantity);
       }
       return { stockItemId: m.stockItemId, opening, received, rate: m.rate };
     });

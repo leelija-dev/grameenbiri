@@ -18,7 +18,10 @@ function back(locale: string, params: Record<string, string>): string {
 
 function mapErr(e: unknown): string {
   if (e instanceof ItemError) {
-    return e.code === "duplicate" ? "dup" : e.code === "bad_rate" ? "rate" : "code";
+    if (e.code === "duplicate") return "dup";
+    if (e.code === "bad_rate") return "rate";
+    if (e.code === "bad_recipe") return "recipe";
+    return "code";
   }
   throw e;
 }
@@ -34,6 +37,7 @@ export async function createItemAction(formData: FormData): Promise<void> {
   const nameEn = String(formData.get("nameEn") ?? "").trim();
   const uomId = String(formData.get("uomId") ?? "");
   const kind = String(formData.get("kind") ?? "raw") as StockItemKind;
+  const recipeId = String(formData.get("recipeId") ?? "").trim();
   const reorderRaw = String(formData.get("reorderLevel") ?? "").trim();
   const rateRaw = String(formData.get("consumptionPerPic") ?? "").trim();
 
@@ -46,6 +50,7 @@ export async function createItemAction(formData: FormData): Promise<void> {
       nameEn,
       uomId,
       kind,
+      recipeId: recipeId || null,
       reorderLevel: reorderRaw ? parseNum(reorderRaw) : null,
       consumptionPerPic: rateRaw ? parseNum(rateRaw) : null,
       actorId: session.user.id,
@@ -65,6 +70,7 @@ export async function updateItemAction(formData: FormData): Promise<void> {
   const id = String(formData.get("id") ?? "");
   const nameBn = String(formData.get("nameBn") ?? "").trim();
   const nameEn = String(formData.get("nameEn") ?? "").trim();
+  const recipeId = String(formData.get("recipeId") ?? "").trim();
   const reorderRaw = String(formData.get("reorderLevel") ?? "").trim();
   const rateRaw = String(formData.get("consumptionPerPic") ?? "").trim();
   const active = formData.get("isActive") === "1";
@@ -75,6 +81,10 @@ export async function updateItemAction(formData: FormData): Promise<void> {
       id,
       nameBn,
       nameEn,
+      // Always sent: the dialog renders the select for blends (possibly with
+      // an empty value, which the service rejects) and omits it otherwise -
+      // either way the service re-checks against the item's kind.
+      recipeId: recipeId || null,
       reorderLevel: reorderRaw ? parseNum(reorderRaw) : null,
       consumptionPerPic: rateRaw ? parseNum(rateRaw) : null,
       isActive: active,

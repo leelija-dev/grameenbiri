@@ -6,15 +6,24 @@ import {
   addRecordMovement,
   addRecordPayment,
   closeRecord,
+  deleteRecordMovement,
   getRecordDetail,
   listWeeksForAgent,
   openWeekForAgent,
   reopenRecord,
   saveDailyEntries,
   saveRecordFinal,
+  updateRecordMovement,
 } from "@/server/registers/records";
 
-import { FIX, cleanFixtures, resetRecords, seedFixtures } from "../../../test/service-fixtures";
+import {
+  FIX,
+  cleanFixtures,
+  resetBalances,
+  resetRecords,
+  seedFixtures,
+  setBalance,
+} from "../../../test/service-fixtures";
 
 /**
  * Service tests for weekly register records (PLAN §5.3 / M4) - the heart of
@@ -36,7 +45,12 @@ const W3 = "2026-12-14";
 const W0 = "2026-11-23";
 
 beforeAll(seedFixtures);
-beforeEach(resetRecords);
+beforeEach(async () => {
+  await resetRecords();
+  // Movements post real stock now: a balance left behind by one test would
+  // let the next one hand out material it never had.
+  await resetBalances();
+});
 afterAll(cleanFixtures);
 
 const day = (n: number) => `2026-12-0${n}`; // inside W1
@@ -246,7 +260,7 @@ describe("saveDailyEntries", () => {
 describe("addRecordMovement", () => {
   it.each([0, -5, Number.NaN])("rejects qty %s", async (qty) => {
     await expect(
-      addRecordMovement(FIX.recordId, { kind: "received", stockItemId: FIX.itemId, qty }, admin),
+      addRecordMovement(FIX.recordId, { kind: "given", stockItemId: FIX.itemId, qty }, admin),
     ).rejects.toMatchObject({ code: "bad_qty" });
   });
 
@@ -260,15 +274,66 @@ describe("addRecordMovement", () => {
     ).rejects.toMatchObject({ code: "bad_qty" });
   });
 
-  it("accepts each legal kind", async () => {
-    for (const kind of ["opening", "given", "received", "returned"]) {
-      const row = await addRecordMovement(
-        FIX.recordId,
-        { kind, stockItemId: FIX.itemId, qty: 10 },
-        admin,
-      );
-      expect(row.kind).toBe(kind);
+  // Only `given` is enterable by hand: opening arrives via carry-forward and
+  // return/receive are gone for raw material (client decision 2026-12-18).
+  it("accepts only kind=given", async () => {
+    await setBalance(1000);
+    const row = await addRecordMovement(
+      FIX.recordId,
+      { kind: "given", stockItemId: FIX.itemId, qty: 10 },
+      admin,
+    );
+    expect(row.kind).toBe("given");
+
+    for (const kind of ["opening", "received", "returned"]) {
+      await expect(
+        addRecordMovement(FIX.recordId, { kind, stockItemId: FIX.itemId, qty: 10 }, admin),
+      ).rejects.toMatchObject({ code: "bad_qty" });
     }
+  });
+
+  it("posts the matching to_agent outflow and drops the warehouse balance", async () => {
+    await setBalance(1000);
+    const row = await addRecordMovement(
+      FIX.recordId,
+      { kind: "given", stockItemId: FIX.itemId, qty: 250, warehouseId: FIX.warehouseId },
+      admin,
+    );
+
+    const bal = await prisma.stockBalance.findUniqueOrThrow({
+      where: {
+        stockItemId_warehouseId: { stockItemId: FIX.itemId, warehouseId: FIX.warehouseId },
+      },
+    });
+    expect(Number(bal.quantity)).toBe(750);
+
+    // Scoped by refId: stock_movements is append-only, so earlier tests'
+    // rows are still in the table.
+    const mv = await prisma.stockMovement.findFirstOrThrow({
+      where: { refType: "record_movement", refId: row.id },
+    });
+    expect(mv.kind).toBe("to_agent");
+    expect(Number(mv.quantity)).toBe(250);
+    expect(mv.warehouseId).toBe(FIX.warehouseId);
+  });
+
+  it("rolls the sheet row back when the warehouse holds too little", async () => {
+    await setBalance(10);
+    await expect(
+      addRecordMovement(
+        FIX.recordId,
+        { kind: "given", stockItemId: FIX.itemId, qty: 500, warehouseId: FIX.warehouseId },
+        admin,
+      ),
+    ).rejects.toMatchObject({ code: "insufficient" });
+
+    expect(await prisma.recordMovement.count({ where: { weeklyRecordId: FIX.recordId } })).toBe(0);
+    const bal = await prisma.stockBalance.findUniqueOrThrow({
+      where: {
+        stockItemId_warehouseId: { stockItemId: FIX.itemId, warehouseId: FIX.warehouseId },
+      },
+    });
+    expect(Number(bal.quantity)).toBe(10);
   });
 
   it("is blocked once the record is final", async () => {
@@ -277,10 +342,165 @@ describe("addRecordMovement", () => {
     await expect(
       addRecordMovement(
         FIX.recordId,
-        { kind: "received", stockItemId: FIX.itemId, qty: 10 },
+        { kind: "given", stockItemId: FIX.itemId, qty: 10 },
         admin,
       ),
     ).rejects.toMatchObject({ code: "final" });
+  });
+});
+
+describe("updateRecordMovement / deleteRecordMovement (corrections)", () => {
+  async function given(qty: number): Promise<{ id: string }> {
+    await setBalance(5000);
+    return addRecordMovement(
+      FIX.recordId,
+      { kind: "given", stockItemId: FIX.itemId, qty, warehouseId: FIX.warehouseId },
+      admin,
+    );
+  }
+
+  async function balance(): Promise<number> {
+    const row = await prisma.stockBalance.findUniqueOrThrow({
+      where: {
+        stockItemId_warehouseId: { stockItemId: FIX.itemId, warehouseId: FIX.warehouseId },
+      },
+    });
+    return Number(row.quantity);
+  }
+
+  it("raising a row posts the extra outflow and stamps correctedAt", async () => {
+    const row = await given(100); // 5000 -> 4900
+    expect(await balance()).toBe(4900);
+
+    await updateRecordMovement(row.id, { qty: 250, note: "more" }, admin);
+
+    expect(await balance()).toBe(4750);
+    const fresh = await prisma.recordMovement.findUniqueOrThrow({ where: { id: row.id } });
+    expect(Number(fresh.quantity)).toBe(250);
+    expect(fresh.note).toBe("more");
+    expect(fresh.correctedAt).not.toBeNull();
+
+    const correction = await prisma.stockMovement.findFirstOrThrow({
+      where: { refType: "record_movement_correction", refId: row.id },
+    });
+    expect(correction.kind).toBe("to_agent");
+    expect(Number(correction.quantity)).toBe(150);
+    expect(correction.note).toBe("correction");
+  });
+
+  it("lowering a row posts the compensating inflow", async () => {
+    const row = await given(100); // 5000 -> 4900
+    await updateRecordMovement(row.id, { qty: 40 }, admin);
+    expect(await balance()).toBe(4960); // 60 g came back
+  });
+
+  it("deleting a row reverses everything it moved out", async () => {
+    const row = await given(100);
+    await updateRecordMovement(row.id, { qty: 150 }, admin); // net 150 out
+    expect(await balance()).toBe(4850);
+
+    await deleteRecordMovement(row.id, admin);
+
+    expect(await balance()).toBe(5000);
+    expect(await prisma.recordMovement.findUnique({ where: { id: row.id } })).toBeNull();
+    expect(
+      await prisma.auditLog.findFirst({ where: { action: "record_movement_deleted" } }),
+    ).not.toBeNull();
+  });
+
+  it("rejects a non-positive corrected qty", async () => {
+    const row = await given(100);
+    await expect(
+      updateRecordMovement(row.id, { qty: 0 }, admin),
+    ).rejects.toMatchObject({ code: "bad_qty" });
+    expect(await balance()).toBe(4900); // untouched
+  });
+});
+
+describe("saveDailyEntries -> finished biri stock", () => {
+  const stock = { warehouseId: FIX.warehouseId, biriItemId: FIX.itemId2 };
+
+  async function posted(entryDate: string, cat: "net" | "scrap"): Promise<number> {
+    const entry = await prisma.registerDailyEntry.findUnique({
+      where: {
+        weeklyRecordId_entryDate: { weeklyRecordId: FIX.recordId, entryDate: new Date(entryDate) },
+      },
+    });
+    if (!entry) return 0; // cleared days have no entry left to sum against
+    const rows = await prisma.stockMovement.findMany({
+      where: { refType: `daily_entry:${cat}`, refId: entry.id },
+      select: { quantity: true },
+    });
+    return rows.reduce((a, r) => a + Number(r.quantity), 0);
+  }
+
+  it("posts net and scrap as two tagged inflows", async () => {
+    await setBalance(0, FIX.itemId2, FIX.warehouseId);
+    await saveDailyEntries(
+      FIX.recordId,
+      [{ dateIso: "2026-12-01", net: 1000, scrap: 100 }],
+      admin,
+      stock,
+    );
+
+    expect(await posted("2026-12-01", "net")).toBe(1000);
+    expect(await posted("2026-12-01", "scrap")).toBe(100);
+
+    const bal = await prisma.stockBalance.findUniqueOrThrow({
+      where: {
+        stockItemId_warehouseId: { stockItemId: FIX.itemId2, warehouseId: FIX.warehouseId },
+      },
+    });
+    expect(Number(bal.quantity)).toBe(1100);
+  });
+
+  it("re-saving posts only the delta, and a clear reverses it", async () => {
+    await setBalance(0, FIX.itemId2, FIX.warehouseId);
+    await saveDailyEntries(
+      FIX.recordId,
+      [{ dateIso: "2026-12-02", net: 500, scrap: 0 }],
+      admin,
+      stock,
+    );
+    // Edit up: only the +300 difference is posted.
+    await saveDailyEntries(
+      FIX.recordId,
+      [{ dateIso: "2026-12-02", net: 800, scrap: 0 }],
+      admin,
+      stock,
+    );
+    expect(await posted("2026-12-02", "net")).toBe(800);
+
+    // Clear the day (0/0, no note): everything it posted comes back.
+    await saveDailyEntries(
+      FIX.recordId,
+      [{ dateIso: "2026-12-02", net: 0, scrap: 0 }],
+      admin,
+      stock,
+    );
+    expect(await posted("2026-12-02", "net")).toBe(0);
+    expect(
+      await prisma.registerDailyEntry.findUnique({
+        where: {
+          weeklyRecordId_entryDate: {
+            weeklyRecordId: FIX.recordId,
+            entryDate: new Date("2026-12-02"),
+          },
+        },
+      }),
+    ).toBeNull();
+  });
+
+  it("saves the sheet only when no stock target is given", async () => {
+    await setBalance(0, FIX.itemId2, FIX.warehouseId);
+    await saveDailyEntries(FIX.recordId, [{ dateIso: "2026-12-03", net: 400, scrap: 50 }], admin);
+    expect(await posted("2026-12-03", "net")).toBe(0);
+    const bal = await prisma.stockBalance.findUniqueOrThrow({
+      where: {
+        stockItemId_warehouseId: { stockItemId: FIX.itemId2, warehouseId: FIX.warehouseId },
+      },
+    });
+    expect(Number(bal.quantity)).toBe(0);
   });
 });
 
@@ -352,9 +572,10 @@ describe("saveRecordFinal", () => {
 describe("getRecordDetail", () => {
   it("returns the sheet rows and a live footer", async () => {
     await seedEntries();
+    await setBalance(5000);
     await addRecordMovement(
       FIX.recordId,
-      { kind: "opening", stockItemId: FIX.itemId, qty: 2000, note: "carry" },
+      { kind: "given", stockItemId: FIX.itemId, qty: 2000, note: "carry" },
       admin,
     );
     await addRecordPayment(FIX.recordId, { kind: "advance", amount: 300 }, admin);

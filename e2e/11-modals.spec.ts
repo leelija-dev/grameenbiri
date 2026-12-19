@@ -80,17 +80,6 @@ const MODALS: Modal[] = [
     open: (p) => button(p, "রেসিপি তৈরি"),
   },
   {
-    name: "recipes/run-batch",
-    path: "/stock/recipes",
-    open: (p) => button(p, "ব্যাচ চালান"),
-    // Needs an active recipe (03-recipes creates one) and an output quantity
-    // before the required-vs-available table renders.
-    optional: true,
-    prepare: async (p) => {
-      await p.locator('input[name="outputQty"]:visible').fill("10");
-    },
-  },
-  {
     name: "items/create",
     path: "/stock/items",
     open: (p) => button(p, "আইটেম তৈরি"),
@@ -119,11 +108,37 @@ const MODALS: Modal[] = [
     open: (p) => button(p, "নতুন প্যাকেজিং এজেন্ট"),
   },
 
+  // --- raw material tabs (forms became dialogs 2026-12-18) -----------------
+  {
+    name: "raw/adjustment",
+    path: "/stock/raw?tab=adjustment",
+    open: (p) => button(p, "নতুন সংশোধন"),
+    // Needs an active item + warehouse (the E2E seed provides both).
+  },
+  {
+    name: "raw/purchase",
+    path: "/stock/raw?tab=purchase",
+    open: (p) => button(p, "নতুন ক্রয়"),
+  },
+  {
+    name: "raw/mix",
+    path: "/stock/raw?tab=blend",
+    open: (p) => button(p, "ব্যাচ চালান"),
+    // The mix form only renders for an ACTIVE recipe (03-recipes creates one);
+    // on a fresh DB there is none, so a missing trigger is not a bug.
+    optional: true,
+    // Fill an output quantity so the required-vs-available preview table is
+    // part of what gets measured (it moved here with run-batch).
+    prepare: async (p) => {
+      await p.locator('input[name="outputQty"]:visible').fill("10");
+    },
+  },
+
   // --- money ---------------------------------------------------------------
   {
     name: "payments/new",
     path: "/payments",
-    open: (p) => button(p, "পেমেন্ট লিখুন"),
+    open: (p) => button(p, "বিবিধ পেমেন্ট লিখুন"),
   },
   {
     name: "packaging/new",

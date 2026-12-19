@@ -16,39 +16,42 @@ import { useTranslations } from "next-intl";
 import { parseNum } from "@/lib/format";
 import { useMemo, useState } from "react";
 
-import { runBatchAction } from "./actions";
+import { runMixAction } from "./actions";
 
 type RawRow = { stockItemId: string; code: string; uomCode: string; ratio: number };
+type RecipeOpt = { id: string; code: string; raws: RawRow[] };
 type WarehouseOpt = { id: string; code: string };
 
 /**
- * Run-batch dialog (PLAN M4): user states output + loss, the dialog derives
- * input = output + loss and each raw requirement (ratio × input), showing
- * required-vs-available per raw. Server re-validates and runs the atomic
- * transaction on submit.
+ * "New mix" dialog (Blend tab): pick an active recipe, state output + loss;
+ * the dialog derives input = output + loss and each raw requirement
+ * (ratio × input), showing required-vs-available per raw and disabling the
+ * submit while stock is short. This is the old Recipes-menu RunBatchDialog,
+ * adapted to a recipe SELECT - run-batch moved here when the Recipes menu
+ * became recipe-templates-only (2026-12-18). The server re-validates and
+ * runs the atomic transaction on submit (runMixAction -> runBatch).
  */
-export function RunBatchDialog({
-  recipeId,
-  recipeCode,
-  raws,
+export function MixDialog({
+  recipes,
   warehouses,
   balances,
 }: {
-  recipeId: string;
-  recipeCode: string;
-  raws: RawRow[];
+  recipes: RecipeOpt[];
   warehouses: WarehouseOpt[];
   /** "stockItemId>warehouseId" -> quantity (base uom) */
   balances: Record<string, number>;
 }) {
   const t = useTranslations("Stock");
+  const [recipeId, setRecipeId] = useState(recipes[0]?.id ?? "");
   const [warehouseId, setWarehouseId] = useState(warehouses[0]?.id ?? "");
   const [output, setOutput] = useState("");
   const [loss, setLoss] = useState("0");
 
+  const recipe = recipes.find((r) => r.id === recipeId) ?? recipes[0];
   const inputQty = (parseNum(output) || 0) + (parseNum(loss) || 0);
 
   const requirements = useMemo(() => {
+    const raws = recipe?.raws ?? [];
     if (inputQty <= 0) return null;
     // Largest ratio first; last absorbs the rounding remainder (mirrors server).
     const sorted = [...raws].sort((a, b) => b.ratio - a.ratio);
@@ -62,27 +65,42 @@ export function RunBatchDialog({
       const available = balances[`${r.stockItemId}>${warehouseId}`] ?? 0;
       return { ...r, qty, available, short: qty > available };
     });
-  }, [inputQty, raws, warehouseId, balances]);
+  }, [inputQty, recipe, warehouseId, balances]);
 
   const anyShort = requirements?.some((r) => r.short) ?? false;
-  const valid = inputQty > 0 && !anyShort && raws.length > 0;
+  const valid = inputQty > 0 && !anyShort && (recipe?.raws.length ?? 0) > 0;
 
   return (
     <Dialog>
-      <DialogTrigger render={<Button size="sm">{t("runBatch")}</Button>} />
+      <DialogTrigger render={<Button>{t("runBatch")}</Button>} />
       <DialogContent className="max-w-xl">
         <DialogHeader>
           <DialogTitle>
-            {t("runBatchTitle")} — {recipeCode}
+            {t("runBatchTitle")} — {recipe?.code}
           </DialogTitle>
         </DialogHeader>
-        <form action={runBatchAction} className="flex flex-col gap-4">
-          <input type="hidden" name="recipeId" value={recipeId} />
+        <form action={runMixAction} className="flex flex-col gap-4">
           <div className="grid gap-4 sm:grid-cols-3">
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor={`bw-${recipeId}`}>{t("colWarehouse")}</Label>
+              <Label htmlFor="mx-recipe">{t("fieldRecipe")}</Label>
               <select
-                id={`bw-${recipeId}`}
+                id="mx-recipe"
+                name="recipeId"
+                value={recipe?.id ?? ""}
+                onChange={(e) => setRecipeId(e.target.value)}
+                className="h-10 rounded-md border border-input bg-background px-2 text-sm"
+              >
+                {recipes.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.code}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="mx-wh">{t("colWarehouse")}</Label>
+              <select
+                id="mx-wh"
                 name="warehouseId"
                 value={warehouseId}
                 onChange={(e) => setWarehouseId(e.target.value)}
@@ -96,11 +114,12 @@ export function RunBatchDialog({
               </select>
             </div>
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor={`bo-${recipeId}`}>{t("fieldOutputQty")}</Label>
+              <Label htmlFor="mx-output">{t("fieldOutputQty")}</Label>
               <Input
-                id={`bo-${recipeId}`}
+                id="mx-output"
                 name="outputQty"
-                type="text" inputMode="decimal"
+                type="text"
+                inputMode="decimal"
                 step="any"
                 min={0}
                 value={output}
@@ -108,18 +127,20 @@ export function RunBatchDialog({
                 required
               />
             </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor={`bl-${recipeId}`}>{t("fieldLossQty")}</Label>
-              <Input
-                id={`bl-${recipeId}`}
-                name="lossQty"
-                type="text" inputMode="decimal"
-                step="any"
-                min={0}
-                value={loss}
-                onChange={(e) => setLoss(e.target.value)}
-              />
-            </div>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="mx-loss">{t("fieldLossQty")}</Label>
+            <Input
+              id="mx-loss"
+              name="lossQty"
+              type="text"
+              inputMode="decimal"
+              step="any"
+              min={0}
+              value={loss}
+              onChange={(e) => setLoss(e.target.value)}
+            />
           </div>
 
           {/* Required vs available */}
@@ -138,10 +159,10 @@ export function RunBatchDialog({
                     <tr key={r.stockItemId} className="border-b border-border/40 last:border-0">
                       <td className="py-1.5 font-mono text-xs">{r.code}</td>
                       <td className={`py-1.5 text-right font-mono ${r.short ? "text-destructive" : ""}`}>
-                        {<Num value={r.qty} />} {r.uomCode}
+                        <Num value={r.qty} /> {r.uomCode}
                       </td>
                       <td className={`py-1.5 text-right font-mono ${r.short ? "text-destructive" : ""}`}>
-                        {<Num value={r.available} />}
+                        <Num value={r.available} />
                       </td>
                     </tr>
                   ))}
@@ -154,8 +175,8 @@ export function RunBatchDialog({
           ) : null}
 
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`bn-${recipeId}`}>{t("fieldBatchNote")}</Label>
-            <Input id={`bn-${recipeId}`} name="note" autoComplete="off" />
+            <Label htmlFor="mx-note">{t("fieldBatchNote")}</Label>
+            <Input id="mx-note" name="note" autoComplete="off" />
           </div>
 
           <div className="flex justify-end gap-2 pt-1">

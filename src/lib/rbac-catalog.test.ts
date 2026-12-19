@@ -17,9 +17,10 @@ import { PERMISSIONS, PERMISSION_CODES, ROLE_MATRIX, ROLE_NAMES } from "./rbac-c
 const WRITEISH = [".write", ".entry", ".manage", ".correct", ".close", "_write"];
 
 describe("permission catalog", () => {
-  it("has 27 unique codes (PLAN §6 + stock split 2026-12-17)", () => {
-    expect(PERMISSIONS).toHaveLength(27);
+  it("has 26 unique codes (PLAN §6 + stock split 2026-12-17; dispatch_write removed 2026-12-18)", () => {
+    expect(PERMISSIONS).toHaveLength(26);
     expect(new Set(PERMISSION_CODES).size).toBe(PERMISSIONS.length);
+    expect(PERMISSION_CODES).not.toContain("agent.dispatch_write");
   });
 
   it("every permission has bn + en labels", () => {
@@ -83,19 +84,17 @@ describe("role matrix vs PLAN §6", () => {
     expect(ROLE_MATRIX.register_entry).toContain("register.entry");
     expect(ROLE_MATRIX.register_entry).toContain("register.close");
     expect(ROLE_MATRIX.packaging).toContain("packaging.entry");
-    expect(ROLE_MATRIX.agent_handler).toContain("agent.dispatch_write");
     expect(ROLE_MATRIX.agent_handler).toContain("agent.settlement_write");
 
     // register_entry must not touch stock or agent stock.
     expect(ROLE_MATRIX.register_entry).not.toContain("stock.write");
-    expect(ROLE_MATRIX.register_entry).not.toContain("agent.dispatch_write");
     // packaging must not enter registers.
     expect(ROLE_MATRIX.packaging).not.toContain("register.entry");
   });
 
   it("counts match PLAN §6 (stock split adds 3 codes)", () => {
-    expect(ROLE_MATRIX.admin).toHaveLength(27);
-    expect(ROLE_MATRIX.agent_handler).toHaveLength(15);
+    expect(ROLE_MATRIX.admin).toHaveLength(26);
+    expect(ROLE_MATRIX.agent_handler).toHaveLength(14);
     expect(ROLE_MATRIX.packaging).toHaveLength(10);
     expect(ROLE_MATRIX.register_entry).toHaveLength(10);
     expect(ROLE_MATRIX.viewer).toHaveLength(7);

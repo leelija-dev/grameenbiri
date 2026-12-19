@@ -87,13 +87,37 @@ export async function saveEntry(page: Page, dateIso: string, net: number, scrap:
   await expect(page.getByText("এন্ট্রি সেভ হয়েছে।")).toBeVisible();
 }
 
-/** Add a record movement (the kind select defaults to `received`). */
-export async function addMovement(page: Page, kind: string, itemId: string, qty: number) {
-  await page.locator("#mv-kind").selectOption(kind);
+/**
+ * Give material to the agent. There is no kind select any more: every entry
+ * is a `given` row that posts a real `to_agent` warehouse outflow, so the
+ * warehouse must actually hold the qty.
+ */
+export async function addMovement(page: Page, itemId: string, qty: number, whId = IDS.wh) {
+  await page.locator("#mv-wh").selectOption(whId);
   await page.locator("#mv-item").selectOption(itemId);
   await page.locator("#mv-qty").fill(String(qty));
   await page.locator('form:has(#mv-qty) button[type="submit"]').click();
   await expect(page.getByText("লেনদেন যোগ হয়েছে।")).toBeVisible();
+}
+
+/**
+ * Bengali-digit quantity out of a stock row ("...E2E-WH ৯,৯৪০ gram...").
+ *
+ * Read as a DELTA, never as an absolute: journeys before this one already
+ * hand material to agents and run batches, so a fixed number would couple
+ * every spec to the ones that ran before it.
+ */
+export async function balanceOf(page: Page, itemCode: string): Promise<number> {
+  // `.first()`: each stock menu renders its balances section BEFORE its
+  // movement ledger, and both name the same items - so the first match is
+  // the balance row.
+  const row = page.locator("tr:visible, li:visible").filter({ hasText: itemCode }).first();
+  const text = await row.innerText();
+  const match = text.match(/([০-৯,]+)\s*gram/);
+  if (!match) throw new Error(`no quantity in the ${itemCode} row: ${text}`);
+  return Number(
+    match[1].replace(/[০-৯]/g, (d) => String("০১২৩৪৫৬৭৮৯".indexOf(d))).replace(/,/g, ""),
+  );
 }
 
 /** Final-save through its warning dialog (irreversible). */

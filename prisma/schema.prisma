@@ -235,6 +235,12 @@ model StockItem {
   /// "Amount needed for one biri" - drives খরচ. Current value; history in
   /// StockItemRate. Admin-editable.
   consumptionPerPic  Decimal?      @db.Decimal(18, 6)
+  /// Required when kind = blend (service-enforced): the recipe from the
+  /// recipe menu that defines this blend item. Null for every other kind.
+  /// SetNull on recipe delete keeps the column honest; the blend rule is
+  /// re-checked on the next update.
+  recipeId           String?
+  recipe             Recipe?       @relation("ItemRecipe", fields: [recipeId], references: [id], onDelete: SetNull)
   isActive           Boolean       @default(true)
   deletedAt          DateTime?
   createdAt          DateTime      @default(now())
@@ -305,6 +311,8 @@ enum StockMovementKind {
   from_packaging
   adjustment
   return
+  /// Purchased goods sent back to the supplier (Raw Material → Purchase return).
+  purchase_return
 }
 
 /// Append-only ledger. UPDATE/DELETE blocked by DB trigger; corrections are
@@ -320,6 +328,10 @@ model StockMovement {
   quantity      Decimal           @db.Decimal(18, 3)
   /// Original mixed-UoM input kept for display, e.g. [{uom:"bag",qty:2},{uom:"gram",qty:300}]
   original      Json?
+  /// Money for this line as entered (qty x unit price), when the posting flow
+  /// captures prices (purchase receipts). Null for qty-only kinds; the payment
+  /// history derives purchase/return amounts from it.
+  lineAmount    Decimal?          @db.Decimal(18, 2)
   refType       String?           @db.VarChar(64)
   refId         String?           @db.VarChar(64)
   enteredById   String?
@@ -356,6 +368,8 @@ model Recipe {
 
   items    RecipeItem[]
   batches  ProductionBatch[]
+  /// Blend items that name this recipe as theirs (StockItem.recipeId).
+  blendItems StockItem[] @relation("ItemRecipe")
 
   @@unique([code, version])
   @@index([status])
@@ -482,6 +496,9 @@ model RecordMovement {
   original        Json?
   occurredAt      DateTime      @default(now())
   note            String?       @db.VarChar(511)
+  /// Set when staff/admin edits a saved row: the compensating stock movement
+  /// is posted with note "correction" and the row is badged as corrected.
+  correctedAt     DateTime?
   createdAt       DateTime      @default(now())
 
   @@index([weeklyRecordId, kind])
@@ -786,6 +803,8 @@ enum PaymentKind {
   payment
   due
   a_c_pay
+  /// Free-text miscellaneous payment (payee instead of a polymorphic party).
+  misc
 }
 
 enum PaymentMethod {
@@ -798,13 +817,16 @@ enum PaymentMethod {
 
 model PaymentRecord {
   id         String            @id @default(cuid())
-  partyType  PaymentPartyType
+  /// Null for miscellaneous payments (kind=misc), which name a free-text payee.
+  partyType  PaymentPartyType?
   /// polymorphic id: WeeklyRecord.id | Agent.id | User.id (validated in service)
-  partyId    String            @db.VarChar(64)
+  partyId    String?           @db.VarChar(64)
   kind       PaymentKind
   amount     Decimal           @db.Decimal(18, 2)
   paidOn     DateTime          @db.Date
   method     PaymentMethod     @default(cash)
+  /// Payee name for miscellaneous payments (kind=misc has no party).
+  payee      String?           @db.VarChar(191)
   note       String?           @db.VarChar(511)
   recordedById String?
   recordedBy User?             @relation("PaymentRecordOwner", fields: [recordedById], references: [id], onDelete: SetNull)

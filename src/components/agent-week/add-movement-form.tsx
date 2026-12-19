@@ -1,50 +1,53 @@
 import { addMovementAction } from "@/app/[locale]/(app)/agents/actions";
 
 type ItemOpt = { id: string; code: string; nameEn: string };
+type WhOpt = { id: string; code: string };
 
-const KINDS = [
-  { value: "opening", key: "kindOpening" },
-  { value: "given", key: "kindGiven" },
-  { value: "received", key: "kindReceived" },
-  { value: "returned", key: "kindReturned" },
-] as const;
-
+/**
+ * Give material to the agent. There is no kind picker: every entry is a
+ * `given` row, and the server posts the matching `to_agent` warehouse
+ * outflow in the same transaction - opening arrives via carry-forward and
+ * return/receive are gone for raw material (client decision 2026-12-18).
+ */
 export function AddMovementForm({
   recordId,
   returnTo,
   items,
+  warehouses,
   labels,
 }: {
   recordId: string;
   /** Where to land after saving: the agent page (or the old sheet URL). */
   returnTo: string;
   items: ItemOpt[];
+  warehouses: WhOpt[];
   labels: {
-    kind: string;
     item: string;
     qty: string;
+    warehouse: string;
     note: string;
     add: string;
-    kinds: Record<string, string>;
   };
 }) {
   return (
-    <form action={addMovementAction} className="flex flex-wrap items-end gap-3 rounded-xl border border-border bg-background p-3">
+    <form
+      action={addMovementAction}
+      className="flex flex-wrap items-end gap-3 rounded-xl border border-border bg-background p-3"
+    >
       <input type="hidden" name="recordId" value={recordId} />
       <input type="hidden" name="returnTo" value={returnTo} />
       <div className="flex flex-col gap-1.5">
-        <label className="text-xs font-medium text-muted-foreground" htmlFor="mv-kind">
-          {labels.kind}
+        <label className="text-xs font-medium text-muted-foreground" htmlFor="mv-wh">
+          {labels.warehouse}
         </label>
         <select
-          id="mv-kind"
-          name="kind"
-          defaultValue="received"
+          id="mv-wh"
+          name="warehouseId"
           className="h-10 rounded-md border border-input bg-background px-2 text-sm"
         >
-          {KINDS.map((k) => (
-            <option key={k.value} value={k.value}>
-              {labels.kinds[k.value] ?? k.value}
+          {warehouses.map((w) => (
+            <option key={w.id} value={w.id}>
+              {w.code}
             </option>
           ))}
         </select>
@@ -72,7 +75,8 @@ export function AddMovementForm({
         <input
           id="mv-qty"
           name="qty"
-          type="text" inputMode="decimal"
+          type="text"
+          inputMode="decimal"
           min={0}
           step="any"
           required

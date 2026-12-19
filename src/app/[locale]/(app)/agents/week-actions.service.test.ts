@@ -2,7 +2,7 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { prisma } from "@/lib/db";
 import { actAs, form, lastRedirect, resetActionContext } from "@test/action-context";
-import { FIX, resetRecords, seedFixtures } from "@test/service-fixtures";
+import { FIX, resetBalances, resetRecords, seedFixtures, setBalance } from "@test/service-fixtures";
 
 import {
   addMovementAction,
@@ -35,6 +35,8 @@ beforeEach(async () => {
   // Clears both fixture records' children (entries/movements/payments) and
   // deletes any record a previous test created.
   await resetRecords();
+  // Movements deduct real warehouse stock: start every test empty-handed.
+  await resetBalances();
   const agents = await prisma.agent.findMany({
     where: { code: { startsWith: PREFIX } },
     select: { id: true },
@@ -225,13 +227,14 @@ describe("saveEntriesAction", () => {
 });
 
 describe("addMovementAction / addPaymentAction", () => {
-  it("adds a movement, parsing a BENGALI qty", async () => {
+  it("gives material, parsing a BENGALI qty and deducting the warehouse", async () => {
+    await setBalance(5000);
     await addMovementAction(
       form({
         recordId: FIX.recordId,
         returnTo: recPath,
-        kind: "opening",
         stockItemId: FIX.itemId,
+        warehouseId: FIX.warehouseId,
         qty: "২,০০০",
         note: "carry",
       }),
@@ -243,6 +246,14 @@ describe("addMovementAction / addPaymentAction", () => {
     });
     expect(rows).toHaveLength(1);
     expect(Number(rows[0].quantity)).toBe(2000);
+    expect(rows[0].kind).toBe("given");
+
+    const bal = await prisma.stockBalance.findUniqueOrThrow({
+      where: {
+        stockItemId_warehouseId: { stockItemId: FIX.itemId, warehouseId: FIX.warehouseId },
+      },
+    });
+    expect(Number(bal.quantity)).toBe(3000);
   });
 
   it("maps a zero qty to err=bad_qty", async () => {
@@ -250,12 +261,26 @@ describe("addMovementAction / addPaymentAction", () => {
       form({
         recordId: FIX.recordId,
         returnTo: recPath,
-        kind: "received",
         stockItemId: FIX.itemId,
+        warehouseId: FIX.warehouseId,
         qty: "0",
       }),
     ).catch(() => undefined);
     expect(lastRedirect()).toBe(`${recPath}?err=bad_qty`);
+  });
+
+  it("maps an empty warehouse to err=insufficient and moves nothing", async () => {
+    await addMovementAction(
+      form({
+        recordId: FIX.recordId,
+        returnTo: recPath,
+        stockItemId: FIX.itemId,
+        warehouseId: FIX.warehouseId,
+        qty: "500",
+      }),
+    ).catch(() => undefined);
+    expect(lastRedirect()).toBe(`${recPath}?err=insufficient`);
+    expect(await prisma.recordMovement.count({ where: { weeklyRecordId: FIX.recordId } })).toBe(0);
   });
 
   it("adds a payment, parsing a BENGALI amount", async () => {

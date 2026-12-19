@@ -1,10 +1,21 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-import { ADMIN, IDS, goto, login, weekIso } from "./helpers";
+import { ADMIN, IDS, balanceOf, goto, login, weekIso } from "./helpers";
 
-// Journey 6: dispatch -> return -> settlement -> DUE.
+// Journey 6: give material -> settlement -> DUE, then daily entries -> biri
+// stock. (The dispatch/return flow is gone: giving material now posts the
+// warehouse outflow itself, and the sheet posts the biri it produces.)
 
-test("dispatch, record a return, then settle the closed week", async ({ page }) => {
+/** Open this week's sheet if nobody has opened it yet. */
+async function ensureWeekOpen(page: Page) {
+  const open = page.getByRole("button", { name: "সপ্তাহ খুলুন" });
+  if (await open.isVisible().catch(() => false)) {
+    await open.click();
+    await expect(page.getByText("রেকর্ড তৈরি হয়েছে।")).toBeVisible();
+  }
+}
+
+test("give material to an agent, then settle the closed week", async ({ page }) => {
   await login(page, ADMIN.email, ADMIN.password);
 
   // --- agents list --------------------------------------------------------
@@ -18,9 +29,9 @@ test("dispatch, record a return, then settle the closed week", async ({ page }) 
   await expect(page.locator("body")).toContainText("/৭");
 
   // --- statement for the seeded (closed) week ----------------------------
-  // The dispatch/return actions redirect back WITHOUT ?week=, which would
-  // re-select the agent's newest (still open) week and hide the statement,
-  // so re-enter the week after every write.
+  // Writes land back WITHOUT ?week=, which would re-select the agent's
+  // newest (still open) week and hide the statement, so re-enter the week
+  // after every write.
   const statement = `/agents/${IDS.ag2}?week=${weekIso(-1)}`;
   await goto(page, statement);
   await expect(page.getByRole("heading", { name: "সাপ্তাহিক হিসাব" })).toBeVisible();
@@ -33,19 +44,26 @@ test("dispatch, record a return, then settle the closed week", async ({ page }) 
   };
   const dueBefore = await readDue();
 
-  // --- dispatch 500 g from the E2E warehouse -----------------------------
-  await page.locator("#dp-wh").selectOption(IDS.wh);
-  await page.locator("#dp-item").selectOption(IDS.tobacco);
-  await page.locator("#dp-qty").fill("500");
-  await page.locator('form:has(#dp-qty) button[type="submit"]').click();
-  await expect(page.getByText("লেনদেন লেখা হয়েছে।")).toBeVisible();
-  await expect(page.locator("body")).toContainText(/০\s*\/\s*৫০০/);
+  // --- give 500 g from the E2E warehouse ---------------------------------
+  // The closed statement week has no form; open the CURRENT week instead.
+  await goto(page, `/agents/${IDS.ag2}?week=${weekIso(0)}`);
+  await ensureWeekOpen(page);
 
-  // --- return 200 g ------------------------------------------------------
-  await page.locator('input[id^="rt-"]').first().fill("200");
-  await page.getByRole("button", { name: "ফেরত লিখুন" }).first().click();
-  await expect(page.getByText("উপাদানের ফেরত লেখা হয়েছে।")).toBeVisible();
-  await expect(page.locator("body")).toContainText(/২০০\s*\/\s*৫০০/);
+  // Read the balance first: earlier journeys already handed material out,
+  // so only the delta proves THIS dispatch moved the warehouse.
+  await goto(page, "/stock/raw");
+  const tobaccoBefore = await balanceOf(page, "E2E-TOBACCO");
+
+  await goto(page, `/agents/${IDS.ag2}?week=${weekIso(0)}`);
+  await page.locator("#mv-wh").selectOption(IDS.wh);
+  await page.locator("#mv-item").selectOption(IDS.tobacco);
+  await page.locator("#mv-qty").fill("500");
+  await page.locator('form:has(#mv-qty) button[type="submit"]').click();
+  await expect(page.getByText("লেনদেন যোগ হয়েছে।")).toBeVisible();
+
+  // The sheet row and the warehouse balance both moved.
+  await goto(page, "/stock/raw");
+  expect(await balanceOf(page, "E2E-TOBACCO")).toBe(tobaccoBefore - 500);
 
   // --- settle the week (irreversible snapshot) ---------------------------
   await goto(page, statement);
@@ -69,4 +87,27 @@ test("dispatch, record a return, then settle the closed week", async ({ page }) 
     .filter({ hasText: "₹" })
     .last();
   await expect(history).toContainText(dueBefore);
+});
+
+test("daily entries post the finished biri to Agent biri stock", async ({ page }) => {
+  await login(page, ADMIN.email, ADMIN.password);
+
+  // A fresh draft week for AG-1: net 1000 + scrap 100 of biri must land in
+  // warehouse stock as two separately tagged rows, ready for packaging.
+  const iso = weekIso(1);
+  await goto(page, `/agents/${IDS.ag1}?week=${iso}`);
+  await ensureWeekOpen(page);
+
+  await goto(page, "/stock/agent-biri");
+  const biriBefore = await balanceOf(page, "E2E-BIRI");
+
+  await goto(page, `/agents/${IDS.ag1}?week=${iso}`);
+  await page.locator(`input[name="net"][aria-label="নিট ${iso}"]`).fill("1000");
+  await page.locator(`input[name="scrap"][aria-label="ছাট ${iso}"]`).fill("100");
+  await page.locator('form:has(input[name="net"]) button[type="submit"]').click();
+  await expect(page.getByText("এন্ট্রি সেভ হয়েছে।")).toBeVisible();
+
+  // Stock -> Agent biri shows the finished biri that just came in.
+  await goto(page, "/stock/agent-biri");
+  expect(await balanceOf(page, "E2E-BIRI")).toBe(biriBefore + 1100);
 });

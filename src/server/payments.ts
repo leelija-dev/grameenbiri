@@ -76,6 +76,53 @@ export async function createPayment(input: PaymentInput) {
   return payment;
 }
 
+export type MiscPaymentInput = {
+  /** Free-text payee - misc payments are not tied to an agent/staff party. */
+  payee: string;
+  amount: number;
+  paidOnIso: string;
+  method: string;
+  note?: string | null;
+  actorId: string;
+};
+
+/**
+ * Miscellaneous payment (the Payments page's only write path): a free-text
+ * payee with no polymorphic party - partyType/partyId stay null, kind=misc.
+ * Everything else in PaymentRecord keeps its legacy meaning, so the
+ * payment_ledger report picks these rows up unchanged.
+ */
+export async function createMiscPayment(input: MiscPaymentInput) {
+  const payee = input.payee.trim();
+  if (!payee) throw new PaymentError("bad_party");
+  if (!Number.isFinite(input.amount) || input.amount <= 0) throw new PaymentError("bad_qty");
+  if (!METHODS.includes(input.method)) input.method = "other";
+
+  const paidOn = new Date(input.paidOnIso);
+  if (Number.isNaN(paidOn.getTime())) throw new PaymentError("bad_qty");
+
+  const payment = await prisma.paymentRecord.create({
+    data: {
+      kind: "misc",
+      payee,
+      amount: input.amount,
+      paidOn,
+      method: input.method as never,
+      note: input.note ?? null,
+      recordedById: input.actorId,
+    },
+  });
+
+  await recordAudit({
+    accountId: input.actorId,
+    action: "payment_recorded",
+    entity: "payment_record",
+    entityId: payment.id,
+    after: { kind: "misc", payee, amount: input.amount, method: input.method },
+  });
+  return payment;
+}
+
 export type PaymentFilters = {
   partyType?: PaymentPartyType;
   partyId?: string;

@@ -30,7 +30,7 @@ test("viewer can read agents but is bounced off admin pages", async ({ page }) =
   await openAgentWeek(page, IDS.ag2, 2);
   await expect(page.locator('input[name="net"]').first()).toBeDisabled();
   await expect(page.locator('form:has(input[name="net"]) button[type="submit"]')).toHaveCount(0);
-  await expect(page.locator("#mv-kind")).toHaveCount(0);
+  await expect(page.locator("#mv-qty")).toHaveCount(0);
 
   // Admin pages redirect instead of rendering.
   await goto(page, "/admin/users");

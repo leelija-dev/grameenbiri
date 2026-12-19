@@ -7,6 +7,8 @@ import {
   getReceiptImage,
   listPurchaseReceipts,
   listReceiptLines,
+  listReceiptReturnState,
+  returnPurchaseLines,
   validateImage,
 } from "@/server/stock/purchases";
 
@@ -157,6 +159,122 @@ describe("createPurchaseReceipt", () => {
       where: { action: "purchase_receipt_created", entityId: receiptId },
     });
     expect(audit?.after).toMatchObject({ supplier: "Test Supplier" });
+  });
+
+  it("stores line amounts on the movements and derives the header total from them", async () => {
+    const { receiptId } = await createPurchaseReceipt(
+      receipt({
+        totalAmount: null,
+        items: [
+          {
+            stockItemId: FIX.itemId,
+            warehouseId: FIX.warehouseId,
+            lines: [{ uomId: UOM.gram, qty: 100 }],
+            lineAmount: 900,
+          },
+        ],
+      }),
+    );
+
+    // The form's total was empty, so the priced lines ARE the header total -
+    // what the payment history reads as this receipt's amount.
+    const rows = await listPurchaseReceipts();
+    expect(Number(rows[0].totalAmount)).toBe(900);
+
+    const lines = await listReceiptLines(receiptId);
+    expect(Number(lines[0].lineAmount)).toBe(900);
+  });
+
+  it("keeps an explicit header total over the sum of the lines", async () => {
+    const { receiptId } = await createPurchaseReceipt(
+      receipt({
+        totalAmount: 1200,
+        items: [
+          {
+            stockItemId: FIX.itemId,
+            warehouseId: FIX.warehouseId,
+            lines: [{ uomId: UOM.gram, qty: 100 }],
+            lineAmount: 900,
+          },
+        ],
+      }),
+    );
+    const rows = await listPurchaseReceipts();
+    expect(rows[0].id).toBe(receiptId);
+    expect(Number(rows[0].totalAmount)).toBe(1200);
+  });
+
+  it("rejects a negative line amount", async () => {
+    await expect(
+      createPurchaseReceipt(
+        receipt({
+          items: [
+            {
+              stockItemId: FIX.itemId,
+              warehouseId: FIX.warehouseId,
+              lines: [{ uomId: UOM.gram, qty: 100 }],
+              lineAmount: -5,
+            },
+          ],
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "bad_qty" });
+    expect(await prisma.purchaseReceipt.count()).toBe(0);
+  });
+});
+
+describe("returnPurchaseLines", () => {
+  it("returns part of a receipt: stock leaves and the ledger nets out", async () => {
+    const { receiptId } = await createPurchaseReceipt(receipt());
+
+    await returnPurchaseLines({
+      receiptId,
+      lines: [{ stockItemId: FIX.itemId, warehouseId: FIX.warehouseId, uomId: UOM.gram, qty: 40 }],
+      enteredById: FIX.userId,
+    });
+
+    expect(await balance()).toBe(60);
+
+    const state = await listReceiptReturnState(receiptId);
+    expect(state).toHaveLength(1);
+    expect(state[0]).toMatchObject({ purchased: 100, returned: 40, remaining: 60 });
+
+    const returns = await prisma.stockMovement.findMany({
+      where: { refType: "purchase_return", refId: receiptId },
+    });
+    expect(returns).toHaveLength(1);
+    expect(returns[0].kind).toBe("purchase_return");
+    expect(Number(returns[0].quantity)).toBe(40);
+  });
+
+  it("rejects a return larger than what is left of the receipt", async () => {
+    const { receiptId } = await createPurchaseReceipt(receipt());
+
+    await expect(
+      returnPurchaseLines({
+        receiptId,
+        lines: [{ stockItemId: FIX.itemId, warehouseId: FIX.warehouseId, uomId: UOM.gram, qty: 150 }],
+        enteredById: FIX.userId,
+      }),
+    ).rejects.toMatchObject({ code: "too_much" });
+
+    expect(await balance()).toBe(100); // nothing moved
+    expect(
+      await prisma.stockMovement.count({ where: { refType: "purchase_return", refId: receiptId } }),
+    ).toBe(0);
+  });
+
+  it("refuses a line that is not on the receipt", async () => {
+    const { receiptId } = await createPurchaseReceipt(receipt());
+
+    await expect(
+      returnPurchaseLines({
+        receiptId,
+        lines: [{ stockItemId: FIX.itemId2, warehouseId: FIX.warehouseId, uomId: UOM.gram, qty: 10 }],
+        enteredById: FIX.userId,
+      }),
+    ).rejects.toMatchObject({ code: "too_much" });
+    expect(await balance()).toBe(100);
   });
 });
 

@@ -80,7 +80,7 @@ export default async function AgentsPage({
       take: PAGE_SIZE,
       include: {
         materials: { include: { stockItem: { select: { code: true, nameEn: true } } } },
-        _count: { select: { dispatches: true, settlements: true } },
+        _count: { select: { settlements: true } },
       },
     }),
     canManage
@@ -241,7 +241,6 @@ export default async function AgentsPage({
                       {week.badge ?? <Badge variant="outline">{t("weekNotOpened")}</Badge>}
                     </td>
                     <td className="px-4 py-2.5 text-xs text-muted-foreground">
-                      <Num value={a._count.dispatches} /> {t("dispatchesTitle")} ·{" "}
                       <Num value={a._count.settlements} /> {t("settlementsHistory")}
                     </td>
                     <td className="px-4 py-2.5 text-right">
@@ -341,7 +340,6 @@ export default async function AgentsPage({
                     label: t("colActivity"),
                     value: (
                       <>
-                        <Num value={a._count.dispatches} /> {t("dispatchesTitle")} ·{" "}
                         <Num value={a._count.settlements} /> {t("settlementsHistory")}
                       </>
                     ),

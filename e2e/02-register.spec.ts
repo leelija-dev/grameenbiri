@@ -37,7 +37,7 @@ test("entry -> final save -> read-only", async ({ page }) => {
   await expect(page.getByText("খসড়া", { exact: true }).first()).toBeVisible();
 
   await saveEntry(page, iso, 1000, 100);
-  await addMovement(page, "opening", IDS.tobacco, 2000);
+  await addMovement(page, IDS.tobacco, 2000);
 
   // Footer math (the client's spreadsheet): খরচ = (1000+100) × 0.44 = 484
   // জের = 2000 − 484 = 1516 ; হপ্তা = 1000 × 0.21 = 210
@@ -51,7 +51,7 @@ test("entry -> final save -> read-only", async ({ page }) => {
   // form is unmounted, the daily inputs go disabled and lose their save).
   await expect(page.getByText("চূড়ান্ত", { exact: true }).first()).toBeVisible();
   await expectSheetLocked(page);
-  await expect(page.locator("#mv-kind")).toHaveCount(0);
+  await expect(page.locator("#mv-qty")).toHaveCount(0);
 
   // Back on the agent's week strip: Sl. No. is sequential per week.
   await openAgentWeek(page, IDS.ag1, 0);
@@ -66,13 +66,13 @@ test("first-week manual opening, final save and week lock", async ({ page }) => 
   await expect(page.getByText("ম্যানুয়াল ওপেনিং (প্রথম সপ্তাহ)")).toBeVisible();
 
   await saveEntry(page, iso, 500, 0);
-  await addMovement(page, "opening", IDS.tobacco, 1500);
+  await addMovement(page, IDS.tobacco, 1500);
   await finalSave(page);
   await closeWeek(page);
 
   // Closed: the sheet is locked and the movement form is gone.
   await expect(page.getByText("বন্ধ", { exact: true }).first()).toBeVisible();
-  await expect(page.locator("#mv-kind")).toHaveCount(0);
+  await expect(page.locator("#mv-qty")).toHaveCount(0);
   await expectSheetLocked(page);
 });
 

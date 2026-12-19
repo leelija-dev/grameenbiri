@@ -2,6 +2,7 @@ import type { Prisma } from "@/generated/prisma/client";
 
 import { prisma } from "@/lib/db";
 import { recordAudit } from "@/lib/audit";
+import { applyMovement, prepareMovement, StockError } from "@/server/stock/movements";
 import { computeFooter, recordCodeFor, weekBounds, type MaterialInput } from "./formulas";
 
 /**
@@ -12,9 +13,18 @@ import { computeFooter, recordCodeFor, weekBounds, type MaterialInput } from "./
  * snapshot + carry-forward). Reopen (admin) appends a NEW closing on the
  * next close - snapshots are never edited (DB triggers enforce it).
  *
+ * Sheet rows move REAL warehouse stock (client decision 2026-12-18):
+ *   - a `given` movement posts an atomic `to_agent` outflow in the SAME
+ *     transaction, so the sheet can never disagree with the balance;
+ *   - editing/deleting one posts a compensating `correction` movement and
+ *     stamps `correctedAt` (stock_movements is append-only);
+ *   - daily entries post the finished biri they produce (`biri_received`),
+ *     delta-adjusted on every save - they never touch raw material, which
+ *     already left the warehouse when it was given to the agent.
+ *
  * Derived footer inputs (never stored twice):
  *   opening = Σ record_movements(kind=opening) per material
- *   received = Σ record_movements(kind=received)
+ *   given   = Σ record_movements(kind=given | received)  (received = legacy rows)
  *   prevDue = latest closing of any earlier record of THIS agent
  *
  * There is no book any more: scope is the page's permission gate, not row
@@ -265,10 +275,21 @@ export async function openWeekForAgent(
 // Draft-phase writes (blocked once final / closed)
 // ---------------------------------------------------------------------------
 
+type DailyStockTarget = { warehouseId: string; biriItemId: string };
+
+/**
+ * Save the week's day rows. When a stock target is given, each day posts the
+ * FINISHED BIRI it produced - net and scrap as two separately tagged rows on
+ * the same item - delta-adjusted against what that entry already posted, so a
+ * re-save or a clear posts only the difference (a negative one becomes an
+ * `adjustment`). Raw material is never touched here: it left the warehouse
+ * when it was given to the agent.
+ */
 export async function saveDailyEntries(
   recordId: string,
   rows: { dateIso: string; net: number; scrap: number; note?: string | null }[],
   ctx: Ctx,
+  stock?: DailyStockTarget,
 ) {
   const record = await loadRecordForWrite(recordId);
   assertDraft(record);
@@ -292,63 +313,287 @@ export async function saveDailyEntries(
   }
   if (upserts.length === 0 && clears.length === 0) throw new RecordError("bad_qty");
 
-  for (const e of upserts) {
-    await prisma.registerDailyEntry.upsert({
-      where: { weeklyRecordId_entryDate: { weeklyRecordId: record.id, entryDate: e.date } },
-      update: { netQty: e.net, scrapQty: e.scrap, totalQty: e.total, note: e.note, enteredById: ctx.userId },
-      create: {
-        weeklyRecordId: record.id,
-        entryDate: e.date,
-        netQty: e.net,
-        scrapQty: e.scrap,
-        totalQty: e.total,
-        note: e.note,
-        enteredById: ctx.userId,
-      },
+  // Category-tagged refTypes: net and scrap stay separable in stock without
+  // a schema change, so packaging can treat them as different categories.
+  const postedFor = async (entryId: string, cat: "net" | "scrap"): Promise<number> => {
+    const rows = await prisma.stockMovement.findMany({
+      where: { refType: `daily_entry:${cat}`, refId: entryId },
+      select: { quantity: true },
     });
-  }
-  for (const date of clears) {
-    await prisma.registerDailyEntry.deleteMany({ where: { weeklyRecordId: record.id, entryDate: date } });
-  }
+    return rows.reduce((a, r) => a + Number(r.quantity), 0);
+  };
+
+  /**
+   * Post `desired - alreadyPosted` for one category: positive deltas land as
+   * `biri_received` (visible in Stock -> Agent Biri), negative ones as a
+   * signed `adjustment` with note "correction".
+   */
+  const postDelta = async (
+    tx: Prisma.TransactionClient,
+    entryId: string,
+    cat: "net" | "scrap",
+    desired: number,
+  ) => {
+    if (!stock) return;
+    const already = await postedFor(entryId, cat);
+    const delta = Math.round((desired - already) * 1000) / 1000;
+    if (delta === 0) return;
+    const prepared = await prepareMovement({
+      // Positive deltas are real inflows; reductions are signed adjustments
+      // (a negative "in" movement is not a thing, an adjustment is).
+      kind: delta > 0 ? "biri_received" : "adjustment",
+      stockItemId: stock.biriItemId,
+      warehouseId: stock.warehouseId,
+      lines: [{ uomId: await uomOf(stock.biriItemId), qty: delta }],
+      note: delta > 0 ? `biri ${cat}` : `correction: biri ${cat}`,
+      enteredById: ctx.userId,
+      refType: `daily_entry:${cat}`,
+      refId: entryId,
+    });
+    await applyMovement(tx, prepared);
+  };
+
+  const postedNet = await prisma.$transaction(async (tx) => {
+    const touched: { id: string; net: number; scrap: number }[] = [];
+
+    for (const e of upserts) {
+      const row = await tx.registerDailyEntry.upsert({
+        where: { weeklyRecordId_entryDate: { weeklyRecordId: record.id, entryDate: e.date } },
+        update: { netQty: e.net, scrapQty: e.scrap, totalQty: e.total, note: e.note, enteredById: ctx.userId },
+        create: {
+          weeklyRecordId: record.id,
+          entryDate: e.date,
+          netQty: e.net,
+          scrapQty: e.scrap,
+          totalQty: e.total,
+          note: e.note,
+          enteredById: ctx.userId,
+        },
+      });
+      touched.push({ id: row.id, net: e.net, scrap: e.scrap });
+    }
+
+    // Cleared days: reverse whatever their entry had posted, then drop it.
+    for (const date of clears) {
+      const existing = await tx.registerDailyEntry.findUnique({
+        where: { weeklyRecordId_entryDate: { weeklyRecordId: record.id, entryDate: date } },
+      });
+      if (!existing) continue;
+      await postDelta(tx, existing.id, "net", 0);
+      await postDelta(tx, existing.id, "scrap", 0);
+      await tx.registerDailyEntry.delete({ where: { id: existing.id } });
+    }
+
+    for (const t of touched) {
+      await postDelta(tx, t.id, "net", t.net);
+      await postDelta(tx, t.id, "scrap", t.scrap);
+    }
+    return touched.length;
+  });
 
   await recordAudit({
     accountId: ctx.userId,
     action: "daily_entries_saved",
     entity: "weekly_record",
     entityId: record.id,
-    after: { saved: upserts.length, cleared: clears.length },
+    after: { saved: upserts.length, cleared: clears.length, biriPosted: stock ? postedNet : 0 },
   });
 }
 
+async function uomOf(stockItemId: string): Promise<string> {
+  const item = await prisma.stockItem.findUnique({
+    where: { id: stockItemId },
+    select: { uomId: true },
+  });
+  if (!item) throw new StockError("item_inactive");
+  return item.uomId;
+}
+
+/** First active warehouse - the default when a form doesn't pick one. */
+async function defaultWarehouseId(): Promise<string> {
+  const wh = await prisma.warehouse.findFirst({
+    where: { isActive: true },
+    orderBy: { code: "asc" },
+    select: { id: true },
+  });
+  if (!wh) throw new StockError("warehouse_missing");
+  return wh.id;
+}
+
+/**
+ * Give material to the agent: ONE transaction posts the sheet row and the
+ * atomic `to_agent` outflow together. Only `given` is enterable by hand -
+ * opening arrives via carry-forward and return/receive are gone for now.
+ */
 export async function addRecordMovement(
   recordId: string,
-  input: { kind: string; stockItemId: string; qty: number; note?: string | null },
+  input: {
+    kind: string;
+    stockItemId: string;
+    qty: number;
+    note?: string | null;
+    warehouseId?: string | null;
+  },
   ctx: Ctx,
 ) {
   const record = await loadRecordForWrite(recordId);
   assertDraft(record);
   if (!Number.isFinite(input.qty) || input.qty <= 0) throw new RecordError("bad_qty");
-  const kind = input.kind as "opening" | "given" | "received" | "returned";
-  if (!["opening", "given", "received", "returned"].includes(kind)) throw new RecordError("bad_qty");
+  if (input.kind !== "given") throw new RecordError("bad_qty");
 
-  const movement = await prisma.recordMovement.create({
-    data: {
-      weeklyRecordId: record.id,
-      kind,
+  const movement = await prisma.$transaction(async (tx) => {
+    // Row first so the stock movement can carry refId at INSERT time
+    // (StockMovement is append-only - no post-insert UPDATE allowed).
+    const row = await tx.recordMovement.create({
+      data: {
+        weeklyRecordId: record.id,
+        kind: "given",
+        stockItemId: input.stockItemId,
+        quantity: input.qty,
+        occurredAt: new Date(),
+        note: input.note ?? null,
+      },
+    });
+    const warehouseId = input.warehouseId ?? (await defaultWarehouseId());
+    const prepared = await prepareMovement({
+      kind: "to_agent",
       stockItemId: input.stockItemId,
-      quantity: input.qty,
-      occurredAt: new Date(),
+      warehouseId,
+      lines: [{ uomId: await uomOf(input.stockItemId), qty: input.qty }],
       note: input.note ?? null,
-    },
+      enteredById: ctx.userId,
+      refType: "record_movement",
+      refId: row.id,
+    });
+    await applyMovement(tx, prepared);
+    return row;
   });
+
   await recordAudit({
     accountId: ctx.userId,
     action: "record_movement_added",
     entity: "weekly_record",
     entityId: record.id,
-    after: { kind, stockItemId: input.stockItemId, qty: input.qty },
+    after: { kind: "given", stockItemId: input.stockItemId, qty: input.qty },
   });
   return movement;
+}
+
+/**
+ * The stock movements a sheet row posted: its original outflow plus any
+ * corrections (both refTypes point at the same row id). Empty for legacy
+ * rows created before stock-posting existed.
+ */
+async function movementsOfRow(movementId: string) {
+  return prisma.stockMovement.findMany({
+    where: {
+      refType: { in: ["record_movement", "record_movement_correction"] },
+      refId: movementId,
+    },
+    select: { id: true, kind: true, quantity: true, warehouseId: true },
+  });
+}
+
+/**
+ * Edit a saved movement row: the qty delta is posted as a compensating
+ * movement (extra `to_agent` when raised, `from_agent` when lowered) and the
+ * row is stamped `correctedAt`. Rows from before stock-posting existed have
+ * no linked movement, so they are corrected sheet-side only.
+ */
+export async function updateRecordMovement(
+  movementId: string,
+  input: { qty: number; note?: string | null },
+  ctx: Ctx,
+) {
+  const row = await prisma.recordMovement.findUnique({
+    where: { id: movementId },
+    include: { weeklyRecord: { select: { isFinal: true, status: true } } },
+  });
+  if (!row) throw new RecordError("not_found");
+  assertDraft(row.weeklyRecord);
+  if (!Number.isFinite(input.qty) || input.qty <= 0) throw new RecordError("bad_qty");
+
+  const oldQty = Number(row.quantity);
+  const delta = Math.round((input.qty - oldQty) * 1000) / 1000;
+  const posted = await movementsOfRow(movementId);
+  // Legacy rows never posted stock: correct the sheet without touching balances.
+  const origin = posted.find((m) => m.kind === "to_agent");
+
+  await prisma.$transaction(async (tx) => {
+    if (origin && delta !== 0) {
+      const prepared = await prepareMovement({
+        kind: delta > 0 ? "to_agent" : "from_agent",
+        stockItemId: row.stockItemId,
+        warehouseId: origin.warehouseId,
+        lines: [{ uomId: await uomOf(row.stockItemId), qty: Math.abs(delta) }],
+        note: "correction",
+        enteredById: ctx.userId,
+        refType: "record_movement_correction",
+        refId: movementId,
+      });
+      await applyMovement(tx, prepared);
+    }
+    await tx.recordMovement.update({
+      where: { id: movementId },
+      data: { quantity: input.qty, note: input.note ?? row.note, correctedAt: new Date() },
+    });
+  });
+
+  await recordAudit({
+    accountId: ctx.userId,
+    action: "record_movement_corrected",
+    entity: "weekly_record",
+    entityId: row.weeklyRecordId,
+    after: { movementId, from: oldQty, to: input.qty, stockDelta: origin ? delta : 0 },
+  });
+  return movementId;
+}
+
+/**
+ * Delete a movement row: everything it posted is reversed in one transaction
+ * (legacy rows post nothing, so they simply disappear).
+ */
+export async function deleteRecordMovement(movementId: string, ctx: Ctx) {
+  const row = await prisma.recordMovement.findUnique({
+    where: { id: movementId },
+    include: { weeklyRecord: { select: { isFinal: true, status: true } } },
+  });
+  if (!row) throw new RecordError("not_found");
+  assertDraft(row.weeklyRecord);
+
+  const posted = await movementsOfRow(movementId);
+  const origin = posted.find((m) => m.kind === "to_agent");
+  // Net stock this row moved out (origin minus any prior compensations).
+  const netOut = posted.reduce(
+    (a, m) => a + (m.kind === "to_agent" ? Number(m.quantity) : -Number(m.quantity)),
+    0,
+  );
+
+  await prisma.$transaction(async (tx) => {
+    if (origin && netOut > 0) {
+      const prepared = await prepareMovement({
+        kind: "from_agent",
+        stockItemId: row.stockItemId,
+        warehouseId: origin.warehouseId,
+        lines: [{ uomId: await uomOf(row.stockItemId), qty: netOut }],
+        note: "correction",
+        enteredById: ctx.userId,
+        refType: "record_movement_correction",
+        refId: movementId,
+      });
+      await applyMovement(tx, prepared);
+    }
+    await tx.recordMovement.delete({ where: { id: movementId } });
+  });
+
+  await recordAudit({
+    accountId: ctx.userId,
+    action: "record_movement_deleted",
+    entity: "weekly_record",
+    entityId: row.weeklyRecordId,
+    after: { movementId, stockItemId: row.stockItemId, qty: Number(row.quantity) },
+  });
+  return movementId;
 }
 
 export async function addRecordPayment(
@@ -509,6 +754,7 @@ export type RecordDetail = {
     quantity: number;
     occurredAt: Date;
     note: string | null;
+    correctedAt: Date | null;
     stockItem: { code: string; nameEn: string };
   }[];
   payments: { id: string; kind: string; amount: number; paidOn: Date; note: string | null }[];
@@ -546,8 +792,13 @@ export async function getRecordDetail(recordId: string): Promise<RecordDetail> {
     const opening = movements
       .filter((mv) => mv.kind === "opening" && mv.stockItemId === m.stockItemId)
       .reduce((a, mv) => a + Number(mv.quantity), 0);
+    // provided = what the agent was GIVEN (kind=given; the legacy received
+    // rows from before the rename count too, so old sheets keep their math).
     const received = movements
-      .filter((mv) => mv.kind === "received" && mv.stockItemId === m.stockItemId)
+      .filter(
+        (mv) =>
+          (mv.kind === "given" || mv.kind === "received") && mv.stockItemId === m.stockItemId,
+      )
       .reduce((a, mv) => a + Number(mv.quantity), 0);
     return { stockItemId: m.stockItemId, opening, received, rate: m.rate };
   });
@@ -578,6 +829,7 @@ export async function getRecordDetail(recordId: string): Promise<RecordDetail> {
       quantity: Number(mv.quantity),
       occurredAt: mv.occurredAt,
       note: mv.note,
+      correctedAt: mv.correctedAt,
       stockItem: mv.stockItem,
     })),
     payments: payments.map((p) => ({

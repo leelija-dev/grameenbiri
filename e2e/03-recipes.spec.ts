@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { ADMIN, IDS, goto, login } from "./helpers";
+import { ADMIN, IDS, balanceOf, goto, login } from "./helpers";
 
 // Journey 5: recipe -> batch -> balances stay atomic, and an oversized batch
 // is refused before anything is written.
@@ -35,7 +35,16 @@ test("create and activate a recipe, run a batch, block an oversized one", async 
   await page.getByRole("button", { name: "সক্রিয় করুন" }).click();
   await expect(page.getByText("রেসিপি অবস্থা আপডেট হয়েছে।")).toBeVisible();
 
+  // Read the balances BEFORE the batch: earlier journeys hand material to
+  // agents now, so only the delta proves this batch moved what it should.
+  await goto(page, "/stock/raw");
+  const tobaccoBefore = await balanceOf(page, "E2E-TOBACCO");
+  const leafBefore = await balanceOf(page, "E2E-LEAF");
+  const blendBefore = await balanceOf(page, "E2E-BLEND");
+
   // --- batch: 100 out = 60 g tobacco + 40 g leaf --------------------------
+  // run-batch moved to the Raw Material → Blend tab (2026-12-18).
+  await goto(page, "/stock/raw?tab=blend");
   await page.getByRole("button", { name: "ব্যাচ চালান" }).first().click();
   const batch = page.getByRole("dialog");
   await expect(batch).toContainText("ব্যাচ চালান — E2E-RC1");
@@ -43,25 +52,24 @@ test("create and activate a recipe, run a batch, block an oversized one", async 
   await batch.locator('input[name="outputQty"]').fill("100");
   await batch.locator('input[name="lossQty"]').fill("0");
   await batch.getByRole("button", { name: "ব্যাচ চালান" }).click();
-  await expect(page.getByText("ব্যাচ লেখা হয়েছে।")).toBeVisible();
+  await expect(page.getByText("ব্যাচ তৈরি হয়েছে।")).toBeVisible();
 
   // --- balances moved atomically -----------------------------------------
   await goto(page, "/stock");
-  // Scoped to the balances SECTION: /stock redirects to the Raw Material
-  // menu, which also renders a movement ledger naming the same items, so an
-  // unscoped filter matches a balance row AND a ledger row (strict mode).
-  // `:visible` picks the table at md+ and the mobile card below it, so the
-  // same assertion covers both projects.
-  const balances = page.locator('section:has(h2:text("কাঁচা মালের ব্যালেন্স"))');
-  const tobaccoRow = balances.locator("tr:visible, li:visible").filter({ hasText: "E2E-TOBACCO" });
-  const leafRow = balances.locator("tr:visible, li:visible").filter({ hasText: "E2E-LEAF" });
-  const blendRow = balances.locator("tr:visible, li:visible").filter({ hasText: "E2E-BLEND" });
-  await expect(tobaccoRow).toContainText("৯,৯৪০"); // 10000 − 60
-  await expect(leafRow).toContainText("৯,৯৬০"); // 10000 − 40
-  await expect(blendRow).toContainText("১০০"); // output
+  expect(await balanceOf(page, "E2E-TOBACCO")).toBe(tobaccoBefore - 60);
+  expect(await balanceOf(page, "E2E-LEAF")).toBe(leafBefore - 40);
+  expect(await balanceOf(page, "E2E-BLEND")).toBe(blendBefore + 100); // output
 
-  // --- an oversized batch is refused -------------------------------------
-  await goto(page, "/stock/recipes");
+  // The batch row carries its own movement history in a <details>.
+  // `:visible` - below md the table is hidden and the card carries the row.
+  await goto(page, "/stock/raw?tab=blend");
+  const batchesSection = page.locator('section:has(h2:text("সাম্প্রতিক ব্যাচ"))');
+  const history = batchesSection.locator("details:visible").first();
+  await history.locator("summary").click();
+  await expect(history.getByText("E2E-TOBACCO").first()).toBeVisible();
+
+  // --- an oversized batch is refused (the preview disables the submit) -----
+  await goto(page, "/stock/raw?tab=blend");
   await page.getByRole("button", { name: "ব্যাচ চালান" }).first().click();
   const tooBig = page.getByRole("dialog");
   await tooBig.locator('input[name="outputQty"]').fill("100000");

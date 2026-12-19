@@ -6,6 +6,8 @@ import {
   createRecipe,
   listBatches,
   listRecipes,
+  listRevertedBatchIds,
+  revertBatch,
   runBatch,
   setRecipeStatus,
 } from "@/server/stock/recipes";
@@ -286,6 +288,102 @@ describe("runBatch", () => {
     const n1 = Number(first.batchNo.split("-").pop());
     const n2 = Number(second.batchNo.split("-").pop());
     expect(n2).toBe(n1 + 1);
+  });
+
+  it("posts a mix_out per raw and a mix_in for the output, stamped with the batch", async () => {
+    const recipe = await activeRecipe(`${PREFIX}b7`);
+    await stock(FIX.itemId, 1000);
+    await stock(FIX.itemId2, 0);
+
+    const result = await runBatch({
+      recipeId: recipe.id,
+      warehouseId: FIX.warehouseId,
+      outputQty: 800,
+      lossQty: 200,
+      actorId: FIX.userId,
+    });
+
+    const moves = await prisma.stockMovement.findMany({
+      where: { refType: "batch", refId: result.batchId },
+    });
+    expect(moves).toHaveLength(2);
+    const out = moves.find((m) => m.kind === "mix_out");
+    const into = moves.find((m) => m.kind === "mix_in");
+    expect(out?.stockItemId).toBe(FIX.itemId);
+    expect(Number(out?.quantity)).toBe(1000);
+    expect(into?.stockItemId).toBe(FIX.itemId2);
+    expect(Number(into?.quantity)).toBe(800);
+  });
+});
+
+describe("revertBatch", () => {
+  it("posts the opposite movements and restores both balances", async () => {
+    const recipe = await activeRecipe(`${PREFIX}r1`);
+    await stock(FIX.itemId, 1000);
+    await stock(FIX.itemId2, 0);
+    const batch = await runBatch({
+      recipeId: recipe.id,
+      warehouseId: FIX.warehouseId,
+      outputQty: 800,
+      lossQty: 200,
+      actorId: FIX.userId,
+    });
+
+    const { movementIds, batchNo } = await revertBatch({ batchId: batch.batchId, actorId: FIX.userId });
+    expect(batchNo).toBe(batch.batchNo);
+    expect(movementIds).toHaveLength(2);
+
+    expect(await balance(FIX.itemId)).toBe(1000); // raw back in
+    expect(await balance(FIX.itemId2)).toBe(0); // blend taken back out
+
+    const moves = await prisma.stockMovement.findMany({
+      where: { refType: "batch_revert", refId: batch.batchId },
+    });
+    expect(moves).toHaveLength(2);
+    expect(moves.some((m) => m.kind === "mix_in" && m.stockItemId === FIX.itemId)).toBe(true);
+    expect(moves.some((m) => m.kind === "mix_out" && m.stockItemId === FIX.itemId2)).toBe(true);
+
+    expect(await listRevertedBatchIds()).toContain(batch.batchId);
+    expect(
+      await prisma.auditLog.findFirst({ where: { action: "production_batch_reverted", entityId: batch.batchId } }),
+    ).not.toBeNull();
+  });
+
+  it("refuses to revert the same batch twice", async () => {
+    const recipe = await activeRecipe(`${PREFIX}r2`);
+    await stock(FIX.itemId, 1000);
+    await stock(FIX.itemId2, 0);
+    const batch = await runBatch({
+      recipeId: recipe.id,
+      warehouseId: FIX.warehouseId,
+      outputQty: 800,
+      lossQty: 200,
+    });
+
+    await revertBatch({ batchId: batch.batchId });
+    await expect(revertBatch({ batchId: batch.batchId })).rejects.toMatchObject({
+      code: "already_reverted",
+    });
+    expect(await balance(FIX.itemId)).toBe(1000); // the refused revert moved nothing
+  });
+
+  it("cannot revert a blend that has already been used up", async () => {
+    const recipe = await activeRecipe(`${PREFIX}r3`);
+    await stock(FIX.itemId, 1000);
+    await stock(FIX.itemId2, 0);
+    const batch = await runBatch({
+      recipeId: recipe.id,
+      warehouseId: FIX.warehouseId,
+      outputQty: 800,
+      lossQty: 200,
+    });
+    await stock(FIX.itemId2, 100); // 700 of the blend has left the warehouse
+
+    await expect(revertBatch({ batchId: batch.batchId })).rejects.toMatchObject({
+      code: "insufficient",
+    });
+    expect(await balance(FIX.itemId2)).toBe(100); // untouched
+    expect(await balance(FIX.itemId)).toBe(0); // raws stay consumed - the revert never ran
   });
 });
 

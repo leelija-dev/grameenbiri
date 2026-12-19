@@ -45,7 +45,7 @@ export const FIX = {
   warehouseCode2: "SVC-WH-2",
   itemId: "svc-item-1",
   itemCode: "SVC-RAW-1",
-  /** Second item: lets a test dispatch one item successfully and another not. */
+  /** Second item: lets a test move one item successfully and another not. */
   itemId2: "svc-item-2",
   itemCode2: "SVC-RAW-2",
   /** A UoM with no conversion path to anything - for no_path assertions. */
@@ -119,7 +119,8 @@ export async function cleanFixtures(): Promise<void> {
   await prisma.weeklyRecord.deleteMany({
     where: { id: { not: FIX.recordId2 } },
   });
-  // Dispatches reference the agent, so they have to go first.
+  // Legacy dispatch rows (feature removed) still reference the agent; clear
+  // them so an old database cannot block the fixtures.
   await prisma.agentDispatchItem.deleteMany({});
   await prisma.agentDispatch.deleteMany({});
   await prisma.uom.deleteMany({ where: { id: FIX.orphanUomId } });
@@ -200,13 +201,29 @@ export async function resetBalances(): Promise<void> {
     data: { quantity: 0 },
   });
   // item 2 usually has no balance row at all (it exists to be the item that
-  // FAILS a dispatch), so make sure one exists at zero.
+  // FAILS a movement), so make sure one exists at zero.
   await prisma.stockBalance.upsert({
     where: {
       stockItemId_warehouseId: { stockItemId: FIX.itemId2, warehouseId: FIX.warehouseId },
     },
     update: { quantity: 0 },
     create: { stockItemId: FIX.itemId2, warehouseId: FIX.warehouseId, quantity: 0 },
+  });
+}
+
+/**
+ * Force an item's balance in a warehouse - movements now post real stock, so
+ * a test that hands material to an agent needs the warehouse to hold it.
+ */
+export async function setBalance(
+  qty: number,
+  itemId: string = FIX.itemId,
+  warehouseId: string = FIX.warehouseId,
+): Promise<void> {
+  await prisma.stockBalance.upsert({
+    where: { stockItemId_warehouseId: { stockItemId: itemId, warehouseId } },
+    update: { quantity: qty },
+    create: { stockItemId: itemId, warehouseId, quantity: qty },
   });
 }
 

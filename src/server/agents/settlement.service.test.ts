@@ -18,8 +18,10 @@ import {
 import {
   FIX,
   cleanFixtures,
+  resetBalances,
   resetRecords,
   seedFixtures,
+  setBalance,
 } from "../../../test/service-fixtures";
 
 /**
@@ -47,6 +49,7 @@ beforeEach(async () => {
   // Records a test created (and their settlements) must not leak into the
   // next test - both are deletable, unlike weekly_closing.
   await resetRecords();
+  await resetBalances();
   await prisma.agentSettlement.deleteMany({});
 });
 
@@ -60,9 +63,10 @@ async function closedWeek(): Promise<void> {
   );
   await saveDailyEntries(record.id, [{ dateIso: W4.start, net: 1000, scrap: 100 }], admin);
   // 2000 g provided at rate 0.44 g/biri -> expected 4545.455 biri.
+  await setBalance(5000);
   await addRecordMovement(
     record.id,
-    { kind: "opening", stockItemId: FIX.itemId, qty: 2000 },
+    { kind: "given", stockItemId: FIX.itemId, qty: 2000 },
     admin,
   );
   await saveRecordFinal(record.id, admin);
@@ -151,7 +155,8 @@ describe("computeSettlement numbers", () => {
     );
     // 44 g provided -> expected 100 biri, but net is 500 -> excess 400.
     await saveDailyEntries(record.id, [{ dateIso: W4.start, net: 500, scrap: 0 }], admin);
-    await addRecordMovement(record.id, { kind: "opening", stockItemId: FIX.itemId, qty: 44 }, admin);
+    await setBalance(1000);
+    await addRecordMovement(record.id, { kind: "given", stockItemId: FIX.itemId, qty: 44 }, admin);
     await saveRecordFinal(record.id, admin);
     await closeRecord(record.id, admin);
 

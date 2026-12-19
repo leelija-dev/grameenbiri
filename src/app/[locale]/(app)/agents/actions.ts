@@ -7,7 +7,6 @@ import { getLocale } from "next-intl/server";
 import { auth } from "@/lib/auth";
 import { requirePermission } from "@/lib/permissions";
 import { localizeHref } from "@/i18n/routing";
-import { DispatchError, createDispatch, recordMaterialReturn } from "@/server/agents/dispatches";
 import { SettlementError, settleAgent } from "@/server/agents/settlement";
 import { StockError } from "@/server/stock/movements";
 import { AgentError, createAgent, updateAgent } from "@/server/agents";
@@ -16,10 +15,12 @@ import {
   addRecordMovement,
   addRecordPayment,
   closeRecord,
+  deleteRecordMovement,
   openWeekForAgent,
   reopenRecord,
   saveDailyEntries,
   saveRecordFinal,
+  updateRecordMovement,
 } from "@/server/registers/records";
 
 async function requireCtx(perm: string) {
@@ -30,15 +31,9 @@ async function requireCtx(perm: string) {
 }
 
 function mapErr(e: unknown): string {
-  if (e instanceof DispatchError) {
-    if (e.code === "already_returned") return "errAlreadyReturned";
-    if (e.code === "bad_qty") return "errDispatchQty";
-    return "errDispatchQty";
-  }
-  // The stock layer's own errors. Dispatching more than the warehouse holds
-  // throws StockError("insufficient") from the atomic guard, and a return can
-  // throw no_path/bad_qty - without this branch they escaped as a 500.
-  if (e instanceof StockError) return "errDispatchQty";
+  // The stock layer's own errors: an insufficient balance trips the atomic
+  // oversell guard, and a bad qty/no conversion path fails validation.
+  if (e instanceof StockError) return e.code === "insufficient" ? "insufficient" : "bad_qty";
   if (e instanceof SettlementError) {
     if (e.code === "not_closed") return "errNotClosed";
     if (e.code === "earlier_open") return "errEarlierOpen";
@@ -88,41 +83,6 @@ function returnPath(formData: FormData, fallback: string): string {
   const raw = String(formData.get("returnTo") ?? "");
   if (raw.startsWith("/") && !raw.startsWith("//") && !raw.includes("\\")) return raw;
   return fallback;
-}
-
-export async function createDispatchAction(formData: FormData): Promise<void> {
-  const actorId = await requireCtx("agent.dispatch_write");
-  const locale = await getLocale();
-  const agentId = String(formData.get("agentId") ?? "");
-  const warehouseId = String(formData.get("warehouseId") ?? "");
-  const stockItemId = String(formData.get("stockItemId") ?? "");
-  const qty = parseNum(String(formData.get("qty")));
-  const note = String(formData.get("note") ?? "").trim() || null;
-  const back = localizeHref(`/agents/${agentId}`, locale);
-
-  try {
-    await createDispatch({ agentId, warehouseId, items: [{ stockItemId, qty }], note, actorId });
-  } catch (e) {
-    redirect(`${back}?err=${mapErr(e)}`);
-  }
-  redirect(`${back}?msg=dispatch`);
-}
-
-export async function recordReturnAction(formData: FormData): Promise<void> {
-  const actorId = await requireCtx("agent.dispatch_write");
-  const locale = await getLocale();
-  const dispatchId = String(formData.get("dispatchId") ?? "");
-  const agentId = String(formData.get("agentId") ?? "");
-  const stockItemId = String(formData.get("stockItemId") ?? "");
-  const qty = parseNum(String(formData.get("qty")));
-  const back = localizeHref(`/agents/${agentId}`, locale);
-
-  try {
-    await recordMaterialReturn({ dispatchId, stockItemId, qty, actorId });
-  } catch (e) {
-    redirect(`${back}?err=${mapErr(e)}`);
-  }
-  redirect(`${back}?msg=return`);
 }
 
 export async function settleAction(formData: FormData): Promise<void> {
@@ -238,8 +198,15 @@ export async function saveEntriesAction(formData: FormData): Promise<void> {
   }));
   if (rows.length === 0) redirect(withParams(path, locale, { err: "bad_qty" }));
 
+  // Finished-biri target: the section's pickers. Absent (no finished item
+  // configured yet) = save the sheet only, with a hint in the UI.
+  const warehouseId = String(formData.get("warehouseId") ?? "");
+  const biriItemId = String(formData.get("biriItemId") ?? "");
+  const stock =
+    warehouseId && biriItemId ? { warehouseId, biriItemId } : undefined;
+
   try {
-    await saveDailyEntries(recordId, rows, { userId: actorId });
+    await saveDailyEntries(recordId, rows, { userId: actorId }, stock);
   } catch (e) {
     redirect(withParams(path, locale, { err: mapErr(e) }));
   }
@@ -257,8 +224,33 @@ export async function addMovementAction(formData: FormData): Promise<void> {
     await addRecordMovement(
       recordId,
       {
-        kind: String(formData.get("kind") ?? ""),
+        // No kind picker in the UI: every hand-entered row is a give-out.
+        kind: "given",
         stockItemId: String(formData.get("stockItemId") ?? ""),
+        qty: parseNum(String(formData.get("qty"))),
+        note: String(formData.get("note") ?? "").trim() || null,
+        warehouseId: String(formData.get("warehouseId") ?? "") || null,
+      },
+      { userId: actorId },
+    );
+  } catch (e) {
+    redirect(withParams(path, locale, { err: mapErr(e) }));
+  }
+  redirect(withParams(path, locale, { msg: "movement" }));
+}
+
+/** Edit a saved movement row: qty delta posts as a compensating movement. */
+export async function updateMovementAction(formData: FormData): Promise<void> {
+  const actorId = await requireCtx("register.entry");
+  const locale = await getLocale();
+  const movementId = String(formData.get("movementId") ?? "");
+  const agentId = String(formData.get("agentId") ?? "");
+  const path = returnPath(formData, `/agents/${agentId}`);
+
+  try {
+    await updateRecordMovement(
+      movementId,
+      {
         qty: parseNum(String(formData.get("qty"))),
         note: String(formData.get("note") ?? "").trim() || null,
       },
@@ -267,7 +259,23 @@ export async function addMovementAction(formData: FormData): Promise<void> {
   } catch (e) {
     redirect(withParams(path, locale, { err: mapErr(e) }));
   }
-  redirect(withParams(path, locale, { msg: "movement" }));
+  redirect(withParams(path, locale, { msg: "movement_updated" }));
+}
+
+/** Delete a saved movement row: its stock movements are reversed first. */
+export async function deleteMovementAction(formData: FormData): Promise<void> {
+  const actorId = await requireCtx("register.entry");
+  const locale = await getLocale();
+  const movementId = String(formData.get("movementId") ?? "");
+  const agentId = String(formData.get("agentId") ?? "");
+  const path = returnPath(formData, `/agents/${agentId}`);
+
+  try {
+    await deleteRecordMovement(movementId, { userId: actorId });
+  } catch (e) {
+    redirect(withParams(path, locale, { err: mapErr(e) }));
+  }
+  redirect(withParams(path, locale, { msg: "movement_deleted" }));
 }
 
 export async function addPaymentAction(formData: FormData): Promise<void> {

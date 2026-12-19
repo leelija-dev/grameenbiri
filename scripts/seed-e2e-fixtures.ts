@@ -267,10 +267,12 @@ async function main() {
 
     const ctx = { userId: admin.id, canAssign: true };
     const rec = await openWeekForAgent({ agentId: AG2, weekStartIso: iso }, ctx);
-    // net 1000 + scrap 100, opening 2000 g @ 0.44
+    // net 1000 + scrap 100, 2000 g given to the agent @ 0.44
     //   -> expense 484, জের 1516 (the week-2 carry-forward assertion)
+    // The give posts a real `to_agent` outflow, which is why step 5 seeds
+    // 10 000 g of tobacco into the E2E warehouse first.
     await saveDailyEntries(rec.id, [{ dateIso: iso, net: 1000, scrap: 100 }], ctx);
-    await addRecordMovement(rec.id, { kind: "opening", stockItemId: TOBACCO, qty: 2000 }, ctx);
+    await addRecordMovement(rec.id, { kind: "given", stockItemId: TOBACCO, qty: 2000 }, ctx);
     await saveRecordFinal(rec.id, ctx);
     await closeRecord(rec.id, ctx);
     console.log(`closed week: AG-2 @ ${iso} (record ${rec.id})`);

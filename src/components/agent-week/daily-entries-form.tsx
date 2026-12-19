@@ -10,11 +10,18 @@ type DayRow = {
   note: string | null;
 };
 
+type PickerOpt = { id: string; code: string };
+
 /**
  * The week's day rows (PLAN M5, now rendered on the agent page). Server
  * form: values prefilled from the DB; rows submitted with 0/0 delete their
  * saved entry (draft phase) UNLESS the row carries a note - Excel has days
  * with no production and only a remark ("Return from Pintu").
+ *
+ * Saving also posts the FINISHED BIRI those rows produced to warehouse stock
+ * (net and scrap as two tagged rows), so the pickers above the table choose
+ * where that biri lands. With no finished item configured the pickers are
+ * hidden and only the sheet is saved.
  *
  * Responsive rather than dual-rendered: this is a FORM, so rendering a second
  * copy of the inputs for mobile would duplicate every `name`/`aria-label` and
@@ -28,6 +35,8 @@ export function DailyEntriesForm({
   returnTo,
   days,
   canEdit,
+  warehouses,
+  biriItems,
   labels,
 }: {
   recordId: string;
@@ -35,12 +44,65 @@ export function DailyEntriesForm({
   returnTo: string;
   days: DayRow[];
   canEdit: boolean;
-  labels: { date: string; net: string; scrap: string; total: string; note: string; save: string };
+  /** Finished-biri landing spot; empty list = sheet-only saving. */
+  warehouses: PickerOpt[];
+  biriItems: PickerOpt[];
+  labels: {
+    date: string;
+    net: string;
+    scrap: string;
+    total: string;
+    note: string;
+    save: string;
+    warehouse: string;
+    biriItem: string;
+    noBiriItem: string;
+  };
 }) {
+  const postBiri = warehouses.length > 0 && biriItems.length > 0;
   return (
     <form action={saveEntriesAction} className="overflow-x-auto px-5 py-4">
       <input type="hidden" name="recordId" value={recordId} />
       <input type="hidden" name="returnTo" value={returnTo} />
+      {canEdit && postBiri ? (
+        <div className="mb-3 flex flex-wrap items-end gap-3">
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-medium text-muted-foreground" htmlFor="de-wh">
+              {labels.warehouse}
+            </label>
+            <select
+              id="de-wh"
+              name="warehouseId"
+              className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+            >
+              {warehouses.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.code}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-medium text-muted-foreground" htmlFor="de-item">
+              {labels.biriItem}
+            </label>
+            <select
+              id="de-item"
+              name="biriItemId"
+              className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+            >
+              {biriItems.map((i) => (
+                <option key={i.id} value={i.id}>
+                  {i.code}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      ) : null}
+      {canEdit && !postBiri ? (
+        <p className="mb-3 text-xs text-muted-foreground">{labels.noBiriItem}</p>
+      ) : null}
       <table className="w-full text-sm md:min-w-[600px]">
         <thead className="hidden md:table-header-group">
           <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
