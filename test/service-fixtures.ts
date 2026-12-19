@@ -119,10 +119,6 @@ export async function cleanFixtures(): Promise<void> {
   await prisma.weeklyRecord.deleteMany({
     where: { id: { not: FIX.recordId2 } },
   });
-  // Legacy dispatch rows (feature removed) still reference the agent; clear
-  // them so an old database cannot block the fixtures.
-  await prisma.agentDispatchItem.deleteMany({});
-  await prisma.agentDispatch.deleteMany({});
   await prisma.uom.deleteMany({ where: { id: FIX.orphanUomId } });
   // Book, agent, user, warehouse, items and record 2 all stay: they are
   // referenced either by append-only rows or by record 2 itself (which cannot

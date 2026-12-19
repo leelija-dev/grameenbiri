@@ -255,7 +255,6 @@ model StockItem {
   conversions        UomConversion[]
   recordMovements    RecordMovement[]
   recordMaterials    RecordMaterial[]
-  dispatchItems      AgentDispatchItem[]
   agentMaterials     AgentMaterial[]
   biriAssignments    BiriAssignment[]
   batchReceipts      PackagingBatchReceipt[]
@@ -583,7 +582,6 @@ model Agent {
 
   materials     AgentMaterial[]
   weeklyRecords WeeklyRecord[]
-  dispatches    AgentDispatch[]
   settlements   AgentSettlement[]
 }
 
@@ -596,40 +594,6 @@ model AgentMaterial {
   createdAt   DateTime   @default(now())
 
   @@id([agentId, stockItemId])
-}
-
-enum DispatchStatus {
-  open
-  partial
-  closed
-}
-
-model AgentDispatch {
-  id           String         @id @default(cuid())
-  agentId      String
-  agent        Agent          @relation(fields: [agentId], references: [id])
-  status       DispatchStatus @default(open)
-  dispatchedAt DateTime       @default(now())
-  note         String?        @db.VarChar(511)
-
-  items AgentDispatchItem[]
-
-  @@index([agentId, status])
-}
-
-model AgentDispatchItem {
-  id            String        @id @default(cuid())
-  dispatchId    String
-  dispatch      AgentDispatch @relation(fields: [dispatchId], references: [id], onDelete: Cascade)
-  stockItemId   String
-  stockItem     StockItem     @relation(fields: [stockItemId], references: [id])
-  qtySent       Decimal       @db.Decimal(18, 3)
-  qtyReturned   Decimal       @default(0) @db.Decimal(18, 3)
-  returnDate    DateTime?     @db.Date
-  /// Base uom snapshot for the original mixed input (display).
-  original      Json?
-
-  @@index([dispatchId])
 }
 
 model AgentSettlement {
