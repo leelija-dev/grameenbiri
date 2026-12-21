@@ -65,6 +65,7 @@ export async function createAgent(
     phone?: string | null;
     address?: string | null;
     payPerBiri: number;
+    /** Empty from the app (no assignment is collected any more); seeds/tests pass real ids. */
     materialIds: string[];
   },
   actorId: string,
@@ -114,8 +115,9 @@ export async function createAgent(
 
 /**
  * Edit an agent's basic data - exactly the scalars the create form collects
- * MINUS the code and the material list: `code` is the handle other records
- * quote (and is unique), `materials` was decided at creation.
+ * MINUS the code (it is the unique handle other records quote, so it is
+ * generated once and never touched) and the material list (the app no
+ * longer collects one; `createAgent` still accepts it for seeds/tests).
  */
 export async function updateAgent(
   input: {

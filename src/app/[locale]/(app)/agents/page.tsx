@@ -74,19 +74,13 @@ export default async function AgentsPage({
       : tr(errEntry.key as never)
     : null;
 
-  const [agents, rawItems, agentCount] = await Promise.all([
+  const [agents, agentCount] = await Promise.all([
     prisma.agent.findMany({
       where: { deletedAt: null },
       orderBy: { code: "asc" },
       skip: skipFor(page),
       take: PAGE_SIZE,
     }),
-    canManage
-      ? prisma.stockItem.findMany({
-          where: { deletedAt: null, isActive: true, kind: "raw" },
-          select: { id: true, code: true, nameEn: true },
-        })
-      : Promise.resolve([]),
     prisma.agent.count({ where: { deletedAt: null } }),
   ]);
 
@@ -140,7 +134,7 @@ export default async function AgentsPage({
           <h1 className="text-2xl font-semibold tracking-tight">{t("agentsTitle")}</h1>
           <p className="text-sm text-muted-foreground">{t("agentsSubtitle")}</p>
         </div>
-        {canManage ? <AgentDialog items={rawItems} returnTo="/agents" /> : null}
+        {canManage ? <AgentDialog returnTo="/agents" /> : null}
       </div>
 
       {msgText ? (

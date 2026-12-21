@@ -111,12 +111,13 @@ export async function createAgentAction(formData: FormData): Promise<void> {
   const phone = String(formData.get("phone") ?? "").trim() || null;
   const address = String(formData.get("address") ?? "").trim() || null;
   const payPerBiri = parseNum(String(formData.get("payPerBiri")));
-  const materialIds = formData.getAll("materials").map(String);
 
   if (!name || Number.isNaN(payPerBiri)) redirect(withParams(to, locale, { err: "bad_qty" }));
   try {
-    // No `code` in the form: the service mints the next free `AG-###`.
-    await createAgent({ name, phone, address, payPerBiri, materialIds }, actorId);
+    // No `code` (the service mints the next free `AG-###`) and no material
+    // list: the dialog no longer collects one, so an agent starts unassigned
+    // and the footer/estimate fall back to every active raw with a rate.
+    await createAgent({ name, phone, address, payPerBiri, materialIds: [] }, actorId);
   } catch (e) {
     redirect(withParams(to, locale, { err: mapErr(e) }));
   }
@@ -124,9 +125,9 @@ export async function createAgentAction(formData: FormData): Promise<void> {
 }
 
 /**
- * Edit the basic data collected at creation (code + materials are creation-
- * only). Lands back on whoever posted it: the list dialog posts `/agents`,
- * the statement header posts `/agents/[id]`.
+ * Edit an agent's basic data - the scalars the create form collects, minus
+ * the generated `code` (immutable handle). Lands back on whoever posted it:
+ * the list dialog posts `/agents`, the statement header posts `/agents/[id]`.
  */
 export async function updateAgentAction(formData: FormData): Promise<void> {
   const actorId = await requireCtx("agent.manage");

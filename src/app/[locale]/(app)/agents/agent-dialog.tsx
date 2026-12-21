@@ -15,8 +15,6 @@ import { useTranslations } from "next-intl";
 
 import { createAgentAction, updateAgentAction } from "./actions";
 
-type RawItem = { id: string; code: string; nameEn: string };
-
 type ExistingAgent = {
   id: string;
   name: string;
@@ -27,17 +25,17 @@ type ExistingAgent = {
 
 /**
  * Create (no `agent`) or edit (`agent` given) dialog for an agent's basic
- * data. The `code` field is deliberately absent: new agents get the next
- * free `AG-###` handle from the service, and an existing code is immutable
- * (it is the unique handle other records quote). Editing is scalars-only -
- * the material list was fixed at creation, so neither is posted back.
+ * data. Two fields are deliberately absent: `code` (new agents get the next
+ * free `AG-###` handle from the service, and an existing code is immutable -
+ * it is the unique handle other records quote) and the material list (the
+ * app no longer collects one - agents without an assignment fall back to
+ * every active raw with a consumptionPerPic, see `footerMaterials`).
+ * Editing is scalars-only, so neither is posted back.
  */
 export function AgentDialog({
-  items,
   agent,
   returnTo,
 }: {
-  items?: RawItem[];
   agent?: ExistingAgent;
   /** Where a save lands, e.g. `/agents` or `/agents/<id>`. */
   returnTo?: string;
@@ -117,22 +115,6 @@ export function AgentDialog({
               defaultValue={agent?.address ?? ""}
             />
           </div>
-          {editing ? null : (
-            <fieldset className="flex flex-col gap-2">
-              <legend className="mb-1 text-sm font-medium">{t("fMaterial")}</legend>
-              {(items ?? []).map((it) => (
-                <label key={it.id} className="flex cursor-pointer items-center gap-2.5 text-sm">
-                  <input
-                    type="checkbox"
-                    name="materials"
-                    value={it.id}
-                    className="size-4 accent-primary"
-                  />
-                  {it.code} — {it.nameEn}
-                </label>
-              ))}
-            </fieldset>
-          )}
           <div className="flex justify-end gap-2 pt-1">
             <DialogClose render={<Button type="button" variant="ghost">{t("cancel")}</Button>} />
             <Button type="submit">{editing ? t("saveChanges") : t("create")}</Button>
