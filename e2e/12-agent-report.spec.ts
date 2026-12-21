@@ -42,7 +42,7 @@ test("filters an agent's sheets by date range and downloads them", async ({ page
     page.getByText("রেজিস্টার শিট দেখতে একজন এজেন্ট নির্বাচন করুন।"),
   ).toBeVisible();
 
-  // AG-2's seeded closed week is LAST week - filter exactly onto it.
+  // AG-2's seeded week is LAST week - filter exactly onto it.
   const from = weekIso(-1);
   const to = new Date(new Date(`${from}T00:00:00Z`).getTime() + 6 * 86_400_000)
     .toISOString()
@@ -73,6 +73,21 @@ test("filters an agent's sheets by date range and downloads them", async ({ page
   await expect(page.getByText("ইজলা")).toBeVisible();
   // 1000 x 0.18 earned, nothing paid -> negative, so the red DUE branch.
   await expect(page.getByText("DUE:")).toBeVisible();
+
+  // The settlement/dues visual lives on this page now (client request
+  // 2026-12-19): a per-week statement block under every sheet + the history
+  // at the bottom. The settle affordance flips to "already settled" once a
+  // journey has settled this week, so accept either state.
+  await expect(page.getByRole("heading", { name: "সাপ্তাহিক হিসাব" })).toBeVisible();
+  await expect(page.locator("body")).toContainText("রেজিস্টার বাকি");
+  await expect(page.locator("body")).toContainText("হপ্তা আয়");
+  await expect(page.getByRole("heading", { name: "হিসাবের ইতিহাস" })).toBeVisible();
+  await expect(
+    page
+      .getByRole("button", { name: "হিসাব বন্ধ" })
+      .or(page.getByText("ইতিমধ্যে হিসাব হয়ে গেছে।"))
+      .first(),
+  ).toBeVisible();
 
   // Instant download of the CURRENTLY visible filter (report.export, admin).
   const [xlsx] = await Promise.all([

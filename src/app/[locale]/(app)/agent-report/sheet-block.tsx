@@ -113,14 +113,13 @@ export async function SheetBlockView({
     mv.note && mv.note !== "carry-forward" ? mv.note : null,
   );
 
-  const statusBadge =
-    block.status === "closed" ? (
-      <Badge variant="outline">{tr("closed")}</Badge>
-    ) : block.isFinal ? (
-      <Badge variant="default">{tr("final")}</Badge>
-    ) : (
-      <Badge variant="secondary">{tr("draft")}</Badge>
-    );
+  // No lifecycle badges (weeks never freeze): the opening source is the one
+  // piece of state the block still carries - first week vs carried week.
+  const openingBadge = (
+    <Badge variant="outline">
+      {block.carry ? tr("openingCarry") : tr("openingManual")}
+    </Badge>
+  );
 
   const dueNegative = block.footer.due < 0;
 
@@ -134,10 +133,7 @@ export async function SheetBlockView({
         <span className="text-sm text-muted-foreground">
           {block.weekStart} → {block.weekEnd}
         </span>
-        {statusBadge}
-        <Badge variant="outline">
-          {block.openingSource === "carry" ? tr("openingCarry") : tr("openingManual")}
-        </Badge>
+        {openingBadge}
         {block.partial ? <Badge variant="secondary">{t("partial")}</Badge> : null}
       </div>
 

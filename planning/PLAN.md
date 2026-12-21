@@ -49,6 +49,8 @@ responsive, installable PWA.
 | Timeline | Dev as fast as possible → **client demo** → live-user testing (UAT) → parallel-run week → launch. **≈ 4–5 weeks** |
 | Testing | Vitest (≥85% business-logic coverage) + Playwright locally, **synthetic data only** (privacy), UAT script + parallel-run sign-off |
 | Docs | All planning material in `planning/`; development-status tracking in `planning/tracking/` |
+| Entry vs visuals | **Client decision 2026-12-19:** `/agents/[id]` is RAW DATA ENTRY only — three URL tabs (Daily entries · Raw material given · Payments), no derived numbers. Every visual (sheet footer, জের, DUE, settlement, history) lives on `/agent-report` in the spreadsheet's layout |
+| Lifecycle | **Client decision 2026-12-19:** weeks NEVER freeze — no final-save, no close, no reopen. জের carry-forward, DUE and settlement are computed **live** from the previous week's current data on every read (`liveFootersForAgent`); `WeeklyClosing`/`RecordMaterial` tables and the `register.close` permission are dropped |
 
 ## 3. Stack & constraints
 
@@ -137,19 +139,17 @@ Every mutable table: `created_at / updated_at / deleted_at` (soft delete).
 ### 5.3 Registers (core module)
 | Table | Key fields |
 |---|---|
-| `register_books` | id, code, name, **staff_account_id** (ownership → permissions), is_active |
-| `weekly_records` | id, record_code (per-book per-week `Sl. No.`), register_book_id, agent_id, week_start (Mon), week_end, status (`open`,`closed`), opening_source (`manual`\|`carry`), is_final, closed_at |
+| `weekly_records` | id, record_code (per-week `Sl. No.`), agent_id, week_start (Mon), week_end — **no lifecycle columns** (client 2026-12-19: weeks never freeze) |
 | `register_daily_entries` | id, weekly_record_id, entry_date, net_qty, scrap_qty, total_qty — unique(record, date); `total = net + scrap` enforced |
-| `record_movements` | id, weekly_record_id, type (`opening`,`given`(আমাক),`received`(পাওয়া),`return`(রিটার্ন)), stock_item_id, qty_base, original JSON, occurred_at, note |
-| `record_payments` | id, weekly_record_id, kind (`pre_adv`,`advance`,`payment`,`a_c_pay`), amount, paid_on, note |
-| `record_materials` | id, weekly_record_id, stock_item_id, provided, expense, balance — per-material footer rows |
-| `weekly_closings` | id, weekly_record_id, snapshot (net, scrap, scrap_pct, হপ্তা, total_pay, due, per-material জের), computed_at — **immutable** |
+| `record_movements` | id, weekly_record_id, type (`given`(আমাক); legacy `opening`/`received` rows are read-only history), stock_item_id, qty_base, original JSON, occurred_at, note |
 
 **Rules:**
-- Opening of week N = closing of week N−1 (auto carry-forward at record creation)
-- **First-ever record** per book+agent: one-time manual opening, locked after save
-- Save = final: service + DB trigger reject business-field UPDATEs; corrections only via admin corrections surface (reason + audit)
-- Week close → snapshot → next week auto-created suggestion
+- Opening of week N = **live** জের of week N−1 (previous record's current footer balance) — never stored;
+  week 1 starts at 0 (a manual first-ever opening has no entry UI yet — see open questions)
+- DUE carries the same way: week N's `prevDue` = week N−1's **live** DUE
+- Any week stays editable forever; corrections are ordinary edits (stock posts compensating rows)
+- Derived numbers (footer, settlement) are computed from `liveFootersForAgent()` — the agent page,
+  the agent report and settlement all consume that one chain, so they can never disagree
 
 ### 5.4 Agents (external)
 | Table | Key fields |
@@ -187,32 +187,33 @@ Roles (seeded): `admin`, `agent_handler`, `packaging`, `register_entry`, `viewer
 **Multi-role per user → permission union.** Admin controls two toggles per user:
 `register.read` (agent-handler visibility) and `report.export`.
 
-| Permission | admin | agent_handler¹ | packaging | register_entry² | viewer |
+| Permission | admin | agent_handler¹ | packaging | register_entry | viewer |
 |---|:-:|:-:|:-:|:-:|:-:|
 | `user.manage` `role.manage` `settings.manage` `audit.read` | ✅ | – | – | – | – |
 | `stock.read` | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `stock.write` `production.batch_write` | ✅ | ✅ | ✅ | – | – |
 | `warehouse.manage` `recipe.manage` | ✅ | – | – | – | – |
 | `recipe.read` | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `register.entry` `register.close` | ✅ | – | – | ✅ (own book) | – |
-| `register.assign_books` | ✅ | – | – | – | – |
-| `agent.manage` `agent.dispatch_write` `agent.settlement_write` | ✅ | ✅ | – | – | – |
+| `register.entry` | ✅ | – | – | ✅ | – |
+| `agent.manage` `agent.settlement_write` | ✅ | ✅ | – | – | – |
 | `agent.read` `packaging.read` `payment.read` | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `packaging.entry` | ✅ | – | ✅ | – | – |
-| `payment.write` | ✅ | ✅ | ✅ | ✅ (own records) | – |
+| `payment.write` | ✅ | ✅ | ✅ | ✅ | – |
 | `report.read` | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `report.export` | ✅ | **admin-decided** | **admin-decided** | **admin-decided** | **admin-decided** |
-| `register.read` | ✅ | **admin-decided** | ✅ | ✅ (own) | ✅ |
+| `register.read` | ✅ | **admin-decided** | ✅ | ✅ | ✅ |
 
 ¹ default: no register read — granted per user by admin.
-² scoped to own book via `register_books.staff_account_id`.
+(25 catalog codes: `register.close` dropped with the week lifecycle and
+`agent.dispatch_write` with the dispatch flow — both client decisions.)
 
 **Three enforcement layers:** (1) nav/UI hiding (UX only) → (2) server layout/session permission check →
 (3) **service-layer permission guard + repository row-scoping** (book ownership enforced in queries).
 Permission-catalog test: every guard code must exist in seeds (test-enforced).
 
-**Corrections:** staff see *"Save cannot be changed after saving — ask admin; double-check before final save"*
-confirm dialog; post-save read-only; **admin-only corrections surface** (reason mandatory → audit).
+**Corrections:** register weeks never freeze (client 2026-12-19) — staff edit saved rows at any
+time; movements correct via compensating stock rows and every write is audited. `data.correct`
+(admin-only) still gates the packaging corrections surface.
 
 ## 7. Module specs
 
@@ -220,7 +221,10 @@ confirm dialog; post-save read-only; **admin-only corrections surface** (reason 
 - **M2 Dashboard** — role-aware KPIs; navigator grid (books × week, entry counts, status, quick-open).
 - **M3 Stock** — items/UoM/warehouse CRUD; movement entry with **mixed-UoM input** ("2 bag + 300 g" → base + originals), live balance preview, insufficient-stock blocked; history + filters.
 - **M4 Recipes** — ratio editor with live sum badge (must = 100), versioning; batch screen: required-vs-available → single transaction (consume raws, create blend, record loss, yield).
-- **M5 Registers** — book list (own/all) → weekly grid → record detail: opening (auto/manual), daily rows (pic), movements (আমাক/পাওয়া/রিটার্ন), payments, **live footer** (per-material provided/খরচ/জের, totals, scrap%, হপ্তা, Total Pay, DUE-red), final-save flow, close + carry-forward.
+- **M5 Registers** — the agent page is RAW ENTRY in three URL tabs (daily rows in pic, raw material
+  given — with its hand-over date — and payments); no lifecycle and no derived numbers live there.
+  Every visual (footer জের/খরচ/হপ্তা/DUE, settlement statement + Settle action, history) is on
+  `/agent-report`, laid out like the spreadsheet.
 - **M6 Agents** — CRUD (+pay_per_biri, material list), dispatch/return (mixed UoM), settlements, statement report.
 - **M7 Packaging** — grid = Date | Bindu | Gram | Filter | Other | Total Pic (auto) | Bag | Work | Pay Dt. | Pay | Balance | Remarks; brands from stock items; final-save rule.
 - **M8 Payments** — manual records per party, running balances, DUE ledger.
@@ -232,7 +236,7 @@ confirm dialog; post-save read-only; **admin-only corrections surface** (reason 
 
 - **Auth:** Auth.js v5, argon2/bcrypt hashes, DB sessions (revocable), admin-configurable lifetime, lockout, rate limits (DB-backed, trusted-proxy aware)
 - **AuthZ:** three layers (§6); row-scoping in repositories
-- **Integrity:** all balance ops in one transaction + `FOR UPDATE`; append-only ledgers & audit (UPDATE/DELETE rejected at service + DB level); `DECIMAL` everywhere; constraints (`total=net+scrap`, ratio=100, unique week code, unique record+date); server-side computation of carry-forward/DUE; final-save flag
+- **Integrity:** all balance ops in one transaction + `FOR UPDATE`; append-only ledgers & audit (UPDATE/DELETE rejected at service + DB level); `DECIMAL` everywhere; constraints (`total=net+scrap`, ratio=100, unique week code, unique record+date); server-side LIVE computation of carry-forward/DUE (`liveFootersForAgent` — one chain feeds page, report and settlement)
 - **API:** strict validation on every input, CSRF (Auth.js + SameSite), same-origin only, security headers once in `lib/security-headers` (CSP, HSTS, X-Frame-Options DENY, nosniff), generic error messages (details to logs), secret-protected `/api/cron/*`
 - **Ops:** secrets only in hPanel env vars (never in git/images), auto-SSL, private repo, dependency audits in CI (`pnpm audit`), non-negotiable `.gitignore`
 - **Audit:** every mutation → `audit_logs`; login/permission events always; viewer in admin
@@ -241,7 +245,7 @@ confirm dialog; post-save read-only; **admin-only corrections surface** (reason 
 ## 9. Testing strategy
 
 - **Vitest unit:** formulas (খরচ/জের/হপ্তা/DUE/scrap%), ratio validation, UoM chaining, carry-forward, sequence codes, bn/en digit conversion, mixed-UoM parser
-- **Vitest service:** transaction rollback, concurrent movement safety, final-save rejection, book row-scoping, permission matrix (every guard × role)
+- **Vitest service:** transaction rollback, concurrent movement safety, always-editable writes (never-freeze), live carry-forward chain, permission matrix (every guard × role)
 - **Vitest route:** endpoint auth/validation/CSRF
 - **Playwright E2E (local, desktop + mobile viewport):** 10 critical journeys — login (email+phone), register entry→final save→read-only, first-week manual opening + lock, week-2 carry-forward, recipe→batch→balances atomic + insufficient blocked, dispatch→return→settlement→DUE, packaging totals, report job→download, viewer 403, bn locale digits/labels, PWA install
 - **i18n lint:** no hard-coded strings; bn+en catalogs complete

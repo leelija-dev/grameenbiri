@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { ADMIN, IDS, goto, login, openAgentWeek, weekIso } from "./helpers";
+import { ADMIN, IDS, goto, login, weekIso } from "./helpers";
 
 /**
  * Modal viewport guard: every dialog, drawer and popover must fit the screen
@@ -55,22 +55,6 @@ function button(page: Page, name: string | RegExp): Locator {
 const DIALOG = '[data-slot="dialog-content"]';
 const SHEET = '[data-slot="sheet-content"]';
 const POPOVER = '[data-slot="popover-content"]';
-
-/**
- * Land on an agent's week (the record states below are created by
- * 02-register.spec.ts: AG-1/week0 final, AG-3/week1 closed, AG-2/week0 open).
- * Returns the trigger so it fits the Modal.open contract.
- */
-async function agentWeekTrigger(
-  page: Page,
-  agentId: string,
-  offset: number,
-  name: string | RegExp,
-): Promise<Locator | null> {
-  await openAgentWeek(page, agentId, offset);
-  const trigger = button(page, name);
-  return (await trigger.count()) > 0 ? trigger : null;
-}
 
 const MODALS: Modal[] = [
   // --- stock ---------------------------------------------------------------
@@ -169,34 +153,16 @@ const MODALS: Modal[] = [
     path: "/agents",
     open: (p) => button(p, /এজেন্ট\s*\+/),
   },
-  {
-    name: "record/final-save",
-    path: `/agents/${IDS.ag2}?week=${weekIso(2)}`,
-    // AG-2/week2 is a draft record (02-register opens it) -> final-save dialog.
-    open: (p) => agentWeekTrigger(p, IDS.ag2, 2, "সেভ (চূড়ান্ত)"),
-    optional: true,
-  },
-  {
-    name: "record/close-week",
-    path: `/agents/${IDS.ag1}?week=${weekIso(0)}`,
-    // AG-1/week0 is final -> the close-week dialog.
-    open: (p) => agentWeekTrigger(p, IDS.ag1, 0, "সপ্তাহ বন্ধ"),
-    optional: true,
-  },
-  {
-    name: "record/reopen",
-    path: `/agents/${IDS.ag3}?week=${weekIso(1)}`,
-    // AG-3/week1 is closed -> the admin reopen dialog.
-    open: (p) => agentWeekTrigger(p, IDS.ag3, 1, "পুনরায় খুলুন"),
-    optional: true, // only on an already-closed record
-  },
 
   // --- agents --------------------------------------------------------------
   {
+    // The settle dialog lives on the report now (client request 2026-12-19:
+    // the entry page is raw data only). 02-register opens AG-1's current
+    // week, so its block - and this button - exist by the time we run.
     name: "agents/settle",
-    path: `/agents/${IDS.ag1}`,
+    path: `/agent-report?agentId=${IDS.ag1}&from=${weekIso(0)}&to=${weekIso(0)}`,
     open: (p) => button(p, "হিসাব বন্ধ"),
-    optional: true, // only when a closed week is still unsettled
+    optional: true, // only when that week has an unsettled record
   },
 
   // --- chrome --------------------------------------------------------------

@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
-import { computeFooter, type FooterResult, type MaterialInput } from "@/server/registers/formulas";
-import { footerMaterials, prevDueFor } from "@/server/registers/records";
+import type { FooterResult } from "@/server/registers/formulas";
+import { liveFootersForAgent } from "@/server/registers/records";
 
 import type { Cell, ReportSheet } from "./index";
 
@@ -15,13 +15,13 @@ import type { Cell, ReportSheet } from "./index";
  *
  * Range rules (client decisions, 2026-12-17):
  *   - daily rows are CLIPPED to from..to; a clipped week gets `partial: true`
- *   - the opening row always shows: kind=opening (the carry-forward from the
- *     previous week) plus anything dated outside the visible days, so the
- *     opening reflects what was carried into the filtered range
- *   - the footer (ইজলা / ছাঁটি% / খরচ / জের / DUE) is the REGISTER'S full-week
- *     footer, recomputed with the exact computeFooter path the register sheet
- *     uses - over whole weeks it ties out to the digit, over clipped weeks the
- *     `partial` badge explains the difference
+ *   - the opening row shows last week's LIVE balance per material (the
+ *     carry, from the footer chain) plus anything dated outside the visible
+ *     days, so it reflects what was carried into the filtered range
+ *   - the footer (ইজলা / ছাঁটি% / খরচ / জের / DUE) is the week's LIVE footer
+ *     from `liveFootersForAgent` - the exact numbers the entry page and
+ *     settlement read - so over clipped weeks the `partial` badge explains
+ *     any difference against the visible days
  */
 
 export class AgentReportError extends Error {
@@ -76,12 +76,11 @@ export type SheetBlock = {
   recordCode: string;
   weekStart: string;
   weekEnd: string;
-  status: "open" | "closed";
-  isFinal: boolean;
-  openingSource: "manual" | "carry";
+  /** An earlier week exists - its live balance is this block's opening. */
+  carry: boolean;
   /** The range clips this week (partial week - footer stays full-week). */
   partial: boolean;
-  /** Opening row: carry-forward + everything dated outside the visible days. */
+  /** Opening row: last week's live balance + everything dated outside the days. */
   openingMovements: SheetMovement[];
   /** Payments dated before the range start (Excel's "Pre Adv" line). */
   openingPayments: SheetPayment[];
@@ -165,9 +164,11 @@ export async function buildAgentReport(params: {
   });
   if (!agent) throw new AgentReportError("agent_not_found");
 
-  // Records whose week OVERLAPS the range, ascending - one block each.
-  const [materials, records] = await Promise.all([
-    footerMaterials(agent.id),
+  // Records whose week OVERLAPS the range, ascending - one block each -
+  // plus the agent's live footer chain (the single source of every footer
+  // and opening value this report shows).
+  const [chain, records] = await Promise.all([
+    liveFootersForAgent(agent.id),
     prisma.weeklyRecord.findMany({
       where: {
         agentId: agent.id,
@@ -185,6 +186,7 @@ export async function buildAgentReport(params: {
       },
     }),
   ]);
+  const codeById = new Map(chain.materials.map((m) => [m.stockItemId, m.code]));
 
   const blocks: SheetBlock[] = [];
 
@@ -209,9 +211,23 @@ export async function buildAgentReport(params: {
       iso: iso(mv.occurredAt),
     });
 
-    // Partition movements: opening (and anything dated outside the visible
-    // days) lands on the opening row; the rest on their day.
-    const openingMovements: SheetMovement[] = [];
+    // This week's place in the live chain: its footer, and the previous
+    // week's footer (whose balance IS this week's opening).
+    const chainRow = chain.rows.find((r) => r.id === record.id);
+    if (!chainRow) continue;
+
+    // The opening row: last week's live balance per material (the carry),
+    // then real rows dated outside the visible days (or stray opening rows).
+    const openingMovements: SheetMovement[] = (chainRow.prev?.materials ?? [])
+      .filter((m) => Number(m.balance) !== 0)
+      .map((m) => ({
+        stockItemId: m.stockItemId,
+        code: codeById.get(m.stockItemId) ?? m.stockItemId,
+        kind: "opening" as const,
+        qty: Number(m.balance),
+        note: null,
+        iso: weekStartIso,
+      }));
     const dayMovements = new Map<string, SheetMovement[]>();
     for (const mv of record.movements) {
       const m = toMovement(mv);
@@ -278,43 +294,19 @@ export async function buildAgentReport(params: {
       { net: 0, scrap: 0, total: 0 },
     );
 
-    // The footer: identical inputs to getRecordDetail (ALL entries, opening +
-    // given movements, ALL payments, DUE from the previous closing).
-    const prevDue = await prevDueFor(record);
-    const materialInputs: MaterialInput[] = materials.map((m) => {
-      let opening = 0;
-      let received = 0;
-      for (const mv of record.movements) {
-        if (mv.stockItemId !== m.stockItemId) continue;
-        if (mv.kind === "opening") opening += Number(mv.quantity);
-        // given = the current kind; received = legacy rows before the rename.
-        else if (mv.kind === "given" || mv.kind === "received") received += Number(mv.quantity);
-      }
-      return { stockItemId: m.stockItemId, opening, received, rate: m.rate };
-    });
-    const footer = computeFooter({
-      entries: record.dailyEntries.map((e) => ({ net: Number(e.netQty), scrap: Number(e.scrapQty) })),
-      materials: materialInputs,
-      payments: record.payments.map((p) => Number(p.amount)),
-      prevDue,
-      payPerBiri: Number(agent.payPerBiri),
-    });
-
     blocks.push({
       recordId: record.id,
       recordCode: record.recordCode,
       weekStart: weekStartIso,
       weekEnd: weekEndIso,
-      status: record.status,
-      isFinal: record.isFinal,
-      openingSource: record.openingSource,
+      carry: chainRow.prev !== null,
       partial: rangeStartIso !== weekStartIso || rangeEndIso !== weekEndIso,
       openingMovements,
       openingPayments,
       days,
       trailingPayments,
       totals,
-      footer,
+      footer: chainRow.footer,
     });
   }
 
@@ -327,7 +319,7 @@ export async function buildAgentReport(params: {
     },
     from: params.from,
     to: params.to,
-    materials: materials.map((m) => ({
+    materials: chain.materials.map((m) => ({
       stockItemId: m.stockItemId,
       code: m.code,
       nameBn: m.nameBn,

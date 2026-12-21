@@ -254,7 +254,6 @@ model StockItem {
   batchItems         ProductionBatchItem[]
   conversions        UomConversion[]
   recordMovements    RecordMovement[]
-  recordMaterials    RecordMaterial[]
   agentMaterials     AgentMaterial[]
   biriAssignments    BiriAssignment[]
   batchReceipts      PackagingBatchReceipt[]
@@ -417,17 +416,13 @@ model ProductionBatchItem {
 
 // ---------------------------------------------------------------------------
 // Agent weeks (the register sheet's data - the BOOK concept is gone)
+//
+// Client decision (2026-12-19): weeks NEVER freeze. There is no final-save,
+// no close, no reopen - staff can correct any day of any week at any time,
+// and every derived number (জের carry-forward, DUE, settlement) is computed
+// LIVE from the previous week's current data at read time (see
+// `liveFootersForAgent` in src/server/registers/records.ts).
 // ---------------------------------------------------------------------------
-
-enum WeeklyRecordStatus {
-  open
-  closed
-}
-
-enum OpeningSource {
-  manual // first-ever record per book+agent, one-time, then locked
-  carry // auto carry-forward from previous week's closing
-}
 
 model WeeklyRecord {
   id             String            @id @default(cuid())
@@ -437,26 +432,15 @@ model WeeklyRecord {
   agent          Agent             @relation(fields: [agentId], references: [id])
   weekStart      DateTime          @db.Date // Monday (configurable app setting)
   weekEnd        DateTime          @db.Date
-  status         WeeklyRecordStatus @default(open)
-  openingSource  OpeningSource
-  /// Final-save flag: after save, business fields are immutable except via
-  /// the admin corrections surface.
-  isFinal        Boolean           @default(false)
-  finalAt        DateTime?
-  finalById      String?
-  closedAt       DateTime?
   createdAt      DateTime          @default(now())
   updatedAt      DateTime          @updatedAt
 
   dailyEntries RegisterDailyEntry[]
   movements    RecordMovement[]
   payments     RecordPayment[]
-  materials    RecordMaterial[]
-  closings     WeeklyClosing[]
 
   @@unique([agentId, weekStart])
   @@unique([weekStart, recordCode])
-  @@index([status, weekStart])
 }
 
 model RegisterDailyEntry {
@@ -523,44 +507,6 @@ model RecordPayment {
   createdAt       DateTime      @default(now())
 
   @@index([weeklyRecordId])
-}
-
-/// Per-material footer rows (PLAN §5.3): provided = opening + all received,
-/// খরচ = (net+scrap) × rate, জের = provided − খরচ → next week's opening.
-model RecordMaterial {
-  id              String        @id @default(cuid())
-  weeklyRecordId  String
-  weeklyRecord    WeeklyRecord  @relation(fields: [weeklyRecordId], references: [id], onDelete: Cascade)
-  stockItemId     String
-  stockItem       StockItem     @relation(fields: [stockItemId], references: [id])
-  provided        Decimal       @db.Decimal(18, 3)
-  expense         Decimal       @db.Decimal(18, 3)
-  balance         Decimal       @db.Decimal(18, 3)
-  /// Snapshot of the consumption rate used, for exact recomputation later.
-  rateUsed        Decimal       @db.Decimal(18, 6)
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
-
-  @@unique([weeklyRecordId, stockItemId])
-}
-
-/// Immutable week-close snapshots (PLAN §5.3). Never updated: reopening a
-/// week appends a NEW snapshot (latest computedAt wins), so a unique
-/// per-record constraint would block legitimate re-closes.
-model WeeklyClosing {
-  id              String        @id @default(cuid())
-  weeklyRecordId  String
-  weeklyRecord    WeeklyRecord  @relation(fields: [weeklyRecordId], references: [id], onDelete: Cascade)
-  netTotal        Decimal       @db.Decimal(18, 3)
-  scrapTotal      Decimal       @db.Decimal(18, 3)
-  scrapPct        Decimal       @db.Decimal(8, 4)
-  haptaEarned     Decimal       @db.Decimal(18, 2) // হপ্তা = net × pay_per_biri
-  totalPay        Decimal       @db.Decimal(18, 2)
-  due             Decimal       @db.Decimal(18, 2) // paid + advance − earned, cumulative
-  snapshot        Json          // per-material জের + payment rows at close
-  computedAt      DateTime      @default(now())
-
-  @@index([weeklyRecordId, computedAt])
 }
 
 // ---------------------------------------------------------------------------

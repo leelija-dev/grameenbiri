@@ -7,9 +7,12 @@ import { FIX, resetBalances, resetRecords, seedFixtures } from "@test/service-fi
 import { settleAction } from "./actions";
 
 /**
- * Action tests for agent settlement (PLAN M6). The redirect carries a
- * localized message code (`msg=...` / `err=...`) plus the agent page, which
- * is how the UI decides what to toast.
+ * Action tests for agent settlement (PLAN M6). The settle button lives on
+ * /agent-report now (client request 2026-12-19), so the redirect carries the
+ * report's own filtered view (agentId/from/to) plus the outcome code
+ * (`msg=settled` / `err=...`) - that is how the report page toasts.
+ *
+ * Settlement itself computes LIVE: an open week settles like any other.
  */
 
 const W4 = { start: "2026-12-21", end: "2026-12-27" };
@@ -27,31 +30,11 @@ beforeEach(async () => {
 
 describe("settleAction", () => {
   /**
-   * Close week 2 for agent 1 - used to prove the earlier-open guard: week 2
-   * can be closed, but week 1 is still a draft so its carry is not final.
+   * Agent 2 has no earlier weeks, so one of their weeks settles cleanly -
+   * with entries and NO close anywhere (weeks never freeze).
    */
-  async function closeWeek2(): Promise<void> {
-    const { saveEntriesAction, saveFinalAction, closeRecordAction } = await import("./actions");
-    const back = `/agents/${FIX.agentId}`;
-    const fd = form({ recordId: FIX.recordId2, returnTo: back });
-    fd.append("date", FIX.week2Start);
-    fd.append("net", "১০০০");
-    fd.append("scrap", "১০০");
-    await saveEntriesAction(fd).catch(() => undefined);
-    await saveFinalAction(form({ recordId: FIX.recordId2, returnTo: back })).catch(
-      () => undefined,
-    );
-    await closeRecordAction(form({ recordId: FIX.recordId2, returnTo: back })).catch(
-      () => undefined,
-    );
-  }
-
-  /**
-   * Agent 2 has no earlier weeks at all, so a week of theirs can genuinely be
-   * settled - agent 1 never can while week 1 is a draft.
-   */
-  async function closedWeekForAgent2(open: boolean): Promise<void> {
-    const { saveEntriesAction, saveFinalAction, closeRecordAction } = await import("./actions");
+  async function weekForAgent2(): Promise<void> {
+    const { saveEntriesAction } = await import("./actions");
     const { openWeekForAgent } = await import("@/server/registers/records");
     await openWeekForAgent(
       { agentId: FIX.agentId2, weekStartIso: W4.start },
@@ -61,20 +44,11 @@ describe("settleAction", () => {
       where: { agentId: FIX.agentId2, weekStart: new Date(W4.start) },
     });
 
-    const back = `/agents/${FIX.agentId2}`;
-    const fd = form({ recordId: record.id, returnTo: back });
+    const fd = form({ recordId: record.id, returnTo: `/agents/${FIX.agentId2}` });
     fd.append("date", W4.start);
     fd.append("net", "১০০০");
     fd.append("scrap", "১০০");
     await saveEntriesAction(fd).catch(() => undefined);
-    if (open) return;
-
-    await saveFinalAction(form({ recordId: record.id, returnTo: back })).catch(
-      () => undefined,
-    );
-    await closeRecordAction(form({ recordId: record.id, returnTo: back })).catch(
-      () => undefined,
-    );
   }
 
   it("refuses a user without agent.settlement_write", async () => {
@@ -84,43 +58,53 @@ describe("settleAction", () => {
     ).rejects.toMatchObject({ name: "PermissionDenied" });
   });
 
-  it("maps an open record to errNotClosed", async () => {
-    await closedWeekForAgent2(true);
-    await settleAction(form({ agentId: FIX.agentId2, weekStart: W4.start })).catch(
-      () => undefined,
-    );
+  it("settles an OPEN week and lands back on the report's filtered view", async () => {
+    await weekForAgent2();
+
+    await settleAction(
+      form({ agentId: FIX.agentId2, weekStart: W4.start, from: W4.start, to: W4.end }),
+    ).catch(() => undefined);
+
     expect(lastRedirect()).toBe(
-      `/agents/${FIX.agentId2}?err=errNotClosed&week=${W4.start}`,
+      `/agent-report?agentId=${FIX.agentId2}&from=${W4.start}&to=${W4.end}&msg=settled`,
     );
+    expect(await prisma.agentSettlement.count({ where: { agentId: FIX.agentId2 } })).toBe(1);
   });
 
-  it("maps an open EARLIER week to errEarlierOpen", async () => {
-    // Week 1 is a draft, so week 2's carry chain is not final even though
-    // week 2 itself is closed.
-    await closeWeek2();
-    await settleAction(form({ agentId: FIX.agentId, weekStart: "2026-12-07" })).catch(
-      () => undefined,
-    );
-    expect(lastRedirect()).toBe(
-      `/agents/${FIX.agentId}?err=errEarlierOpen&week=2026-12-07`,
-    );
-  });
-
-  it("settles a closed week, then refuses to settle it twice", async () => {
-    await closedWeekForAgent2(false);
+  it("defaults the report range to the settled week itself", async () => {
+    await weekForAgent2();
 
     await settleAction(form({ agentId: FIX.agentId2, weekStart: W4.start })).catch(
       () => undefined,
     );
-    expect(lastRedirect()).toBe(`/agents/${FIX.agentId2}?msg=settled&week=${W4.start}`);
+
+    expect(lastRedirect()).toBe(
+      `/agent-report?agentId=${FIX.agentId2}&from=${W4.start}&to=${W4.start}&msg=settled`,
+    );
+  });
+
+  it("refuses to settle the same week twice with err=errSettleExists", async () => {
+    await weekForAgent2();
+
+    await settleAction(form({ agentId: FIX.agentId2, weekStart: W4.start })).catch(
+      () => undefined,
+    );
     expect(await prisma.agentSettlement.count({ where: { agentId: FIX.agentId2 } })).toBe(1);
 
     await settleAction(form({ agentId: FIX.agentId2, weekStart: W4.start })).catch(
       () => undefined,
     );
     expect(lastRedirect()).toBe(
-      `/agents/${FIX.agentId2}?err=errSettleExists&week=${W4.start}`,
+      `/agent-report?agentId=${FIX.agentId2}&from=${W4.start}&to=${W4.start}&err=errSettleExists`,
     );
     expect(await prisma.agentSettlement.count({ where: { agentId: FIX.agentId2 } })).toBe(1);
+  });
+
+  it("maps an unknown agent to err=errAgentMissing", async () => {
+    await settleAction(form({ agentId: "ghost", weekStart: W4.start })).catch(() => undefined);
+
+    expect(lastRedirect()).toBe(
+      `/agent-report?agentId=ghost&from=${W4.start}&to=${W4.start}&err=errAgentMissing`,
+    );
   });
 });

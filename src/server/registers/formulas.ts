@@ -52,7 +52,7 @@ export type FooterInput = {
   materials: MaterialInput[];
   /** Payment amounts this week (all kinds). */
   payments: number[];
-  /** DUE carried in from the previous closed week. */
+  /** DUE carried in from the previous week (live, never snapshotted). */
   prevDue: number;
   /** agent.pay_per_biri. */
   payPerBiri: number;

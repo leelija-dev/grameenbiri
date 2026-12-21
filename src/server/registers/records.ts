@@ -3,15 +3,17 @@ import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { recordAudit } from "@/lib/audit";
 import { applyMovement, prepareMovement, StockError } from "@/server/stock/movements";
-import { computeFooter, recordCodeFor, weekBounds, type MaterialInput } from "./formulas";
+import { computeFooter, recordCodeFor, weekBounds, type FooterResult, type MaterialInput } from "./formulas";
 
 /**
  * The agent's weekly sheet data (PLAN §5.3 / M4) - the spreadsheet's heart,
- * now reached from the agent page instead of a register book.
+ * reached from the agent page instead of a register book.
  *
- * Lifecycle: draft (editable) -> save final (locked) -> close (immutable
- * snapshot + carry-forward). Reopen (admin) appends a NEW closing on the
- * next close - snapshots are never edited (DB triggers enforce it).
+ * Weeks NEVER freeze (client decision 2026-12-19): no final-save, no close,
+ * no reopen. Any week stays editable forever, and everything derived from a
+ * week is computed live - `liveFootersForAgent` below is the single source
+ * of the footer (জের / DUE / হপ্তা) for the agent page, the agent report and
+ * settlement.
  *
  * Sheet rows move REAL warehouse stock (client decision 2026-12-18):
  *   - a `given` movement posts an atomic `to_agent` outflow in the SAME
@@ -23,9 +25,9 @@ import { computeFooter, recordCodeFor, weekBounds, type MaterialInput } from "./
  *     already left the warehouse when it was given to the agent.
  *
  * Derived footer inputs (never stored twice):
- *   opening = Σ record_movements(kind=opening) per material
+ *   opening = previous week's জের + any manual opening rows (per material)
  *   given   = Σ record_movements(kind=given | received)  (received = legacy rows)
- *   prevDue = latest closing of any earlier record of THIS agent
+ *   prevDue = previous week's live DUE (0 for the agent's first week)
  *
  * There is no book any more: scope is the page's permission gate, not row
  * ownership (the book-based visibility rules went with the books).
@@ -36,13 +38,10 @@ export class RecordError extends Error {
     public code:
       | "not_found"
       | "exists"
-      | "final"
-      | "closed"
-      | "not_final"
-      | "no_entries"
       | "bad_date"
       | "bad_qty"
-      | "forbidden",
+      | "forbidden"
+      | "entry_exists",
     message?: string,
   ) {
     super(message ?? code);
@@ -52,21 +51,10 @@ export class RecordError extends Error {
 
 type Ctx = { userId: string };
 
-async function loadRecordForWrite(recordId: string) {
+async function loadRecord(recordId: string) {
   const record = await prisma.weeklyRecord.findUnique({ where: { id: recordId } });
   if (!record) throw new RecordError("not_found");
   return record;
-}
-
-async function loadRecordForRead(recordId: string) {
-  const record = await prisma.weeklyRecord.findUnique({ where: { id: recordId } });
-  if (!record) throw new RecordError("not_found");
-  return record;
-}
-
-function assertDraft(record: { isFinal: boolean; status: string }) {
-  if (record.isFinal) throw new RecordError("final");
-  if (record.status !== "open") throw new RecordError("closed");
 }
 
 // ---------------------------------------------------------------------------
@@ -78,7 +66,8 @@ export type WeekCell = {
   weekEnd: string;
   recordId: string | null;
   recordCode: string | null;
-  status: string | null;
+  /** True when the week's sheet carries at least one day row. */
+  hasEntries: boolean;
   agentName: string | null;
 };
 
@@ -103,7 +92,7 @@ async function weekCells(
       weekEnd: end.toISOString().slice(0, 10),
       recordId: null,
       recordCode: null,
-      status: null,
+      hasEntries: false,
       agentName: null,
     });
   }
@@ -128,7 +117,7 @@ async function weekCells(
     if (r) {
       cell.recordId = r.id;
       cell.recordCode = r.recordCode;
-      cell.status = r.status;
+      cell.hasEntries = r.dailyEntries.length > 0;
       cell.agentName = r.agent.name;
     }
   }
@@ -146,61 +135,32 @@ export async function listWeeksForAgent(agentId: string, anchor?: Date): Promise
 
 
 // ---------------------------------------------------------------------------
-// Create (Sl. No. sequence + opening carry-forward)
+// Create (Sl. No. sequence)
 // ---------------------------------------------------------------------------
 
-type CoreRecordInput = {
-  agentId: string;
-  weekStart: Date;
-  recordCode: string;
-  /** Previous record of the SAME agent - its latest closing is the জের source. */
-  prevRecordId: string | null;
-};
-
 /**
- * Create the record + materialise the carry-forward in one transaction, and
- * audit it. The whole opening semantics of the week live here, in one place.
+ * Create the record and audit it. Nothing derived is written here: the
+ * week's opening জের and DUE come from the live chain at read time
+ * (`liveFootersForAgent`), so a week opened out of order - or an earlier
+ * week corrected later - simply recomputes on the next read.
  */
-async function createRecordCore(input: CoreRecordInput, userId: string) {
-  const prevClosing = input.prevRecordId
-    ? await prisma.weeklyClosing.findFirst({
-        where: { weeklyRecordId: input.prevRecordId },
-        orderBy: { computedAt: "desc" },
-      })
-    : null;
-  const carry = prevClosing !== null;
-  const snapshot = (prevClosing?.snapshot ?? null) as {
-    materials?: { stockItemId: string; balance: number }[];
-  } | null;
-
+async function createRecordCore(
+  input: {
+    agentId: string;
+    weekStart: Date;
+    recordCode: string;
+  },
+  userId: string,
+) {
   const weekEnd = new Date(input.weekStart.getTime() + 6 * 86_400_000);
 
-  const record = await prisma.$transaction(async (tx) => {
-    const created = await tx.weeklyRecord.create({
-      data: {
-        recordCode: input.recordCode,
-        agentId: input.agentId,
-        weekStart: input.weekStart,
-        weekEnd,
-        openingSource: carry ? "carry" : "manual",
-      },
-    });
-
-    // Carry-forward: materialize last week's জের as opening movements.
-    if (carry && snapshot?.materials) {
-      const rows = snapshot.materials
-        .filter((m) => Number(m.balance) !== 0)
-        .map((m) => ({
-          weeklyRecordId: created.id,
-          kind: "opening" as const,
-          stockItemId: m.stockItemId,
-          quantity: m.balance,
-          occurredAt: input.weekStart,
-          note: "carry-forward",
-        }));
-      if (rows.length > 0) await tx.recordMovement.createMany({ data: rows });
-    }
-    return created;
+  const record = await prisma.weeklyRecord.create({
+    data: {
+      recordCode: input.recordCode,
+      agentId: input.agentId,
+      weekStart: input.weekStart,
+      weekEnd,
+    },
   });
 
   await recordAudit({
@@ -212,17 +172,41 @@ async function createRecordCore(input: CoreRecordInput, userId: string) {
       recordCode: input.recordCode,
       agentId: input.agentId,
       weekStart: input.weekStart.toISOString().slice(0, 10),
-      openingSource: carry ? "carry" : "manual",
     },
   });
   return record;
 }
 
+/** The configured week start day (Monday unless an admin changed it). */
+async function weekStartDay(): Promise<number> {
+  return (await prisma.appSetting.findUnique({ where: { id: "singleton" } }))?.weekStartDay ?? 1;
+}
 
 /**
- * Open a week for an agent FROM THE AGENT PAGE - no book involved (books are
- * deleted in the next stage). Same lifecycle and same জেर carry-forward as
- * `createRecord`; the Sl. No. is the sequence within the week.
+ * The record for (agent, week): found when it exists, created with that
+ * week's next Sl. No. when it doesn't. Both entry paths share it - the
+ * explicit "open week" flow below and `recordForDate`'s automatic resolution.
+ */
+async function findOrCreateWeekRecord(
+  agentId: string,
+  weekStart: Date,
+  ctx: { userId: string },
+) {
+  const existing = await prisma.weeklyRecord.findFirst({ where: { agentId, weekStart } });
+  if (existing) return existing;
+  const sameWeekCount = await prisma.weeklyRecord.count({ where: { weekStart } });
+  return createRecordCore(
+    { agentId, weekStart, recordCode: recordCodeFor(sameWeekCount) },
+    ctx.userId,
+  );
+}
+
+
+/**
+ * Open a week for an agent EXPLICITLY - no book involved (books are
+ * deleted in the next stage). জেर carry-forward is gone: opening balances and DUE are read live from the
+ * previous week at render time, never written. The Sl. No. is the sequence
+ * within the week.
  */
 export async function openWeekForAgent(
   input: { agentId: string; weekStartIso: string },
@@ -245,34 +229,37 @@ export async function openWeekForAgent(
   });
   if (duplicate) throw new RecordError("exists");
 
-  const weekStartDay = (await prisma.appSetting.findUnique({ where: { id: "singleton" } }))
-    ?.weekStartDay ?? 1;
-  const bounds = weekBounds(weekStart, weekStartDay);
+  const bounds = weekBounds(weekStart, await weekStartDay());
+  return findOrCreateWeekRecord(input.agentId, bounds.start, ctx);
+}
 
-  const sameWeekCount = await prisma.weeklyRecord.count({
-    where: { weekStart: bounds.start },
-  });
-  const recordCode = recordCodeFor(sameWeekCount);
+/**
+ * The week record a DATE belongs to, opened on first use (client request
+ * 2026-12-21: the agent page has no week strip and no "open week" step -
+ * every form posts ONE day, and saving resolves that day's week here).
+ *
+ * Same (agentId, weekStart) uniqueness and the same Sl. No. sequence as the
+ * explicit flow, so a week reached through either path is the same record.
+ */
+export async function recordForDate(
+  input: { agentId: string; dateIso: string },
+  ctx: { userId: string },
+) {
+  const date = new Date(input.dateIso);
+  if (Number.isNaN(date.getTime())) throw new RecordError("bad_date");
 
-  const prevRecord = await prisma.weeklyRecord.findFirst({
-    where: { agentId: input.agentId, weekStart: { lt: bounds.start } },
-    orderBy: { weekStart: "desc" },
+  const agent = await prisma.agent.findFirst({
+    where: { id: input.agentId, deletedAt: null },
     select: { id: true },
   });
+  if (!agent) throw new RecordError("not_found");
 
-  return createRecordCore(
-    {
-      agentId: input.agentId,
-      weekStart: bounds.start,
-      recordCode,
-      prevRecordId: prevRecord?.id ?? null,
-    },
-    ctx.userId,
-  );
+  const { start } = weekBounds(date, await weekStartDay());
+  return findOrCreateWeekRecord(input.agentId, start, ctx);
 }
 
 // ---------------------------------------------------------------------------
-// Draft-phase writes (blocked once final / closed)
+// Writes (weeks never freeze: any week is editable at any time)
 // ---------------------------------------------------------------------------
 
 type DailyStockTarget = { warehouseId: string; biriItemId: string };
@@ -291,8 +278,7 @@ export async function saveDailyEntries(
   ctx: Ctx,
   stock?: DailyStockTarget,
 ) {
-  const record = await loadRecordForWrite(recordId);
-  assertDraft(record);
+  const record = await loadRecord(recordId);
 
   const upserts: { date: Date; net: number; scrap: number; total: number; note: string | null }[] = [];
   const clears: Date[] = [];
@@ -305,53 +291,13 @@ export async function saveDailyEntries(
     // 0/0 clears the row - but a day that carries only a note (Excel's
     // "Return from Pintu" days) must survive, so clearing needs no note.
     if (row.net === 0 && row.scrap === 0 && !note) {
-      clears.push(date); // draft-phase: a cleared row deletes its entry
+      clears.push(date); // a cleared row deletes its entry
       continue;
     }
     const total = Math.round((row.net + row.scrap) * 1000) / 1000;
     upserts.push({ date, net: row.net, scrap: row.scrap, total, note });
   }
   if (upserts.length === 0 && clears.length === 0) throw new RecordError("bad_qty");
-
-  // Category-tagged refTypes: net and scrap stay separable in stock without
-  // a schema change, so packaging can treat them as different categories.
-  const postedFor = async (entryId: string, cat: "net" | "scrap"): Promise<number> => {
-    const rows = await prisma.stockMovement.findMany({
-      where: { refType: `daily_entry:${cat}`, refId: entryId },
-      select: { quantity: true },
-    });
-    return rows.reduce((a, r) => a + Number(r.quantity), 0);
-  };
-
-  /**
-   * Post `desired - alreadyPosted` for one category: positive deltas land as
-   * `biri_received` (visible in Stock -> Agent Biri), negative ones as a
-   * signed `adjustment` with note "correction".
-   */
-  const postDelta = async (
-    tx: Prisma.TransactionClient,
-    entryId: string,
-    cat: "net" | "scrap",
-    desired: number,
-  ) => {
-    if (!stock) return;
-    const already = await postedFor(entryId, cat);
-    const delta = Math.round((desired - already) * 1000) / 1000;
-    if (delta === 0) return;
-    const prepared = await prepareMovement({
-      // Positive deltas are real inflows; reductions are signed adjustments
-      // (a negative "in" movement is not a thing, an adjustment is).
-      kind: delta > 0 ? "biri_received" : "adjustment",
-      stockItemId: stock.biriItemId,
-      warehouseId: stock.warehouseId,
-      lines: [{ uomId: await uomOf(stock.biriItemId), qty: delta }],
-      note: delta > 0 ? `biri ${cat}` : `correction: biri ${cat}`,
-      enteredById: ctx.userId,
-      refType: `daily_entry:${cat}`,
-      refId: entryId,
-    });
-    await applyMovement(tx, prepared);
-  };
 
   const postedNet = await prisma.$transaction(async (tx) => {
     const touched: { id: string; net: number; scrap: number }[] = [];
@@ -379,14 +325,14 @@ export async function saveDailyEntries(
         where: { weeklyRecordId_entryDate: { weeklyRecordId: record.id, entryDate: date } },
       });
       if (!existing) continue;
-      await postDelta(tx, existing.id, "net", 0);
-      await postDelta(tx, existing.id, "scrap", 0);
+      await postEntryDelta(tx, existing.id, "net", 0, stock, ctx.userId);
+      await postEntryDelta(tx, existing.id, "scrap", 0, stock, ctx.userId);
       await tx.registerDailyEntry.delete({ where: { id: existing.id } });
     }
 
     for (const t of touched) {
-      await postDelta(tx, t.id, "net", t.net);
-      await postDelta(tx, t.id, "scrap", t.scrap);
+      await postEntryDelta(tx, t.id, "net", t.net, stock, ctx.userId);
+      await postEntryDelta(tx, t.id, "scrap", t.scrap, stock, ctx.userId);
     }
     return touched.length;
   });
@@ -398,6 +344,183 @@ export async function saveDailyEntries(
     entityId: record.id,
     after: { saved: upserts.length, cleared: clears.length, biriPosted: stock ? postedNet : 0 },
   });
+}
+
+/**
+ * Save ONE day's entry for an agent - the single-day form (client request
+ * 2026-12-21). Resolves the day's week through `recordForDate` (creating it
+ * on first use), then upserts that one row via the unchanged week writer.
+ *
+ * `entryId` marks an EDIT. When the date changed, the row MOVES to the new
+ * day's week rather than leaving a duplicate behind: its stock postings hang
+ * off the entry id, so they travel untouched - a date correction never
+ * re-posts or splits the finished biri. A different entry already sitting on
+ * the destination day is refused (`entry_exists`) instead of overwritten.
+ */
+export async function saveDayEntry(
+  input: {
+    agentId: string;
+    dateIso: string;
+    net: number;
+    scrap: number;
+    note?: string | null;
+    /** The row being edited; null/absent = a fresh day. */
+    entryId?: string | null;
+  },
+  ctx: Ctx,
+  stock?: DailyStockTarget,
+) {
+  // Validate BEFORE resolving the week, so a bad save never leaves an empty
+  // week record behind. Quantities must be finite and non-negative, and a
+  // 0/0-without-note row only means CLEARING a day that exists (the old
+  // grid's behaviour) - with nothing to clear there is nothing to save.
+  if (!Number.isFinite(input.net) || !Number.isFinite(input.scrap) || input.net < 0 || input.scrap < 0) {
+    throw new RecordError("bad_qty");
+  }
+  if (input.net === 0 && input.scrap === 0 && !input.note?.trim()) {
+    const date = new Date(input.dateIso);
+    const existing = Number.isNaN(date.getTime())
+      ? null
+      : await prisma.registerDailyEntry.findFirst({
+          where: { entryDate: date, weeklyRecord: { agentId: input.agentId } },
+          select: { id: true },
+        });
+    if (!existing) throw new RecordError("bad_qty");
+  }
+
+  const record = await recordForDate({ agentId: input.agentId, dateIso: input.dateIso }, ctx);
+
+  if (input.entryId) {
+    const existing = await prisma.registerDailyEntry.findUnique({
+      where: { id: input.entryId },
+      include: { weeklyRecord: { select: { agentId: true } } },
+    });
+    // A stale or foreign link must never hijack another agent's row.
+    if (!existing || existing.weeklyRecord.agentId !== input.agentId) {
+      throw new RecordError("not_found");
+    }
+    const nextDate = new Date(input.dateIso);
+    const moves =
+      nextDate.getTime() !== existing.entryDate.getTime() ||
+      existing.weeklyRecordId !== record.id;
+    if (moves) {
+      const clash = await prisma.registerDailyEntry.findFirst({
+        where: { weeklyRecordId: record.id, entryDate: nextDate, id: { not: input.entryId } },
+        select: { id: true },
+      });
+      if (clash) throw new RecordError("entry_exists");
+      await prisma.registerDailyEntry.update({
+        where: { id: input.entryId },
+        data: { entryDate: nextDate, weeklyRecordId: record.id },
+      });
+    }
+  }
+
+  await saveDailyEntries(
+    record.id,
+    [{ dateIso: input.dateIso, net: input.net, scrap: input.scrap, note: input.note }],
+    ctx,
+    stock,
+  );
+  return record;
+}
+
+/**
+ * What one entry's finished-biri postings summed to, per category (0 when it
+ * never posted). Category-tagged refTypes keep net and scrap separable in
+ * stock without a schema change, so packaging can treat them differently.
+ */
+async function postedFor(
+  tx: Prisma.TransactionClient,
+  entryId: string,
+  cat: "net" | "scrap",
+): Promise<number> {
+  const rows = await tx.stockMovement.findMany({
+    where: { refType: `daily_entry:${cat}`, refId: entryId },
+    select: { quantity: true },
+  });
+  return rows.reduce((a, r) => a + Number(r.quantity), 0);
+}
+
+/**
+ * Post `desired - alreadyPosted` for one category: positive deltas land as
+ * `biri_received` (visible in Stock -> Agent Biri), negative ones as a signed
+ * `adjustment` with note "correction". `stock` undefined = sheet-only saving,
+ * which posts nothing. Shared by the save path and `deleteRecordEntry`, whose
+ * delete posts `desired = 0` to unwind everything the entry put in.
+ */
+async function postEntryDelta(
+  tx: Prisma.TransactionClient,
+  entryId: string,
+  cat: "net" | "scrap",
+  desired: number,
+  stock: DailyStockTarget | null | undefined,
+  userId: string,
+) {
+  if (!stock) return;
+  const already = await postedFor(tx, entryId, cat);
+  const delta = Math.round((desired - already) * 1000) / 1000;
+  if (delta === 0) return;
+  const prepared = await prepareMovement({
+    // Positive deltas are real inflows; reductions are signed adjustments
+    // (a negative "in" movement is not a thing, an adjustment is).
+    kind: delta > 0 ? "biri_received" : "adjustment",
+    stockItemId: stock.biriItemId,
+    warehouseId: stock.warehouseId,
+    lines: [{ uomId: await uomOf(stock.biriItemId), qty: delta }],
+    note: delta > 0 ? `biri ${cat}` : `correction: biri ${cat}`,
+    enteredById: userId,
+    refType: `daily_entry:${cat}`,
+    refId: entryId,
+  });
+  await applyMovement(tx, prepared);
+}
+
+/**
+ * The warehouse + finished-biri item an entry's stock postings landed on:
+ * what the edit form preselects, so a correction posts its delta to the SAME
+ * place instead of splitting the entry across two targets. Null for entries
+ * that never posted (saved before a finished-biri item existed).
+ */
+export async function entryStockTarget(entryId: string): Promise<DailyStockTarget | null> {
+  const row = await prisma.stockMovement.findFirst({
+    where: { refType: { in: ["daily_entry:net", "daily_entry:scrap"] }, refId: entryId },
+    select: { warehouseId: true, stockItemId: true },
+  });
+  return row ? { warehouseId: row.warehouseId, biriItemId: row.stockItemId } : null;
+}
+
+/**
+ * Delete ONE day's entry (the history row's Delete button): everything it
+ * posted to finished-biri stock is reversed first - net and scrap back to
+ * zero - then the row goes, all in one transaction. The stock target comes
+ * from the entry's OWN postings, so a delete always unwinds exactly what that
+ * entry put in, whatever pickers the form happens to show.
+ */
+export async function deleteRecordEntry(entryId: string, ctx: Ctx) {
+  const entry = await prisma.registerDailyEntry.findUnique({ where: { id: entryId } });
+  if (!entry) throw new RecordError("not_found");
+
+  const target = await entryStockTarget(entryId);
+  await prisma.$transaction(async (tx) => {
+    await postEntryDelta(tx, entryId, "net", 0, target, ctx.userId);
+    await postEntryDelta(tx, entryId, "scrap", 0, target, ctx.userId);
+    await tx.registerDailyEntry.delete({ where: { id: entryId } });
+  });
+
+  await recordAudit({
+    accountId: ctx.userId,
+    action: "daily_entry_deleted",
+    entity: "weekly_record",
+    entityId: entry.weeklyRecordId,
+    after: {
+      entryId,
+      date: entry.entryDate.toISOString().slice(0, 10),
+      net: Number(entry.netQty),
+      scrap: Number(entry.scrapQty),
+    },
+  });
+  return entryId;
 }
 
 async function uomOf(stockItemId: string): Promise<string> {
@@ -433,13 +556,16 @@ export async function addRecordMovement(
     qty: number;
     note?: string | null;
     warehouseId?: string | null;
+    /** Day the hand-over happened (YYYY-MM-DD); defaults to now. */
+    occurredAtIso?: string;
   },
   ctx: Ctx,
 ) {
-  const record = await loadRecordForWrite(recordId);
-  assertDraft(record);
+  const record = await loadRecord(recordId);
   if (!Number.isFinite(input.qty) || input.qty <= 0) throw new RecordError("bad_qty");
   if (input.kind !== "given") throw new RecordError("bad_qty");
+  const occurredAt = input.occurredAtIso ? new Date(input.occurredAtIso) : new Date();
+  if (Number.isNaN(occurredAt.getTime())) throw new RecordError("bad_date");
 
   const movement = await prisma.$transaction(async (tx) => {
     // Row first so the stock movement can carry refId at INSERT time
@@ -450,7 +576,7 @@ export async function addRecordMovement(
         kind: "given",
         stockItemId: input.stockItemId,
         quantity: input.qty,
-        occurredAt: new Date(),
+        occurredAt,
         note: input.note ?? null,
       },
     });
@@ -507,10 +633,8 @@ export async function updateRecordMovement(
 ) {
   const row = await prisma.recordMovement.findUnique({
     where: { id: movementId },
-    include: { weeklyRecord: { select: { isFinal: true, status: true } } },
   });
   if (!row) throw new RecordError("not_found");
-  assertDraft(row.weeklyRecord);
   if (!Number.isFinite(input.qty) || input.qty <= 0) throw new RecordError("bad_qty");
 
   const oldQty = Number(row.quantity);
@@ -556,10 +680,8 @@ export async function updateRecordMovement(
 export async function deleteRecordMovement(movementId: string, ctx: Ctx) {
   const row = await prisma.recordMovement.findUnique({
     where: { id: movementId },
-    include: { weeklyRecord: { select: { isFinal: true, status: true } } },
   });
   if (!row) throw new RecordError("not_found");
-  assertDraft(row.weeklyRecord);
 
   const posted = await movementsOfRow(movementId);
   const origin = posted.find((m) => m.kind === "to_agent");
@@ -596,23 +718,33 @@ export async function deleteRecordMovement(movementId: string, ctx: Ctx) {
   return movementId;
 }
 
+/** Every hand-recorded payment kind (the form's select and both writers). */
+const PAYMENT_KINDS = ["pre_adv", "advance", "payment", "a_c_pay"] as const;
+type PaymentKind = (typeof PAYMENT_KINDS)[number];
+
+function parsePaidOn(iso: string | undefined, fallback: Date): Date {
+  if (!iso) return fallback;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) throw new RecordError("bad_date");
+  return date;
+}
+
 export async function addRecordPayment(
   recordId: string,
   input: { kind: string; amount: number; paidOnIso?: string; note?: string | null },
   ctx: Ctx,
 ) {
-  const record = await loadRecordForWrite(recordId);
-  assertDraft(record);
+  const record = await loadRecord(recordId);
   if (!Number.isFinite(input.amount) || input.amount <= 0) throw new RecordError("bad_qty");
-  const kind = input.kind as "pre_adv" | "advance" | "payment" | "a_c_pay";
-  if (!["pre_adv", "advance", "payment", "a_c_pay"].includes(kind)) throw new RecordError("bad_qty");
+  const kind = input.kind as PaymentKind;
+  if (!(PAYMENT_KINDS as readonly string[]).includes(kind)) throw new RecordError("bad_qty");
 
   const payment = await prisma.recordPayment.create({
     data: {
       weeklyRecordId: record.id,
       kind,
       amount: input.amount,
-      paidOn: input.paidOnIso ? new Date(input.paidOnIso) : new Date(),
+      paidOn: parsePaidOn(input.paidOnIso, new Date()),
       note: input.note ?? null,
       recordedById: ctx.userId,
     },
@@ -627,30 +759,75 @@ export async function addRecordPayment(
   return payment;
 }
 
-// ---------------------------------------------------------------------------
-// Final save -> close -> reopen
-// ---------------------------------------------------------------------------
+/**
+ * Edit a saved payment (the history row's Edit -> top form). Payments never
+ * touch stock, so this is a plain update - EXCEPT a corrected date: a
+ * payment belongs to the week its day falls in, so when `paidOn` moves into
+ * another week the row FOLLOWS its day (re-resolving that week's record,
+ * creating it if needed). That keeps both weeks' footers and the report's day
+ * rows honest without a second write path.
+ */
+export async function updateRecordPayment(
+  paymentId: string,
+  input: { kind: string; amount: number; paidOnIso?: string | null; note?: string | null },
+  ctx: Ctx,
+) {
+  const row = await prisma.recordPayment.findUnique({
+    where: { id: paymentId },
+    include: { weeklyRecord: { select: { agentId: true } } },
+  });
+  if (!row) throw new RecordError("not_found");
+  if (!Number.isFinite(input.amount) || input.amount <= 0) throw new RecordError("bad_qty");
+  const kind = input.kind as PaymentKind;
+  if (!(PAYMENT_KINDS as readonly string[]).includes(kind)) throw new RecordError("bad_qty");
 
-export async function saveRecordFinal(recordId: string, ctx: Ctx) {
-  const record = await loadRecordForWrite(recordId);
-  if (record.isFinal) throw new RecordError("final");
-  if (record.status !== "open") throw new RecordError("closed");
+  let paidOn = row.paidOn;
+  let weeklyRecordId = row.weeklyRecordId;
+  if (input.paidOnIso) {
+    const next = parsePaidOn(input.paidOnIso, row.paidOn);
+    if (next.getTime() !== row.paidOn.getTime()) {
+      const record = await recordForDate(
+        { agentId: row.weeklyRecord.agentId, dateIso: input.paidOnIso },
+        ctx,
+      );
+      paidOn = next;
+      weeklyRecordId = record.id;
+    }
+  }
 
-  const entryCount = await prisma.registerDailyEntry.count({ where: { weeklyRecordId: record.id } });
-  if (entryCount === 0) throw new RecordError("no_entries");
-
-  const updated = await prisma.weeklyRecord.update({
-    where: { id: record.id },
-    data: { isFinal: true, finalAt: new Date(), finalById: ctx.userId },
+  const payment = await prisma.recordPayment.update({
+    where: { id: paymentId },
+    data: { kind, amount: input.amount, paidOn, note: input.note ?? null, weeklyRecordId },
   });
   await recordAudit({
     accountId: ctx.userId,
-    action: "weekly_record_finalized",
+    action: "record_payment_updated",
     entity: "weekly_record",
-    entityId: record.id,
-    after: { entryCount },
+    entityId: weeklyRecordId,
+    after: {
+      paymentId,
+      kind,
+      amount: input.amount,
+      moved: weeklyRecordId !== row.weeklyRecordId,
+    },
   });
-  return updated;
+  return payment;
+}
+
+/** Delete a saved payment: money rows carry no stock, so it simply goes. */
+export async function deleteRecordPayment(paymentId: string, ctx: Ctx) {
+  const row = await prisma.recordPayment.findUnique({ where: { id: paymentId } });
+  if (!row) throw new RecordError("not_found");
+
+  await prisma.recordPayment.delete({ where: { id: paymentId } });
+  await recordAudit({
+    accountId: ctx.userId,
+    action: "record_payment_deleted",
+    entity: "weekly_record",
+    entityId: row.weeklyRecordId,
+    after: { paymentId, kind: row.kind, amount: Number(row.amount) },
+  });
+  return paymentId;
 }
 
 /**
@@ -719,27 +896,129 @@ export async function footerMaterials(agentId: string): Promise<
   }));
 }
 
-/** DUE carried into `record` from the previous record's closing snapshot. */
-export async function prevDueFor(record: { agentId: string; weekStart: Date }): Promise<number> {
-  const prevRecord = await prisma.weeklyRecord.findFirst({
-    where: {
-      agentId: record.agentId,
-      weekStart: { lt: record.weekStart },
-    },
-    orderBy: { weekStart: "desc" },
-    select: { id: true },
+// ---------------------------------------------------------------------------
+// The live footer chain - the single source of every derived number
+// ---------------------------------------------------------------------------
+
+export type AgentFooterRow = {
+  id: string;
+  weekStart: Date;
+  weekEnd: Date;
+  recordCode: string;
+  /** This week's footer, computed from the previous week's CURRENT data. */
+  footer: FooterResult;
+  /** The previous existing week's footer - null for the agent's first week. */
+  prev: FooterResult | null;
+};
+
+export type AgentFooterChain = {
+  agent: { id: string; payPerBiri: number };
+  /** Column list, in footer/report order. */
+  materials: Awaited<ReturnType<typeof footerMaterials>>;
+  /** Every record of the agent, oldest first, footer threaded through. */
+  rows: AgentFooterRow[];
+};
+
+/**
+ * ALL of an agent's footers in one pass (client decision 2026-12-19: weeks
+ * never freeze, so nothing is snapshotted - every read recomputes):
+ *
+ *   week N's opening = week N-1's balance per material + any manual opening rows
+ *   week N's prevDue  = week N-1's live DUE
+ *
+ * walked oldest -> newest over ONE query of the agent's whole history.
+ * Editing an earlier week therefore changes every later week's numbers on
+ * the next read - the agent page, the agent report and settlement all
+ * consume THIS shape, so they can never disagree with each other.
+ */
+export async function liveFootersForAgent(agentId: string): Promise<AgentFooterChain> {
+  const agent = await prisma.agent.findFirst({
+    where: { id: agentId, deletedAt: null },
+    select: { id: true, payPerBiri: true },
   });
-  if (!prevRecord) return 0;
-  const closing = await prisma.weeklyClosing.findFirst({
-    where: { weeklyRecordId: prevRecord.id },
-    orderBy: { computedAt: "desc" },
-    select: { due: true },
-  });
-  return closing ? Number(closing.due) : 0;
+  if (!agent) throw new RecordError("not_found");
+
+  const [materials, records] = await Promise.all([
+    footerMaterials(agentId),
+    prisma.weeklyRecord.findMany({
+      where: { agentId },
+      orderBy: { weekStart: "asc" },
+      include: {
+        dailyEntries: { select: { netQty: true, scrapQty: true } },
+        movements: { select: { stockItemId: true, kind: true, quantity: true } },
+        payments: { select: { amount: true } },
+      },
+    }),
+  ]);
+
+  const rows: AgentFooterRow[] = [];
+  let prev: FooterResult | null = null;
+  for (const r of records) {
+    const materialInputs: MaterialInput[] = materials.map((m) => {
+      // Opening = the previous week's balance for this material, plus any
+      // manual opening rows (none are enterable yet; first weeks start at 0).
+      const manual = r.movements
+        .filter((mv) => mv.kind === "opening" && mv.stockItemId === m.stockItemId)
+        .reduce((a, mv) => a + Number(mv.quantity), 0);
+      const carried = prev
+        ? Number(prev.materials.find((f) => f.stockItemId === m.stockItemId)?.balance ?? 0)
+        : 0;
+      // given = what the agent was handed (legacy `received` rows count too).
+      const received = r.movements
+        .filter(
+          (mv) =>
+            (mv.kind === "given" || mv.kind === "received") && mv.stockItemId === m.stockItemId,
+        )
+        .reduce((a, mv) => a + Number(mv.quantity), 0);
+      return { stockItemId: m.stockItemId, opening: carried + manual, received, rate: m.rate };
+    });
+
+    const footer = computeFooter({
+      entries: r.dailyEntries.map((e) => ({ net: Number(e.netQty), scrap: Number(e.scrapQty) })),
+      materials: materialInputs,
+      payments: r.payments.map((p) => Number(p.amount)),
+      prevDue: prev ? prev.due : 0,
+      payPerBiri: Number(agent.payPerBiri),
+    });
+
+    rows.push({
+      id: r.id,
+      weekStart: r.weekStart,
+      weekEnd: r.weekEnd,
+      recordCode: r.recordCode,
+      footer,
+      prev,
+    });
+    prev = footer;
+  }
+
+  return { agent: { id: agent.id, payPerBiri: Number(agent.payPerBiri) }, materials, rows };
 }
 
-export type RecordDetail = {
-  record: Awaited<ReturnType<typeof loadRecordForRead>>;
+/**
+ * Chains for a whole LIST page at once (agents index): one chain per agent,
+ * run in parallel. Agents that vanished mid-flight are simply skipped.
+ */
+export async function liveFootersForAgents(
+  agentIds: string[],
+): Promise<Map<string, AgentFooterChain>> {
+  const results = await Promise.all(
+    agentIds.map(async (id) => {
+      try {
+        return [id, await liveFootersForAgent(id)] as const;
+      } catch (e) {
+        if (e instanceof RecordError) return null;
+        throw e;
+      }
+    }),
+  );
+  return new Map(
+    results.filter((r): r is readonly [string, AgentFooterChain] => r !== null),
+  );
+}
+
+export type RecordRows = {
+  record: Awaited<ReturnType<typeof loadRecord>>;
   entries: {
     id: string;
     entryDate: Date;
@@ -759,14 +1038,19 @@ export type RecordDetail = {
   }[];
   payments: { id: string; kind: string; amount: number; paidOn: Date; note: string | null }[];
   materials: { stockItemId: string; code: string }[];
-  footer: ReturnType<typeof computeFooter>;
-  canEdit: boolean;
 };
 
-/** Full sheet state + live footer (recomputed from DB on every read). */
-export async function getRecordDetail(recordId: string): Promise<RecordDetail> {
-  const record = await loadRecordForRead(recordId);
-  const [entries, movements, payments, agent, prevDue] = await Promise.all([
+export type RecordDetail = RecordRows & {
+  footer: ReturnType<typeof computeFooter>;
+};
+
+/**
+ * The RAW rows of one week - exactly what the entry page shows (no derived
+ * numbers on that page: the visuals live on /agent-report).
+ */
+export async function getRecordRows(recordId: string): Promise<RecordRows> {
+  const record = await loadRecord(recordId);
+  const [entries, movements, payments, materials] = await Promise.all([
     prisma.registerDailyEntry.findMany({
       where: { weeklyRecordId: record.id },
       orderBy: { entryDate: "asc" },
@@ -780,38 +1064,8 @@ export async function getRecordDetail(recordId: string): Promise<RecordDetail> {
       where: { weeklyRecordId: record.id },
       orderBy: { paidOn: "asc" },
     }),
-    prisma.agent.findUniqueOrThrow({
-      where: { id: record.agentId },
-      select: { payPerBiri: true, name: true, code: true },
-    }),
-    prevDueFor(record),
+    footerMaterials(record.agentId),
   ]);
-
-  const materialDefs = await footerMaterials(record.agentId);
-  const materialInputs: MaterialInput[] = materialDefs.map((m) => {
-    const opening = movements
-      .filter((mv) => mv.kind === "opening" && mv.stockItemId === m.stockItemId)
-      .reduce((a, mv) => a + Number(mv.quantity), 0);
-    // provided = what the agent was GIVEN (kind=given; the legacy received
-    // rows from before the rename count too, so old sheets keep their math).
-    const received = movements
-      .filter(
-        (mv) =>
-          (mv.kind === "given" || mv.kind === "received") && mv.stockItemId === m.stockItemId,
-      )
-      .reduce((a, mv) => a + Number(mv.quantity), 0);
-    return { stockItemId: m.stockItemId, opening, received, rate: m.rate };
-  });
-
-  const footer = computeFooter({
-    entries: entries.map((e) => ({ net: Number(e.netQty), scrap: Number(e.scrapQty) })),
-    materials: materialInputs,
-    payments: payments.map((p) => Number(p.amount)),
-    prevDue,
-    payPerBiri: Number(agent.payPerBiri),
-  });
-
-  const canEdit = !record.isFinal && record.status === "open";
 
   return {
     record,
@@ -839,96 +1093,15 @@ export async function getRecordDetail(recordId: string): Promise<RecordDetail> {
       paidOn: p.paidOn,
       note: p.note,
     })),
-    materials: materialDefs.map((m) => ({ stockItemId: m.stockItemId, code: m.code })),
-    footer,
-    canEdit,
+    materials: materials.map((m) => ({ stockItemId: m.stockItemId, code: m.code })),
   };
 }
 
-export async function closeRecord(recordId: string, ctx: Ctx) {
-  const record = await loadRecordForWrite(recordId);
-  if (record.status !== "open") throw new RecordError("closed");
-  if (!record.isFinal) throw new RecordError("not_final");
-
-  const detail = await getRecordDetail(recordId);
-
-  const result = await prisma.$transaction(async (tx) => {
-    // Materials footer rows are mutable bookkeeping (not snapshots).
-    await tx.recordMaterial.deleteMany({ where: { weeklyRecordId: record.id } });
-    await tx.recordMaterial.createMany({
-      data: detail.footer.materials.map((m) => ({
-        weeklyRecordId: record.id,
-        stockItemId: m.stockItemId,
-        provided: m.provided,
-        expense: m.expense,
-        balance: m.balance,
-        rateUsed: m.rateUsed,
-      })),
-    });
-
-    // Immutable snapshot: a NEW row every close (reopens append, never edit).
-    const closing = await tx.weeklyClosing.create({
-      data: {
-        weeklyRecordId: record.id,
-        netTotal: detail.footer.netTotal,
-        scrapTotal: detail.footer.scrapTotal,
-        scrapPct: detail.footer.scrapPct,
-        haptaEarned: detail.footer.hapta,
-        totalPay: detail.footer.totalPay,
-        due: detail.footer.due,
-        snapshot: JSON.parse(
-          JSON.stringify({
-            materials: detail.footer.materials,
-            payments: detail.payments,
-            prevDue: detail.footer.due - detail.footer.totalPay + detail.footer.hapta,
-          }),
-        ) as Prisma.InputJsonValue,
-      },
-      select: { id: true },
-    });
-
-    const updated = await tx.weeklyRecord.update({
-      where: { id: record.id },
-      data: { status: "closed", closedAt: new Date() },
-    });
-    return { closingId: closing.id, record: updated };
-  });
-
-  await recordAudit({
-    accountId: ctx.userId,
-    action: "weekly_record_closed",
-    entity: "weekly_record",
-    entityId: record.id,
-    after: {
-      netTotal: detail.footer.netTotal,
-      scrapTotal: detail.footer.scrapTotal,
-      hapta: detail.footer.hapta,
-      totalPay: detail.footer.totalPay,
-      due: detail.footer.due,
-      closingId: result.closingId,
-    },
-  });
-  return result.record;
-}
-
-export async function reopenRecord(recordId: string, ctx: Ctx) {
-  // The gate is the action's `data.correct` permission (admin-only); there is
-  // no book ownership to check any more.
-  const record = await prisma.weeklyRecord.findUnique({ where: { id: recordId } });
-  if (!record) throw new RecordError("not_found");
-  if (record.status !== "closed") throw new RecordError("not_found");
-
-  const updated = await prisma.weeklyRecord.update({
-    where: { id: record.id },
-    data: { status: "open", closedAt: null, isFinal: false, finalAt: null, finalById: null },
-  });
-  await recordAudit({
-    accountId: ctx.userId,
-    action: "weekly_record_reopened",
-    entity: "weekly_record",
-    entityId: record.id,
-    before: { status: "closed", isFinal: true },
-    after: { status: "open", isFinal: false },
-  });
-  return updated;
+/** Rows + the live footer (recomputed from the chain on every read). */
+export async function getRecordDetail(recordId: string): Promise<RecordDetail> {
+  const rows = await getRecordRows(recordId);
+  const chain = await liveFootersForAgent(rows.record.agentId);
+  const row = chain.rows.find((r) => r.id === rows.record.id);
+  if (!row) throw new RecordError("not_found");
+  return { ...rows, footer: row.footer };
 }

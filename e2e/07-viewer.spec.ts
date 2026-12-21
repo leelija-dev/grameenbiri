@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { ADMIN, IDS, VIEWER, goto, login, openAgentWeek } from "./helpers";
+import { ADMIN, IDS, VIEWER, goto, login, openAgentWeek, openTab } from "./helpers";
 
 // Journey 9: read-only role. There is no 403 page - a missing permission
 // redirects to /dashboard (src/lib/permissions.ts), so that is what we pin.
@@ -21,15 +21,18 @@ test("viewer can read agents but is bounced off admin pages", async ({ page }) =
   // `exact`: the balances h2 ("Raw material balances") contains the h1's text.
   await expect(page.getByRole("heading", { name: "কাঁচা মাল", exact: true })).toBeVisible();
 
-  // No write affordance on the week sheet (register.entry is not in the
-  // viewer role): an unopened week's open button is disabled, and a DRAFT
-  // week (which an admin could edit) has disabled inputs, no save button
-  // and no movement form.
-  await openAgentWeek(page, IDS.ag3, 0);
-  await expect(page.getByRole("button", { name: "সপ্তাহ খুলুন" })).toBeDisabled();
-  await openAgentWeek(page, IDS.ag2, 2);
-  await expect(page.locator('input[name="net"]').first()).toBeDisabled();
+  // No write affordance on the entry forms (register.entry is not in the
+  // viewer role): the single-day form renders disabled with no save button,
+  // with or without data, and the Materials tab lists rows but offers no
+  // add form.
+  await openAgentWeek(page, IDS.ag3, 0); // an agent with no records at all
+  await expect(page.locator("#de-net")).toBeDisabled();
   await expect(page.locator('form:has(input[name="net"]) button[type="submit"]')).toHaveCount(0);
+  await openAgentWeek(page, IDS.ag2, -1); // the seeded week always exists
+  await expect(page.locator("#de-net")).toBeDisabled();
+  await expect(page.locator('form:has(input[name="net"]) button[type="submit"]')).toHaveCount(0);
+  // The Materials tab lists rows but offers the viewer no add form.
+  await openTab(page, "materials");
   await expect(page.locator("#mv-qty")).toHaveCount(0);
 
   // Admin pages redirect instead of rendering.

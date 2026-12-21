@@ -4,87 +4,118 @@ import {
   ADMIN,
   IDS,
   addMovement,
-  closeWeek,
-  expectSheetLocked,
-  finalSave,
+  addPayment,
+  goto,
   login,
   openAgentWeek,
-  openWeek,
+  openTab,
   saveEntry,
+  weekIso,
 } from "./helpers";
 
-// Journeys 2 + 3 + 4: week entry -> final save -> read-only, first-week
-// manual opening + week lock, and the week-2 carry-forward. There is no
-// register book any more: every week lives on the agent's own page, one long
-// sheet opened from its calendar strip.
+// Journeys 2 + 3: entry across the three tabs (client request 2026-12-19 -
+// the agent page is RAW DATA ENTRY: Daily entries / Raw material given /
+// Payments), and the week-2 carry-forward, which is now a REPORT visual
+// because the entry page shows no derived numbers at all.
 
-test("entry -> final save -> read-only", async ({ page }) => {
+test("entry across three tabs, always editable, visuals on the report", async ({ page }) => {
   await login(page, ADMIN.email, ADMIN.password);
   const iso = await openAgentWeek(page, IDS.ag1, 0);
 
-  // No record for this week yet: the sheet offers a single open action and
-  // explains that the previous week's জের becomes this week's opening.
-  await expect(page.getByRole("button", { name: "সপ্তাহ খুলুন" })).toBeVisible();
+  // No open-week step any more: the single-day form is on the page from the
+  // start, and the date it posts decides which week record gets used.
+  await expect(page.locator("#de-date")).toBeVisible();
+
+  // Three tabs, straight from the URL - each entry type has its own panel.
+  await expect(page.getByRole("tab", { name: "দৈনিক এন্ট্রি" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "দেওয়া কাঁচা মাল" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "পেমেন্ট" })).toBeVisible();
+
+  await saveEntry(page, iso, 1000, 100); // entries tab (the default)
+  await addMovement(page, IDS.tobacco, 2000); // opens the Materials tab
+  await addPayment(page, 500, iso); // opens the Payments tab
+
+  // The tab survives a refresh (it lives in the URL, not client state).
+  await expect(page).toHaveURL(/tab=payments/);
+  await page.reload();
+  await expect(page.locator("#pay-amount")).toBeVisible();
+
+  // Weeks never freeze: back on the entries tab everything is still editable.
+  await openTab(page, "entries");
+  await expect(page.locator("#de-net")).toBeEnabled();
   await expect(
-    page.getByText("আগের সপ্তাহের জের স্বয়ংক্রিয়ভাবে এ সপ্তাহের ওপেনিং হিসেবে আসবে।"),
+    page.locator('form:has(input[name="net"]) button[type="submit"]'),
   ).toBeVisible();
 
-  // First record of the week: the server action lands back on the sheet.
-  await openWeek(page);
+  // ...and the day just saved sits in the history list below, on its sheet.
+  // `:visible` picks the table at md+ and the mobile card below it.
+  const saved = page.locator("tbody tr:visible, li:visible").filter({ hasText: iso });
+  await expect(saved).toBeVisible();
+  await expect(saved).toContainText("Sl. ");
 
-  // First-ever record for this agent -> manual opening.
-  await expect(page.getByText("ম্যানুয়াল ওপেনিং (প্রথম সপ্তাহ)")).toBeVisible();
-  await expect(page.getByText("খসড়া", { exact: true }).first()).toBeVisible();
-
-  await saveEntry(page, iso, 1000, 100);
-  await addMovement(page, IDS.tobacco, 2000);
-
-  // Footer math (the client's spreadsheet): খরচ = (1000+100) × 0.44 = 484
-  // জের = 2000 − 484 = 1516 ; হপ্তা = 1000 × 0.21 = 210
+  // The visuals moved to the report: খরচ = (1000+100) × 0.44 = 484,
+  // জের = 2000 − 484 = 1516, হপ্তা = 1000 × 0.21 = 210.
+  await page.getByRole("link", { name: "রিপোর্ট দেখুন" }).click();
+  await expect(page).toHaveURL(/agent-report\?agentId=/);
   await expect(page.locator("body")).toContainText("৪৮৪");
   await expect(page.locator("body")).toContainText("১,৫১৬");
   await expect(page.locator("body")).toContainText("২১০");
-
-  await finalSave(page);
-
-  // Read-only: canEdit = !isFinal && open, so the sheet locks (the movement
-  // form is unmounted, the daily inputs go disabled and lose their save).
-  await expect(page.getByText("চূড়ান্ত", { exact: true }).first()).toBeVisible();
-  await expectSheetLocked(page);
-  await expect(page.locator("#mv-qty")).toHaveCount(0);
-
-  // Back on the agent's week strip: Sl. No. is sequential per week.
-  await openAgentWeek(page, IDS.ag1, 0);
-  await expect(page.locator(`a[href*="week=${iso}"]`)).toContainText("Sl. 01");
 });
 
-test("first-week manual opening, final save and week lock", async ({ page }) => {
+test("the next week's opening carries last week's জের live (no close)", async ({ page }) => {
   await login(page, ADMIN.email, ADMIN.password);
-  const iso = await openAgentWeek(page, IDS.ag3, 1);
+  const iso = await openAgentWeek(page, IDS.ag2, 0);
 
-  await openWeek(page);
-  await expect(page.getByText("ম্যানুয়াল ওপেনিং (প্রথম সপ্তাহ)")).toBeVisible();
+  // AG-2's seeded record lives in LAST week: given 2000 g, (1000+100) × 0.44
+  // = 484 খরচ -> জের 1516. Opening THIS week must inherit it live - nothing
+  // was ever closed.
+  // Any save opens the week now: drop a token payment on THIS week's date so
+  // the report has a second block to carry last week's balance into.
+  await addPayment(page, 1, iso);
 
-  await saveEntry(page, iso, 500, 0);
-  await addMovement(page, IDS.tobacco, 1500);
-  await finalSave(page);
-  await closeWeek(page);
+  // The carry is a report visual now: read both weeks in one range.
+  const from = weekIso(-1);
+  const to = weekIso(0);
+  await goto(page, `/agent-report?agentId=${IDS.ag2}&from=${from}&to=${to}`);
 
-  // Closed: the sheet is locked and the movement form is gone.
-  await expect(page.getByText("বন্ধ", { exact: true }).first()).toBeVisible();
-  await expect(page.locator("#mv-qty")).toHaveCount(0);
-  await expectSheetLocked(page);
-});
-
-test("week-2 carries last week's জের forward as the opening", async ({ page }) => {
-  await login(page, ADMIN.email, ADMIN.password);
-  await openAgentWeek(page, IDS.ag2, 2);
-
-  // AG-2's seeded record lives in LAST week: opening 2000 g, (1000+100) × 0.44
-  // = 484 খরচ -> জের 1516. Opening this week's sheet materialises it.
-  await openWeek(page);
-  await expect(page.getByText("আগের সপ্তাহ থেকে বহন")).toBeVisible();
-  await expect(page.getByText("ওপেনিং", { exact: true }).first()).toBeVisible();
-  await expect(page.locator("body")).toContainText("E2E-TOBACCO");
+  // Last week's footer জের (১,৫১৬) and this week's opening = the same number.
   await expect(page.locator("body")).toContainText("১,৫১৬");
+  // The second block is badge-marked as carried; the first is the first week.
+  await expect(page.getByText("আগের সপ্তাহ থেকে বহন")).toBeVisible();
+  // The settlement estimate names the material by its code.
+  await expect(page.locator("body")).toContainText("E2E-TOBACCO");
+});
+
+test("a saved day edits from its history row and survives a date filter", async ({ page }) => {
+  await login(page, ADMIN.email, ADMIN.password);
+  const iso = await openAgentWeek(page, IDS.ag1, 0);
+
+  await saveEntry(page, iso, 1000, 100);
+
+  // Edit: the history row's link prefills the top form with that day, which
+  // the test recognises by its prefilled net. (`:visible` picks the table at
+  // md+ and the mobile card below it.)
+  const row = page.locator("tbody tr:visible, li:visible").filter({ hasText: iso });
+  await row.getByRole("link", { name: "সম্পাদনা" }).click();
+  await expect(page.locator("#de-net")).toHaveValue("1000");
+  await page.locator("#de-net").fill("1500");
+  await page.locator('form:has(input[name="net"]) button[type="submit"]').click();
+  await expect(page.getByText("এন্ট্রি সেভ হয়েছে।")).toBeVisible();
+
+  const edited = page.locator("tbody tr:visible, li:visible").filter({ hasText: iso });
+  await expect(edited).toContainText("১,৫০০"); // net 1500, bn digits
+  await expect(edited).toContainText("Sl. ");
+
+  // Filter: a range with no data hides the day; Clear brings it back.
+  await page.locator("#hf-from").fill(weekIso(-2));
+  await page.locator("#hf-to").fill(weekIso(-1));
+  await page.getByRole("button", { name: "প্রয়োগ" }).click();
+  await expect(
+    page.locator("tbody tr:visible, li:visible").filter({ hasText: iso }),
+  ).toHaveCount(0);
+
+  await page.locator('form[method="get"]').getByRole("link", { name: "মুছুন" }).click();
+  await expect(
+    page.locator("tbody tr:visible, li:visible").filter({ hasText: iso }),
+  ).toHaveCount(1);
 });

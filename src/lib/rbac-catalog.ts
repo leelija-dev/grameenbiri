@@ -34,7 +34,6 @@ export const PERMISSIONS: PermissionDef[] = [
 
   { code: "register.read", nameEn: "View register data", nameBn: "রেজিস্টার ডেটা দেখুন" },
   { code: "register.entry", nameEn: "Enter register data", nameBn: "রেজিস্টার ডেটা লিখুন" },
-  { code: "register.close", nameEn: "Close register weeks", nameBn: "সপ্তাহ বন্ধ করুন" },
 
   { code: "agent.read", nameEn: "View agents", nameBn: "এজেন্ট দেখুন" },
   { code: "agent.manage", nameEn: "Manage agents", nameBn: "এজেন্ট ব্যবস্থাপনা" },
@@ -99,7 +98,6 @@ export const ROLE_MATRIX: Record<string, string[]> = {
     "agent.read",
     "packaging.read",
     "register.entry",
-    "register.close",
     "payment.read",
     "payment.write",
     "report.read",
@@ -126,4 +124,4 @@ export const ROLE_NAMES: Record<string, { nameEn: string; nameBn: string }> = {
 };
 
 /** Codes that only ever make sense for someone who can also write data. */
-export const WRITE_SUFFIXES = [".write", ".entry", ".manage", ".correct", ".close", "_write"] as const;
+export const WRITE_SUFFIXES = [".write", ".entry", ".manage", ".correct", "_write"] as const;

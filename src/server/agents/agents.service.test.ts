@@ -113,6 +113,25 @@ describe("createAgent", () => {
     });
   });
 
+  it("mints the next free AG-### handle when no code is given", async () => {
+    const input = { name: "Generated Agent", payPerBiri: 0.25, materialIds: [FIX.itemId] };
+    const a = await createAgent(input, FIX.userId);
+    const b = await createAgent(input, FIX.userId);
+    try {
+      expect(a.code).toMatch(/^AG-\d{3,}$/);
+      expect(b.code).toMatch(/^AG-\d{3,}$/);
+      // Sequential: the second one continues past the first (and past any
+      // AG-### another run left behind - it is max+1, never a count).
+      expect(Number(b.code.slice(3))).toBeGreaterThan(Number(a.code.slice(3)));
+      expect((await listAgents()).map((x) => x.code)).toContain(a.code);
+    } finally {
+      // Generated codes carry no PREFIX, so the beforeEach sweep can't see
+      // them - clear these two rows here (FK: materials first).
+      await prisma.agentMaterial.deleteMany({ where: { agentId: { in: [a.id, b.id] } } });
+      await prisma.agent.deleteMany({ where: { id: { in: [a.id, b.id] } } });
+    }
+  });
+
   it("stores phone/address and material links", async () => {
     const agent = await createAgent(
       agentInput(`${PREFIX}8`, { phone: "01700000000", address: "রাজশাহী" }),

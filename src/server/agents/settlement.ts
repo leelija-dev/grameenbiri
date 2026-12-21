@@ -1,5 +1,7 @@
 import { prisma } from "@/lib/db";
 import { recordAudit } from "@/lib/audit";
+import type { FooterResult } from "@/server/registers/formulas";
+import { liveFootersForAgent, RecordError, type AgentFooterChain } from "@/server/registers/records";
 
 /**
  * Weekly agent settlement (client rules, 2026-12-04):
@@ -16,12 +18,15 @@ import { recordAudit } from "@/lib/audit";
  *   হপ্তা         = actual × pay_per_biri (register hapta)
  *   DUE           = register's cumulative DUE for the week
  *
- * Only CLOSED register weeks can be settled (numbers are final there).
- * The shortfall chain walks the agent's earlier closed weeks in order.
+ * Computed LIVE from the footer chain (client decision 2026-12-19: weeks
+ * never freeze): every week's numbers come from `liveFootersForAgent`, and
+ * the shortfall chain folds ALL of the agent's earlier weeks in order -
+ * there is no closed state to wait for. Settling still writes an immutable
+ * AgentSettlement snapshot as the audit trail.
  */
 
 export class SettlementError extends Error {
-  constructor(public code: "missing" | "not_closed" | "earlier_open" | "exists") {
+  constructor(public code: "missing" | "exists") {
     super(code);
     this.name = "SettlementError";
   }
@@ -77,19 +82,18 @@ export type SettlementResult = {
   alreadySettled: boolean;
 };
 
-async function materialRowsForRecord(
-  recordId: string,
-): Promise<MaterialExpected[]> {
-  const rows = await prisma.recordMaterial.findMany({
-    where: { weeklyRecordId: recordId },
-    include: { stockItem: { select: { code: true } } },
-  });
-  return rows.map((r) => {
-    const provided = Number(r.provided);
-    const rate = Number(r.rateUsed);
+/** Estimate rows for ONE week: its footer materials + limiting estimate. */
+function materialRowsForFooter(
+  chain: AgentFooterChain,
+  footer: FooterResult,
+): MaterialExpected[] {
+  return chain.materials.map((m) => {
+    const f = footer.materials.find((x) => x.stockItemId === m.stockItemId);
+    const provided = f ? Number(f.provided) : 0;
+    const rate = f ? Number(f.rateUsed) : m.rate;
     return {
-      stockItemId: r.stockItemId,
-      code: r.stockItem.code,
+      stockItemId: m.stockItemId,
+      code: m.code,
       provided,
       rate,
       expected: rate > 0 && provided > 0 ? QTY(provided / rate) : 0,
@@ -97,78 +101,45 @@ async function materialRowsForRecord(
   });
 }
 
+const iso = (d: Date) => d.toISOString().slice(0, 10);
+
 /**
- * Compute the settlement for (agent, weekStart). Reads the register's CLOSED
- * record for the week plus the agent's earlier closed weeks for the carry.
+ * Settlement for ONE week out of an already-built footer chain (no DB).
+ * Pure, so the agent report can price every block of a range from a single
+ * chain fetch instead of re-walking the agent's history per week.
  */
-export async function computeSettlement(agentId: string, weekStartIso: string): Promise<SettlementResult> {
-  const agent = await prisma.agent.findFirst({
-    where: { id: agentId, deletedAt: null },
-    select: { id: true, payPerBiri: true },
-  });
-  if (!agent) throw new SettlementError("missing");
+export function settlementFromChain(
+  chain: AgentFooterChain,
+  weekStartIso: string,
+  settledWeeks: Set<string>,
+): SettlementResult {
+  const index = chain.rows.findIndex((r) => iso(r.weekStart) === weekStartIso);
+  if (index < 0) throw new SettlementError("missing");
+  const row = chain.rows[index];
+  const footer = row.footer;
 
-  const weekStart = new Date(weekStartIso);
-  const record = await prisma.weeklyRecord.findFirst({
-    where: { agentId, weekStart },
-    include: {
-      closings: { orderBy: { computedAt: "desc" }, take: 1 },
-    },
-  });
-  if (!record) throw new SettlementError("missing");
-  if (record.status !== "closed" || record.closings.length === 0) {
-    throw new SettlementError("not_closed");
-  }
-  const closing = record.closings[0];
+  // Shortfall carry: EVERY earlier week of the agent, oldest first - live.
+  const { carryOut: carryIn } = foldShortfall(
+    chain.rows.slice(0, index).map((r) => ({
+      expected: limitingExpected(materialRowsForFooter(chain, r.footer)),
+      actual: r.footer.netTotal,
+    })),
+  );
 
-  // Shortfall carry chain: the agent's EARLIER closed weeks, oldest first.
-  const earlier = await prisma.weeklyRecord.findMany({
-    where: { agentId, weekStart: { lt: weekStart }, status: "closed" },
-    orderBy: { weekStart: "asc" },
-    select: { id: true, weekStart: true, weekEnd: true },
-  });
-  // Any open earlier record breaks the chain (numbers not final there).
-  const openEarlier = await prisma.weeklyRecord.findFirst({
-    where: { agentId, weekStart: { lt: weekStart }, status: { not: "closed" } },
-    select: { id: true },
-  });
-  if (openEarlier) throw new SettlementError("earlier_open");
-
-  let carry = 0;
-  for (const rec of earlier) {
-    const cl = await prisma.weeklyClosing.findFirst({
-      where: { weeklyRecordId: rec.id },
-      orderBy: { computedAt: "desc" },
-      select: { id: true, netTotal: true },
-    });
-    if (!cl) continue;
-    const rows = await materialRowsForRecord(rec.id);
-    const expected = limitingExpected(rows);
-    const actual = Number(cl.netTotal);
-    carry = Math.max(0, carry + expected - actual);
-  }
-  const carryIn = QTY(carry);
-
-  // Current week.
-  const currentRows = await materialRowsForRecord(record.id);
-  const expected = limitingExpected(currentRows);
-  const actual = Number(closing.netTotal);
-  const scrap = Number(closing.scrapTotal);
-  const rate = Number(agent.payPerBiri);
+  const materials = materialRowsForFooter(chain, footer);
+  const expected = limitingExpected(materials);
+  const actual = footer.netTotal;
+  const scrap = footer.scrapTotal;
+  const rate = chain.agent.payPerBiri;
 
   const shortfall = QTY(Math.max(0, carryIn + expected - actual));
   const excess = expected > 0 ? QTY(Math.max(0, actual - (carryIn + expected))) : 0;
 
-  const existing = await prisma.agentSettlement.findFirst({
-    where: { agentId, periodStart: weekStart },
-    select: { id: true },
-  });
-
   return {
-    agentId,
-    weekStart: weekStart.toISOString().slice(0, 10),
-    weekEnd: record.weekEnd.toISOString().slice(0, 10),
-    recordId: record.id,
+    agentId: chain.agent.id,
+    weekStart: weekStartIso,
+    weekEnd: iso(row.weekEnd),
+    recordId: row.id,
     expectedBiri: expected,
     actualBiri: actual,
     scrapBiri: scrap,
@@ -176,13 +147,36 @@ export async function computeSettlement(agentId: string, weekStartIso: string): 
     shortfall,
     carryOutShortfall: shortfall,
     excessBiri: excess,
-    hapta: Number(closing.haptaEarned),
-    dues: Number(closing.due),
-    sentQty: QTY(currentRows.reduce((a, r) => a + r.provided, 0)),
+    hapta: footer.hapta,
+    dues: footer.due,
+    sentQty: QTY(materials.reduce((a, r) => a + r.provided, 0)),
     rate,
-    materials: currentRows,
-    alreadySettled: existing !== null,
+    materials,
+    alreadySettled: settledWeeks.has(weekStartIso),
   };
+}
+
+/** Compute the settlement for (agent, weekStart) from the live chain. */
+export async function computeSettlement(
+  agentId: string,
+  weekStartIso: string,
+): Promise<SettlementResult> {
+  let chain: AgentFooterChain;
+  try {
+    chain = await liveFootersForAgent(agentId);
+  } catch (e) {
+    if (e instanceof RecordError) throw new SettlementError("missing");
+    throw e;
+  }
+  const settled = await prisma.agentSettlement.findMany({
+    where: { agentId },
+    select: { periodStart: true },
+  });
+  return settlementFromChain(
+    chain,
+    weekStartIso,
+    new Set(settled.map((s) => iso(s.periodStart))),
+  );
 }
 
 /** Snapshot the computed settlement (immutable audit row). */

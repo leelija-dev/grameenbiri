@@ -19,7 +19,6 @@ type RawItem = { id: string; code: string; nameEn: string };
 
 type ExistingAgent = {
   id: string;
-  code: string;
   name: string;
   phone: string | null;
   address: string | null;
@@ -28,9 +27,10 @@ type ExistingAgent = {
 
 /**
  * Create (no `agent`) or edit (`agent` given) dialog for an agent's basic
- * data. Editing is deliberately scalars-only: `code` is locked (it is the
- * unique handle other records quote) and the material list was fixed at
- * creation, so neither is posted back.
+ * data. The `code` field is deliberately absent: new agents get the next
+ * free `AG-###` handle from the service, and an existing code is immutable
+ * (it is the unique handle other records quote). Editing is scalars-only -
+ * the material list was fixed at creation, so neither is posted back.
  */
 export function AgentDialog({
   items,
@@ -73,28 +73,15 @@ export function AgentDialog({
             </>
           ) : null}
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="ag-code">{t("fieldBookCode")}</Label>
-              <Input
-                id="ag-code"
-                name="code"
-                required
-                autoComplete="off"
-                defaultValue={agent?.code}
-                disabled={editing}
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="ag-name">{t("fieldAgent")}</Label>
-              <Input
-                id="ag-name"
-                name="name"
-                required
-                autoComplete="off"
-                defaultValue={agent?.name}
-              />
-            </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="ag-name">{t("fieldAgent")}</Label>
+            <Input
+              id="ag-name"
+              name="name"
+              required
+              autoComplete="off"
+              defaultValue={agent?.name}
+            />
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">

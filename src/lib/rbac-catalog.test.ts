@@ -14,13 +14,14 @@ import { PERMISSIONS, PERMISSION_CODES, ROLE_MATRIX, ROLE_NAMES } from "./rbac-c
  *     in requirePermission("stock.writ") can never ship as a silent deny
  */
 
-const WRITEISH = [".write", ".entry", ".manage", ".correct", ".close", "_write"];
+const WRITEISH = [".write", ".entry", ".manage", ".correct", "_write"];
 
 describe("permission catalog", () => {
-  it("has 26 unique codes (PLAN §6 + stock split 2026-12-17; dispatch_write removed 2026-12-18)", () => {
-    expect(PERMISSIONS).toHaveLength(26);
+  it("has 25 unique codes (PLAN §6 + stock split 2026-12-17; dispatch_write removed 2026-12-18; register.close removed 2026-12-19)", () => {
+    expect(PERMISSIONS).toHaveLength(25);
     expect(new Set(PERMISSION_CODES).size).toBe(PERMISSIONS.length);
     expect(PERMISSION_CODES).not.toContain("agent.dispatch_write");
+    expect(PERMISSION_CODES).not.toContain("register.close");
   });
 
   it("every permission has bn + en labels", () => {
@@ -82,7 +83,6 @@ describe("role matrix vs PLAN §6", () => {
 
   it("the three data-entry roles can write their own area and nothing admin", () => {
     expect(ROLE_MATRIX.register_entry).toContain("register.entry");
-    expect(ROLE_MATRIX.register_entry).toContain("register.close");
     expect(ROLE_MATRIX.packaging).toContain("packaging.entry");
     expect(ROLE_MATRIX.agent_handler).toContain("agent.settlement_write");
 
@@ -92,11 +92,11 @@ describe("role matrix vs PLAN §6", () => {
     expect(ROLE_MATRIX.packaging).not.toContain("register.entry");
   });
 
-  it("counts match PLAN §6 (stock split adds 3 codes)", () => {
-    expect(ROLE_MATRIX.admin).toHaveLength(26);
+  it("counts match PLAN §6 (stock split adds 3 codes; register.close dropped 2026-12-19)", () => {
+    expect(ROLE_MATRIX.admin).toHaveLength(25);
     expect(ROLE_MATRIX.agent_handler).toHaveLength(14);
     expect(ROLE_MATRIX.packaging).toHaveLength(10);
-    expect(ROLE_MATRIX.register_entry).toHaveLength(10);
+    expect(ROLE_MATRIX.register_entry).toHaveLength(9);
     expect(ROLE_MATRIX.viewer).toHaveLength(7);
   });
 });

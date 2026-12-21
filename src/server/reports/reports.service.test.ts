@@ -3,10 +3,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db";
 import {
   addRecordMovement,
-  closeRecord,
   openWeekForAgent,
   saveDailyEntries,
-  saveRecordFinal,
 } from "@/server/registers/records";
 import { REPORTS, getReport } from "@/server/reports";
 
@@ -207,7 +205,7 @@ describe("stock_balances", () => {
 });
 
 describe("weekly_register", () => {
-  it("renders an open record: entries, scrap%, and the unfinished footer", async () => {
+  it("renders an open record: entries, scrap% and the LIVE footer", async () => {
     await saveDailyEntries(FIX.recordId, [{ dateIso: "2026-12-01", net: 1000, scrap: 100 }], admin);
 
     const sheet = await report("weekly_register").fetch({ recordId: FIX.recordId });
@@ -216,21 +214,24 @@ describe("weekly_register", () => {
     expect(sheet.title).toContain("Service Agent");
     // meta[0] used to be the book line; with books gone it is the agent.
     expect(sheet.meta[0]).toContain("Agent: Service Agent");
-    expect(sheet.meta[2]).toContain("Status: open");
-    expect(sheet.meta[2]).not.toContain("final");
+    expect(sheet.meta).toHaveLength(2); // agent + week; no lifecycle status
 
     const daily = sheet.sections.find((s) => s.heading === "Daily entries")!;
     expect(daily.columns).toEqual(["Date", "Net", "Scrap", "Total"]);
     expect(daily.rows).toEqual([["2026-12-01", 1000, 100, 1100]]);
 
-    // Never closed -> no RecordMaterial rows yet.
+    // The material rows come from the LIVE footer - no close needed.
     const materials = sheet.sections.find((s) => s.heading === "Materials")!;
-    expect(materials.rows).toEqual([]);
+    expect(materials.columns).toEqual(["Material", "Provided", "Expense (খরচ)", "Balance (জের)"]);
+    expect(materials.rows).toHaveLength(1);
+    expect(materials.rows[0][0]).toBe(FIX.itemCode); // only rate-carrying raw
+    expect(materials.rows[0][1]).toBe(0); // nothing given to the agent yet
 
     expect(sheet.totals![0]).toContain("Net: 1000");
     expect(sheet.totals![0]).toContain("Scrap: 100");
     expect(sheet.totals![0]).toContain("Scrap%: 9.09%"); // 100 / 1100
-    expect(sheet.totals![1]).toBe("(week not closed - footer incomplete)");
+    expect(sheet.totals![1]).toContain("হপ্তা:"); // live footer, never "(not closed)"
+    expect(sheet.totals![1]).toContain("DUE:");
   });
 
   it("renders 0% when the week has no entries at all", async () => {
@@ -239,24 +240,17 @@ describe("weekly_register", () => {
     expect(sheet.sections.find((s) => s.heading === "Daily entries")!.rows).toEqual([]);
   });
 
-  it("renders a closed record: snapshot footer and material rows", async () => {
+  it("prices the footer live after an edit (no snapshot to lag behind)", async () => {
     await saveDailyEntries(FIX.recordId2, [{ dateIso: FIX.week2Start, net: 1000, scrap: 100 }], admin);
-    await saveRecordFinal(FIX.recordId2, admin);
-    await closeRecord(FIX.recordId2, admin);
 
-    const sheet = await report("weekly_register").fetch({ recordId: FIX.recordId2 });
+    const before = await report("weekly_register").fetch({ recordId: FIX.recordId2 });
+    expect(before.totals![0]).toContain("Scrap%: 9.09%");
 
-    expect(sheet.meta[2]).toContain("Status: closed / final");
+    await saveDailyEntries(FIX.recordId2, [{ dateIso: FIX.week2Start, net: 500, scrap: 0 }], admin);
 
-    const materials = sheet.sections.find((s) => s.heading === "Materials")!;
-    expect(materials.columns).toEqual(["Material", "Provided", "Expense (খরচ)", "Balance (জের)"]);
-    expect(materials.rows).toHaveLength(1);
-    expect(materials.rows[0][0]).toBe(FIX.itemCode); // only rate-carrying raw
-    expect(materials.rows[0][1]).toBe(0); // no record movements -> nothing provided
-
-    expect(sheet.totals![1]).toContain("হপ্তা:");
-    expect(sheet.totals![1]).toContain("DUE:");
-    expect(sheet.totals![0]).toContain("Scrap%: 9.09%");
+    const after = await report("weekly_register").fetch({ recordId: FIX.recordId2 });
+    expect(after.totals![0]).toContain("Scrap%: 0.00%"); // toFixed(2) branch
+    expect(after.totals![0]).toContain("Net: 500");
   });
 
   it("throws record_not_found for an unknown record", async () => {
@@ -304,8 +298,6 @@ describe("agent_statement", () => {
       { kind: "given", stockItemId: FIX.itemId, qty: 2000 },
       admin,
     );
-    await saveRecordFinal(record.id, admin);
-    await closeRecord(record.id, admin);
 
     const sheet = await report("agent_statement").fetch({
       agentId: FIX.agentId2,

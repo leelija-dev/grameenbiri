@@ -75,6 +75,16 @@
 - [x] 2026-12-07 — P10 **10 journeys / 14 tests green on desktop AND mobile (28/28)**: login email+phone+generic failure · register entry → final save → read-only · first-week manual opening + week lock · week-2 carry-forward (জের 1516 carried) · recipe → batch → balances + oversized batch blocked · dispatch → return → settlement → DUE (snapshot DUE == live statement) · packaging Total Pic + running balance · report job → served file · viewer read-allowed / admin-redirected · bn default + `/en` labels & digits. `pnpm test:e2e` (desktop) and `pnpm test:e2e:mobile` both exit 0
 - [x] 2026-12-07 — Behaviour the journeys pinned down (previously only read from source): `createRecordAction` redirects to the **sheet**, not the book page; `DailyEntriesForm` stays mounted after final/close and only goes `disabled={!canEdit}` (the movement form *does* unmount); nav groups with children (Stock, Admin) are disclosure **buttons**, not links; dispatch/return actions redirect **without** `?week=`, so the statement must be re-entered after every write; Bengali URLs are bare because `localePrefix: "as-needed"`
 - [x] P1 first login working (done 2026-12-04)
+- [x] 2026-12-21 — **Client simplification (2026-12-19 call) shipped**: `/agents/[id]` = three-tab
+  raw entry (Daily entries · Raw material given **with a date field** · Payments) — no derived
+  numbers, no lifecycle; every visual (Excel-style sheet, per-week settlement block, Settle
+  action, settlement history) lives on `/agent-report`; **weeks never freeze** — the
+  `liveFootersForAgent` chain feeds page, report and settlement from live data; migration
+  `20261219010000_drop_week_lifecycle` (WeeklyClosing, RecordMaterial, lifecycle columns,
+  legacy carry rows, `register.close` → 25-code catalog). Gates green: tsc 0 · lint 0 ·
+  unit 216 · service 727 · coverage **76.28% overall / 93.33% `src/server`** · Playwright
+  desktop 19/19 + mobile 20/20 (one observed flake: `08-locale` proxy-cache timing — passes
+  in isolation and on re-run)
 - [ ] **Client demo build** (P10)
 - [ ] UAT sessions complete
 - [ ] Parallel-run week matches spreadsheet (gram & taka)
@@ -110,7 +120,14 @@
 | 2026-12-07 | **Overall 75% bar reached without a blanket component-capture pass** (agent call, within the client's "business logic first" strategy): ranked the remaining gaps by statements and took the four highest-value ones — auth verifier (69), route handlers (55), report fetchers (58), then one jsdom suite for `movement-form.tsx` (62) because it holds the live preview math. shadcn primitives (`ui/form`, `ui/dialog`, …) stay uncovered as a documented exception: they are vendored library code whose behaviour is pinned by the journeys that drive them |
 | 2026-12-07 | **E2E runs on a third isolated stack** (PLAN §9): `:3004` + `grameenbiri_e2e` + `.next-e2e`, dropped and re-seeded before every run because 7 of the 10 journeys write irreversible data (final save, week close, batches, dispatches, settlements). Serial execution (`workers: 1`) makes cross-test order deterministic, and the mobile viewport gets its own `-Fresh` (`pnpm test:e2e:mobile`) since the desktop run has already written to the database |
 | 2026-12-08 | **Locale detection is OFF** (client call, found live on grameenbiri.in): the deployed site served `/en/login` because next-intl negotiated from `Accept-Language`. `localeDetection: false` makes bare URLs always Bengali; English is reached only by an explicit `/en/...` URL or the language picker (which navigates rather than setting a cookie, so it is unaffected). The P9 proxy fix that preserved the `bn` prefix stays as belt-and-braces |
+| 2026-12-19 | **Agent page = raw entry only** (client): three URL tabs — Daily entries / Raw material given / Payments — and NOTHING derived on `/agents/[id]` (footer, settlement, history all moved to `/agent-report`, which gained a per-week settlement block, the Settle button and the settlement history). A "View report" link bridges the two |
+| 2026-12-19 | **Weeks never freeze** (client): final-save / close / reopen removed end-to-end. জের carry-forward, DUE and settlement are computed LIVE from the previous week's current data by `liveFootersForAgent()` — one chain feeds the agent page, the report and settlement, so they can never disagree. Migration `20261219010000_drop_week_lifecycle` drops `WeeklyClosing` + `RecordMaterial`, the lifecycle columns on `weekly_records`, the legacy carry rows in `record_movements` and the `register.close` permission (catalog now 25 codes) |
+| 2026-12-19 | Settlement computes for OPEN weeks: the `not_closed` / `earlier_open` guards are gone and the shortfall chain folds every earlier week live. `settleAction` still writes the immutable `AgentSettlement` snapshot, but redirects back to the report's own filtered view (`agentId/from/to`) |
+| 2026-12-19 | Raw-material hand-over gained a **date field** (defaults to today): day-to-day entry can be backdated onto the right day row of the report instead of always stamping "now" |
 
 ## Blockers / open questions
 
-_(none yet)_
+- **First-ever week's manual opening has no entry UI**: the Excel types opening balances (and a
+  Pre-Adv amount) on Sl. No. 01, but the app has no form for it — week 1 starts at 0/0. The live
+  chain already counts manual `opening` rows if they exist, so only the FORM is missing. Confirm
+  with the client whether v1 needs it.

@@ -2,18 +2,21 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { prisma } from "@/lib/db";
 import {
-  RecordError,
   addRecordMovement,
   addRecordPayment,
-  closeRecord,
+  deleteRecordEntry,
   deleteRecordMovement,
+  deleteRecordPayment,
+  entryStockTarget,
   getRecordDetail,
   listWeeksForAgent,
+  liveFootersForAgent,
+  liveFootersForAgents,
   openWeekForAgent,
-  reopenRecord,
+  recordForDate,
   saveDailyEntries,
-  saveRecordFinal,
   updateRecordMovement,
+  updateRecordPayment,
 } from "@/server/registers/records";
 
 import {
@@ -29,19 +32,22 @@ import {
  * Service tests for weekly register records (PLAN §5.3 / M4) - the heart of
  * the client's spreadsheet.
  *
- * Lifecycle under test: draft -> final save (locked) -> close (immutable
- * snapshot) -> reopen (admin). Plus row-scoped visibility (§6.3), the Sl. No.
- * sequence and carry-forward between weeks.
+ * Weeks NEVER freeze (client decision 2026-12-19): there is no final-save,
+ * no close, no reopen - everything a closed week used to guarantee is now
+ * live: `liveFootersForAgent` threads week N's balance and DUE into week
+ * N+1 on every read, and an edit to an earlier week changes the later ones
+ * immediately. Plus row visibility, the Sl. No. sequence, and the raw-row
+ * writes the entry page makes.
  */
 
 const admin = { userId: FIX.userId, canAssign: true };
 
-/** Week 2 of the fixture - the record tests are allowed to CLOSE. */
+/** Week 2 of the fixture - the later half of the fixture pair. */
 const W2 = { start: "2026-12-07", end: "2026-12-13" };
 /** A later week, for sequence and carry-forward tests. */
 const W3 = "2026-12-14";
-/** A week BEFORE the fixture record - nothing precedes it, so its opening
- *  source is always "manual" even after earlier runs closed week 2. */
+/** A week BEFORE the fixture record - nothing precedes it, so its footer is
+ *  deterministic (opening 0, prevDue 0) regardless of earlier runs. */
 const W0 = "2026-11-23";
 
 beforeAll(seedFixtures);
@@ -72,14 +78,11 @@ describe("openWeekForAgent (the agent page's flow)", () => {
     ).rejects.toMatchObject({ code: "not_found" });
   });
 
-  it("opens a week record with a deterministic manual opening", async () => {
-    // W0 precedes every fixture record, so its opening source is deterministic
-    // ("manual") regardless of what an earlier test closed.
+  it("opens a week record with the deterministic first Sl. No.", async () => {
+    // W0 precedes every fixture record, so it is always the first of its week.
     const record = await openWeekForAgent({ agentId: FIX.agentId, weekStartIso: W0 }, admin);
 
     expect(record.agentId).toBe(FIX.agentId);
-    expect(record.status).toBe("open");
-    expect(record.openingSource).toBe("manual");
     expect(record.recordCode).toBe("01"); // first record of that week
   });
 
@@ -97,13 +100,19 @@ describe("openWeekForAgent (the agent page's flow)", () => {
     ).rejects.toMatchObject({ code: "exists" });
   });
 
-  it("carries forward the previous closed week's জের", async () => {
+  it("writes NO opening rows - the carry is read live, never materialised", async () => {
     await seedEntries(FIX.recordId2, W2.start);
-    await saveRecordFinal(FIX.recordId2, admin);
-    await closeRecord(FIX.recordId2, admin);
 
     const record = await openWeekForAgent({ agentId: FIX.agentId, weekStartIso: W3 }, admin);
-    expect(record.openingSource).toBe("carry");
+
+    const openings = await prisma.recordMovement.count({
+      where: { weeklyRecordId: record.id, kind: "opening" },
+    });
+    expect(openings).toBe(0);
+    // ...and the live chain still shows the carry (see liveFootersForAgent).
+    const chain = await liveFootersForAgent(FIX.agentId);
+    const w2 = chain.rows.find((r) => r.id === FIX.recordId2);
+    expect(w2?.footer.netTotal).toBe(1000);
   });
 
   it("writes an audit row", async () => {
@@ -112,10 +121,7 @@ describe("openWeekForAgent (the agent page's flow)", () => {
     const audit = await prisma.auditLog.findFirst({
       where: { action: "weekly_record_created", entityId: record.id },
     });
-    expect(audit?.after).toMatchObject({
-      recordCode: "01",
-      openingSource: record.openingSource,
-    });
+    expect(audit?.after).toMatchObject({ recordCode: "01" });
   });
 
 });
@@ -131,8 +137,15 @@ describe("listWeeksForAgent", () => {
     const withRecord = cells.filter((c) => c.recordId !== null);
     // The two fixture records (week 1 and week 2) both fall inside the window.
     expect(withRecord).toHaveLength(2);
-    expect(withRecord.every((c) => c.recordCode !== null && c.status !== null)).toBe(true);
-    expect(cells.filter((c) => c.recordId === null).every((c) => c.status === null)).toBe(true);
+    expect(withRecord.every((c) => c.recordCode !== null)).toBe(true);
+    expect(cells.filter((c) => c.recordId === null).every((c) => !c.hasEntries)).toBe(true);
+
+    // The dot tracks raw data: a cell lights up once its week has a day row.
+    await seedEntries();
+    const filled = (await listWeeksForAgent(FIX.agentId)).find(
+      (c) => c.weekStart === FIX.weekStart,
+    );
+    expect(filled?.hasEntries).toBe(true);
   });
 
   it("is scoped to the agent: another agent's records never show up", async () => {
@@ -247,13 +260,18 @@ describe("saveDailyEntries", () => {
     ).toBe(0);
   });
 
-  it("is blocked once the record is final", async () => {
+  it("stays editable forever (weeks never freeze)", async () => {
+    // The client decision that replaced final-save: a saved day can be
+    // corrected at any time, by anyone holding register.entry.
     await seedEntries();
-    await saveRecordFinal(FIX.recordId, admin);
+    await saveDailyEntries(FIX.recordId, [{ dateIso: day(1), net: 42, scrap: 8 }], admin);
 
-    await expect(
-      saveDailyEntries(FIX.recordId, [{ dateIso: day(2), net: 1, scrap: 0 }], admin),
-    ).rejects.toMatchObject({ code: "final" });
+    const rows = await prisma.registerDailyEntry.findMany({
+      where: { weeklyRecordId: FIX.recordId },
+    });
+    expect(rows).toHaveLength(1);
+    expect(Number(rows[0].netQty)).toBe(42);
+    expect(rows[0].enteredById).toBe(FIX.userId);
   });
 });
 
@@ -336,16 +354,29 @@ describe("addRecordMovement", () => {
     expect(Number(bal.quantity)).toBe(10);
   });
 
-  it("is blocked once the record is final", async () => {
-    await seedEntries();
-    await saveRecordFinal(FIX.recordId, admin);
+  it("stores the hand-over date the form posted (day-row placement)", async () => {
+    await setBalance(1000);
+    const row = await addRecordMovement(
+      FIX.recordId,
+      {
+        kind: "given",
+        stockItemId: FIX.itemId,
+        qty: 10,
+        occurredAtIso: "2026-12-03",
+      },
+      admin,
+    );
+    expect(row.occurredAt.toISOString().slice(0, 10)).toBe("2026-12-03");
+  });
+
+  it("rejects an unparseable hand-over date", async () => {
     await expect(
       addRecordMovement(
         FIX.recordId,
-        { kind: "given", stockItemId: FIX.itemId, qty: 10 },
+        { kind: "given", stockItemId: FIX.itemId, qty: 10, occurredAtIso: "nonsense" },
         admin,
       ),
-    ).rejects.toMatchObject({ code: "final" });
+    ).rejects.toMatchObject({ code: "bad_date" });
   });
 });
 
@@ -531,42 +562,6 @@ describe("addRecordPayment", () => {
     });
     expect(audit?.after).toMatchObject({ kind: "advance", amount: 500 });
   });
-
-  it("is blocked once the record is final", async () => {
-    await seedEntries();
-    await saveRecordFinal(FIX.recordId, admin);
-    await expect(
-      addRecordPayment(FIX.recordId, { kind: "advance", amount: 100 }, admin),
-    ).rejects.toMatchObject({ code: "final" });
-  });
-});
-
-describe("saveRecordFinal", () => {
-  it("refuses a record with no daily entries", async () => {
-    await expect(saveRecordFinal(FIX.recordId, admin)).rejects.toMatchObject({
-      code: "no_entries",
-    });
-  });
-
-  it("locks the record and records who did it", async () => {
-    await seedEntries();
-    const updated = await saveRecordFinal(FIX.recordId, admin);
-
-    expect(updated.isFinal).toBe(true);
-    expect(updated.finalById).toBe(FIX.userId);
-    expect(updated.finalAt).not.toBeNull();
-
-    const audit = await prisma.auditLog.findFirst({
-      where: { action: "weekly_record_finalized", entityId: FIX.recordId },
-    });
-    expect(audit?.after).toMatchObject({ entryCount: 1 });
-  });
-
-  it("refuses a second final save", async () => {
-    await seedEntries();
-    await saveRecordFinal(FIX.recordId, admin);
-    await expect(saveRecordFinal(FIX.recordId, admin)).rejects.toMatchObject({ code: "final" });
-  });
 });
 
 describe("getRecordDetail", () => {
@@ -590,110 +585,342 @@ describe("getRecordDetail", () => {
     expect(detail.payments).toHaveLength(1);
     expect(detail.footer.netTotal).toBe(1000);
     expect(detail.footer.scrapTotal).toBe(100);
-    expect(detail.canEdit).toBe(true);
     expect(detail.materials.length).toBeGreaterThan(0); // rate-carrying raws
   });
 
-  it("reports canEdit=false once final", async () => {
+  it("recomputes the footer after an edit (no snapshot to lag behind)", async () => {
     await seedEntries();
-    await saveRecordFinal(FIX.recordId, admin);
-    const detail = await getRecordDetail(FIX.recordId);
-    expect(detail.canEdit).toBe(false);
-  });
+    let detail = await getRecordDetail(FIX.recordId);
+    expect(detail.footer.netTotal).toBe(1000);
 
+    await saveDailyEntries(FIX.recordId, [{ dateIso: day(1), net: 2500, scrap: 0 }], admin);
+
+    detail = await getRecordDetail(FIX.recordId);
+    expect(detail.footer.netTotal).toBe(2500);
+  });
 });
 
-describe("closeRecord / reopenRecord", () => {
-  it("refuses to close a draft record", async () => {
-    await expect(closeRecord(FIX.recordId2, admin)).rejects.toBeInstanceOf(RecordError);
-    await expect(closeRecord(FIX.recordId2, admin)).rejects.toMatchObject({ code: "not_final" });
+describe("liveFootersForAgent (the never-freeze chain)", () => {
+  function itemRow(chain: Awaited<ReturnType<typeof liveFootersForAgent>>, recordId: string) {
+    const row = chain.rows.find((r) => r.id === recordId);
+    if (!row) throw new Error(`no chain row for ${recordId}`);
+    return row;
+  }
+
+  it("week 1 starts at opening 0 / prevDue 0", async () => {
+    await seedEntries();
+
+    const chain = await liveFootersForAgent(FIX.agentId);
+    const row = itemRow(chain, FIX.recordId);
+
+    expect(row.prev).toBeNull();
+    expect(row.footer.netTotal).toBe(1000);
+    // prevDue contributes 0: only হপ্তা (1000 × 0.21) sits on this week.
+    expect(row.footer.due).toBe(-210);
   });
 
-  it("closes a final record into an immutable snapshot", async () => {
-    await seedEntries(FIX.recordId2, W2.start);
-    await saveRecordFinal(FIX.recordId2, admin);
-    const closed = await closeRecord(FIX.recordId2, admin);
+  it("week 2 carries week 1's balance and DUE with NO close involved", async () => {
+    await seedEntries(); // week 1: net 1000, scrap 100
+    await setBalance(5000);
+    await addRecordMovement(
+      FIX.recordId,
+      { kind: "given", stockItemId: FIX.itemId, qty: 2000, warehouseId: FIX.warehouseId },
+      admin,
+    );
+    await addRecordPayment(FIX.recordId, { kind: "advance", amount: 300 }, admin);
 
-    expect(closed.status).toBe("closed");
-    expect(closed.closedAt).not.toBeNull();
+    const chain = await liveFootersForAgent(FIX.agentId);
+    const w1 = itemRow(chain, FIX.recordId);
+    const w2 = itemRow(chain, FIX.recordId2);
 
-    const closing = await prisma.weeklyClosing.findFirst({
-      where: { weeklyRecordId: FIX.recordId2 },
-      orderBy: { computedAt: "desc" },
-    });
-    expect(closing).not.toBeNull();
-    expect(Number(closing!.netTotal)).toBe(1000);
-    expect(Number(closing!.scrapTotal)).toBe(100);
-    expect(closing!.snapshot).toHaveProperty("materials");
+    // জের of week 1 = given 2000 − খরচ (1100 × 0.44 = 484) = 1516,
+    // and week 2's opening (provided) is exactly that - nothing was closed.
+    const w1Item = w1.footer.materials.find((m) => m.stockItemId === FIX.itemId);
+    const w2Item = w2.footer.materials.find((m) => m.stockItemId === FIX.itemId);
+    expect(Number(w1Item?.balance)).toBe(1516);
+    expect(Number(w2Item?.provided)).toBe(1516);
 
-    const audit = await prisma.auditLog.findFirst({
-      where: { action: "weekly_record_closed", entityId: FIX.recordId2 },
-      orderBy: { createdAt: "desc" },
-    });
-    expect(audit?.after).toMatchObject({ netTotal: 1000, scrapTotal: 100 });
+    // DUE of week 1 = 300 paid − 1000 × 0.21 হপ্তা = 90, carried into
+    // week 2 (which adds nothing of its own).
+    expect(w1.footer.due).toBe(90);
+    expect(w2.footer.due).toBe(90);
   });
 
-  it("refuses to close twice", async () => {
-    await seedEntries(FIX.recordId2, W2.start);
-    await saveRecordFinal(FIX.recordId2, admin);
-    await closeRecord(FIX.recordId2, admin);
-    await expect(closeRecord(FIX.recordId2, admin)).rejects.toMatchObject({ code: "closed" });
+  it("editing an earlier week changes the later week on the NEXT read", async () => {
+    await seedEntries();
+    await setBalance(5000);
+    await addRecordMovement(
+      FIX.recordId,
+      { kind: "given", stockItemId: FIX.itemId, qty: 2000, warehouseId: FIX.warehouseId },
+      admin,
+    );
+
+    const before = itemRow(await liveFootersForAgent(FIX.agentId), FIX.recordId2);
+    const beforeProvided = Number(
+      before.footer.materials.find((m) => m.stockItemId === FIX.itemId)?.provided,
+    );
+    expect(beforeProvided).toBe(1516);
+
+    // Week 1 grows: খরচ rises, জেر falls - and week 2 sees it immediately,
+    // because nothing was ever snapshotted.
+    await saveDailyEntries(FIX.recordId, [{ dateIso: day(1), net: 2000, scrap: 0 }], admin);
+
+    const after = itemRow(await liveFootersForAgent(FIX.agentId), FIX.recordId2);
+    const afterProvided = Number(
+      after.footer.materials.find((m) => m.stockItemId === FIX.itemId)?.provided,
+    );
+    // 2000 given − 2000 × 0.44 = 1120
+    expect(afterProvided).toBe(1120);
   });
 
-  it("rejects UPDATE and DELETE on the closing snapshot (database)", async () => {
-    await seedEntries(FIX.recordId2, W2.start);
-    await saveRecordFinal(FIX.recordId2, admin);
-    await closeRecord(FIX.recordId2, admin);
-
-    const closing = await prisma.weeklyClosing.findFirst({
-      where: { weeklyRecordId: FIX.recordId2 },
-      orderBy: { computedAt: "desc" },
+  it("counts manual opening rows (the first-week opening path)", async () => {
+    await prisma.recordMovement.create({
+      data: {
+        weeklyRecordId: FIX.recordId,
+        kind: "opening",
+        stockItemId: FIX.itemId,
+        quantity: 500,
+        occurredAt: new Date(FIX.weekStart),
+      },
     });
 
+    const chain = await liveFootersForAgent(FIX.agentId);
+    const row = itemRow(chain, FIX.recordId);
+    expect(Number(row.footer.materials.find((m) => m.stockItemId === FIX.itemId)?.provided)).toBe(
+      500,
+    );
+  });
+});
+
+describe("liveFootersForAgents (the agents list-page helper)", () => {
+  it("returns one chain per known agent and skips ids that vanished", async () => {
+    const map = await liveFootersForAgents([FIX.agentId, "ghost-agent"]);
+
+    expect(map.has(FIX.agentId)).toBe(true);
+    expect(map.get(FIX.agentId)?.agent.id).toBe(FIX.agentId);
+    // The ghost throws RecordError inside liveFootersForAgent and is dropped
+    // rather than failing the whole list page.
+    expect(map.has("ghost-agent")).toBe(false);
+    expect(map.size).toBe(1);
+  });
+
+  it("prices each agent's LATEST week for the list's DUE column", async () => {
+    await seedEntries(); // week 1: net 1000 -> হপ্তা 210 -> DUE -210
+
+    const map = await liveFootersForAgents([FIX.agentId]);
+    const rows = map.get(FIX.agentId)!.rows;
+    const last = rows[rows.length - 1];
+
+    // The list reads the most recent week's live DUE (no closing to read):
+    // week 1 earns 210 and pays nothing, week 2 adds nothing of its own.
+    expect(last.id).toBe(FIX.recordId2);
+    expect(last.footer.due).toBe(-210);
+  });
+});
+
+describe("recordForDate (the single-day forms' week resolution)", () => {
+  it("rejects an unparseable date and an unknown agent", async () => {
     await expect(
-      prisma.weeklyClosing.update({ where: { id: closing!.id }, data: { due: 999 } }),
-    ).rejects.toThrow();
-    await expect(prisma.weeklyClosing.delete({ where: { id: closing!.id } })).rejects.toThrow();
+      recordForDate({ agentId: FIX.agentId, dateIso: "nope" }, admin),
+    ).rejects.toMatchObject({ code: "bad_date" });
+    await expect(
+      recordForDate({ agentId: "ghost", dateIso: "2026-12-01" }, admin),
+    ).rejects.toMatchObject({ code: "not_found" });
   });
 
-  it("reopen restores a fully editable draft", async () => {
-    await seedEntries(FIX.recordId2, W2.start);
-    await saveRecordFinal(FIX.recordId2, admin);
-    await closeRecord(FIX.recordId2, admin);
+  it("returns the fixture record for a day inside its week", async () => {
+    const record = await recordForDate({ agentId: FIX.agentId, dateIso: "2026-12-03" }, admin);
+    expect(record.id).toBe(FIX.recordId);
+  });
 
-    const reopened = await reopenRecord(FIX.recordId2, admin);
-    expect(reopened.status).toBe("open");
-    expect(reopened.isFinal).toBe(false);
-    expect(reopened.closedAt).toBeNull();
+  it("normalises ANY day of the week to the same Monday record", async () => {
+    const tue = await recordForDate({ agentId: FIX.agentId, dateIso: "2026-12-01" }, admin);
+    const sun = await recordForDate({ agentId: FIX.agentId, dateIso: "2026-12-06" }, admin);
+    expect(tue.id).toBe(FIX.recordId);
+    expect(sun.id).toBe(FIX.recordId);
+  });
 
+  it("creates a missing week with the week's next Sl. No. and an audit row", async () => {
+    // 2026-12-14 (a Monday) has no fixture record; another agent's record in
+    // the SAME week makes it the sequence's second code, exactly like the
+    // explicit open-week flow.
+    await openWeekForAgent({ agentId: FIX.agentId2, weekStartIso: "2026-12-14" }, admin);
+
+    const record = await recordForDate({ agentId: FIX.agentId, dateIso: "2026-12-16" }, admin);
+
+    expect(record.weekStart.toISOString().slice(0, 10)).toBe("2026-12-14");
+    expect(record.weekEnd.toISOString().slice(0, 10)).toBe("2026-12-20");
+    expect(record.recordCode).toBe("02"); // first was agent 2's, opened above
     const audit = await prisma.auditLog.findFirst({
-      where: { action: "weekly_record_reopened", entityId: FIX.recordId2 },
+      where: { action: "weekly_record_created", entityId: record.id },
+    });
+    expect(audit?.after).toMatchObject({ agentId: FIX.agentId, weekStart: "2026-12-14" });
+
+    // A second call for any day of that week finds it instead of duplicating.
+    const again = await recordForDate({ agentId: FIX.agentId, dateIso: "2026-12-19" }, admin);
+    expect(again.id).toBe(record.id);
+  });
+
+  it("scopes records per agent", async () => {
+    const mine = await recordForDate({ agentId: FIX.agentId, dateIso: "2026-12-16" }, admin);
+    const other = await recordForDate({ agentId: FIX.agentId2, dateIso: "2026-12-16" }, admin);
+    expect(mine.recordCode).toBe("01"); // first of that week, opened here
+    expect(other.id).not.toBe(mine.id);
+    expect(other.recordCode).toBe("02"); // the sequence keeps counting
+  });
+});
+
+describe("deleteRecordEntry (the history row's Delete)", () => {
+  const stock = { warehouseId: FIX.warehouseId, biriItemId: FIX.itemId2 };
+
+  async function postedTotal(entryId: string): Promise<number> {
+    const rows = await prisma.stockMovement.findMany({
+      where: {
+        refType: { in: ["daily_entry:net", "daily_entry:scrap"] },
+        refId: entryId,
+      },
+      select: { quantity: true },
+    });
+    return rows.reduce((a, r) => a + Number(r.quantity), 0);
+  }
+
+  it("reverses the finished biri it posted, then drops the row", async () => {
+    await setBalance(0, FIX.itemId2, FIX.warehouseId);
+    await saveDailyEntries(
+      FIX.recordId,
+      [{ dateIso: "2026-12-01", net: 1000, scrap: 100 }],
+      admin,
+      stock,
+    );
+    const entry = await prisma.registerDailyEntry.findFirstOrThrow({
+      where: { weeklyRecordId: FIX.recordId },
+    });
+    expect(await postedTotal(entry.id)).toBe(1100);
+    const bal = async () =>
+      Number(
+        (
+          await prisma.stockBalance.findUniqueOrThrow({
+            where: {
+              stockItemId_warehouseId: {
+                stockItemId: FIX.itemId2,
+                warehouseId: FIX.warehouseId,
+              },
+            },
+          })
+        ).quantity,
+      );
+    expect(await bal()).toBe(1100);
+
+    await deleteRecordEntry(entry.id, admin);
+
+    expect(await postedTotal(entry.id)).toBe(0); // net + scrap both unwound
+    expect(await bal()).toBe(0); // ...and the warehouse got it back
+    expect(await prisma.registerDailyEntry.findUnique({ where: { id: entry.id } })).toBeNull();
+    expect(
+      await prisma.auditLog.findFirst({ where: { action: "daily_entry_deleted" } }),
+    ).not.toBeNull();
+  });
+
+  it("deletes a sheet-only entry without touching stock", async () => {
+    await saveDailyEntries(FIX.recordId, [{ dateIso: "2026-12-02", net: 50, scrap: 5 }], admin);
+    const entry = await prisma.registerDailyEntry.findFirstOrThrow({
+      where: { weeklyRecordId: FIX.recordId },
+    });
+
+    await deleteRecordEntry(entry.id, admin);
+
+    expect(await prisma.registerDailyEntry.findUnique({ where: { id: entry.id } })).toBeNull();
+    expect(await entryStockTarget(entry.id)).toBeNull();
+  });
+
+  it("rejects a row that does not exist", async () => {
+    await expect(deleteRecordEntry("ghost-entry", admin)).rejects.toMatchObject({
+      code: "not_found",
+    });
+  });
+});
+
+describe("updateRecordPayment / deleteRecordPayment", () => {
+  async function payment(paidOnIso = "2026-12-02") {
+    return addRecordPayment(
+      FIX.recordId,
+      { kind: "advance", amount: 500, paidOnIso, note: "first" },
+      admin,
+    );
+  }
+
+  it("edits the scalars and audits it", async () => {
+    const row = await payment();
+
+    const updated = await updateRecordPayment(
+      row.id,
+      { kind: "payment", amount: 250, paidOnIso: "2026-12-02", note: "half" },
+      admin,
+    );
+
+    expect(Number(updated.amount)).toBe(250);
+    expect(updated.kind).toBe("payment");
+    expect(updated.note).toBe("half");
+    const audit = await prisma.auditLog.findFirst({
+      where: { action: "record_payment_updated" },
       orderBy: { createdAt: "desc" },
     });
-    expect(audit?.after).toMatchObject({ status: "open", isFinal: false });
+    expect(audit?.after).toMatchObject({ paymentId: row.id, moved: false });
   });
 
-  it("reopen refuses a record that is not closed", async () => {
-    await expect(reopenRecord(FIX.recordId2, admin)).rejects.toMatchObject({ code: "not_found" });
+  it("moves the row into the week its corrected date falls in", async () => {
+    const row = await payment(); // 2026-12-02 -> fixture week 1
+
+    const updated = await updateRecordPayment(
+      row.id,
+      { kind: "advance", amount: 500, paidOnIso: "2026-12-10", note: "first" },
+      admin,
+    );
+
+    expect(updated.paidOn.toISOString().slice(0, 10)).toBe("2026-12-10");
+    // Week 2 of the fixture pair owns 12-07..12-13: the row followed its day.
+    expect(updated.weeklyRecordId).toBe(FIX.recordId2);
+    const audit = await prisma.auditLog.findFirst({
+      where: { action: "record_payment_updated" },
+      orderBy: { createdAt: "desc" },
+    });
+    expect(audit?.after).toMatchObject({ moved: true });
   });
 
-  it("a reopened record can be closed again (snapshots append, never edit)", async () => {
-    await seedEntries(FIX.recordId2, W2.start);
-    await saveRecordFinal(FIX.recordId2, admin);
-    await closeRecord(FIX.recordId2, admin);
+  it.each([0, -1, Number.NaN])("rejects amount %s", async (amount) => {
+    const row = await payment();
+    await expect(
+      updateRecordPayment(row.id, { kind: "advance", amount, paidOnIso: "2026-12-02" }, admin),
+    ).rejects.toMatchObject({ code: "bad_qty" });
+  });
 
-    const firstCount = await prisma.weeklyClosing.count({
-      where: { weeklyRecordId: FIX.recordId2 },
+  it("rejects an unknown kind and an unparseable date", async () => {
+    const row = await payment();
+    await expect(
+      updateRecordPayment(row.id, { kind: "bribe", amount: 10, paidOnIso: "2026-12-02" }, admin),
+    ).rejects.toMatchObject({ code: "bad_qty" });
+    await expect(
+      updateRecordPayment(row.id, { kind: "advance", amount: 10, paidOnIso: "nope" }, admin),
+    ).rejects.toMatchObject({ code: "bad_date" });
+    await expect(
+      updateRecordPayment("ghost-payment", { kind: "advance", amount: 10 }, admin),
+    ).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("deletes a payment and audits it", async () => {
+    const row = await payment();
+
+    await deleteRecordPayment(row.id, admin);
+
+    expect(await prisma.recordPayment.findUnique({ where: { id: row.id } })).toBeNull();
+    const audit = await prisma.auditLog.findFirst({
+      where: { action: "record_payment_deleted" },
+      orderBy: { createdAt: "desc" },
     });
-
-    await reopenRecord(FIX.recordId2, admin);
-    await saveRecordFinal(FIX.recordId2, admin);
-    await closeRecord(FIX.recordId2, admin);
-
-    const secondCount = await prisma.weeklyClosing.count({
-      where: { weeklyRecordId: FIX.recordId2 },
+    expect(audit?.after).toMatchObject({ paymentId: row.id, amount: 500 });
+    await expect(deleteRecordPayment("ghost-payment", admin)).rejects.toMatchObject({
+      code: "not_found",
     });
-    expect(secondCount).toBe(firstCount + 1); // appended, not overwritten
   });
 });
 

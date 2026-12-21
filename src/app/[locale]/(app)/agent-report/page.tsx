@@ -1,13 +1,20 @@
 import { getLocale, getTranslations } from "next-intl/server";
 
-import { Badge, Button, EmptyState, Input, Label } from "@/components";
+import { Badge, Button, EmptyState, Input, Label, MobileCard, Pagination } from "@/components";
 import { Num } from "@/components/num";
 import { FileTextIcon, HandshakeIcon } from "@/icons";
 import { localizeHref } from "@/i18n/routing";
 import { Link } from "@/i18n/navigation";
 import { prisma } from "@/lib/db";
+import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
 import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { weekBounds } from "@/server/registers/formulas";
+import { liveFootersForAgent } from "@/server/registers/records";
+import {
+  listSettlements,
+  settlementFromChain,
+  type SettlementResult,
+} from "@/server/agents/settlement";
 import {
   AgentReportError,
   buildAgentReport,
@@ -15,12 +22,18 @@ import {
 } from "@/server/reports/agent-sheets";
 
 import { SheetBlockView } from "./sheet-block";
+import { SettlementBlock } from "./settlement-block";
 export const metadata = { robots: { index: false, follow: false } };
 
 /**
  * Agent report (client request, 2026-12-17): pick ANY agent + a week / month
  * / custom date range and read their register sheets in the spreadsheet's
  * layout, then download exactly that filtered view as Excel or PDF.
+ *
+ * Extended 2026-12-19: this page also carries every VISUAL the entry page
+ * gave up - per-week settlement/DUE summary (live), the Settle action and
+ * the settlement history - because the client wants /agents/[id] to be raw
+ * data entry only.
  *
  * Filters live in the URL (agentId/from/to), so the view is shareable and the
  * export action receives the same params the page rendered - what you see is
@@ -36,13 +49,22 @@ const utcDate = (y: number, m: number, d: number) =>
 export default async function AgentReportPage({
   searchParams,
 }: {
-  searchParams: Promise<{ agentId?: string; from?: string; to?: string; err?: string }>;
+  searchParams: Promise<{
+    agentId?: string;
+    from?: string;
+    to?: string;
+    msg?: string;
+    err?: string;
+    spage?: string;
+  }>;
 }) {
   const userId = await requirePagePermission("report.read");
   const t = await getTranslations("AgentReport");
+  const ta = await getTranslations("Agents");
   const tr = await getTranslations("Registers");
   const sp = await searchParams;
   const canExport = await hasPermission(userId, "report.export");
+  const canSettle = await hasPermission(userId, "agent.settlement_write");
   // Plain form POST (not a Server Action) - see download/route.ts for why.
   const downloadPath = localizeHref("/agent-report/download", await getLocale());
 
@@ -84,7 +106,51 @@ export default async function AgentReportPage({
   // const, so the narrowing survives inside the JSX callbacks below.
   const shown = report;
 
-  const errText = rangeErr || !rangeValid
+  // Settlement per block (live) + the history list - the visuals the entry
+  // page gave up (client request 2026-12-19). ONE chain prices every block.
+  const blockSettlements = new Map<string, SettlementResult>();
+  if (shown) {
+    try {
+      const [chain, settledRows] = await Promise.all([
+        liveFootersForAgent(shown.agent.id),
+        prisma.agentSettlement.findMany({
+          where: { agentId: shown.agent.id },
+          select: { periodStart: true },
+        }),
+      ]);
+      const settledSet = new Set(
+        settledRows.map((r) => r.periodStart.toISOString().slice(0, 10)),
+      );
+      for (const b of shown.blocks) {
+        blockSettlements.set(b.recordId, settlementFromChain(chain, b.weekStart, settledSet));
+      }
+    } catch {
+      // A block the chain does not know: render it without a settlement
+      // summary rather than failing the whole page.
+    }
+  }
+
+  // Settlement history for THIS agent, whatever the range says (paginated).
+  const hpage = pageNum(sp, "spage");
+  let settlements: Awaited<ReturnType<typeof listSettlements>> = [];
+  let settlementCount = 0;
+  if (agentId && !agentErr) {
+    [settlements, settlementCount] = await Promise.all([
+      listSettlements(agentId, PAGE_SIZE, skipFor(hpage)),
+      prisma.agentSettlement.count({ where: { agentId } }),
+    ]);
+  }
+
+  // Outcome banners for the Settle action (which redirects back here).
+  const settledMsg = sp.msg === "settled" ? ta("settled") : null;
+  const settleErr =
+    sp.err === "errSettleExists"
+      ? ta("errSettleExists")
+      : sp.err === "errAgentMissing"
+        ? ta("errAgentMissing")
+        : null;
+
+  const errText = settleErr ?? (rangeErr || !rangeValid
     ? t("errDate")
     : sp.err === "gen"
       ? t("errGen")
@@ -94,7 +160,7 @@ export default async function AgentReportPage({
           ? t("exportNote")
           : agentErr
             ? t("errAgent")
-            : null;
+            : null);
 
   // Presets: server-resolved date ranges as plain links (week start honours
   // the app setting; month ranges are calendar months in UTC).
@@ -124,6 +190,9 @@ export default async function AgentReportPage({
         <p className="text-sm text-muted-foreground">{t("subtitle")}</p>
       </div>
 
+      {settledMsg ? (
+        <div className="rounded-xl border border-border bg-card px-4 py-3 text-sm">{settledMsg}</div>
+      ) : null}
       {errText ? (
         <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
           {errText}
@@ -225,18 +294,123 @@ export default async function AgentReportPage({
             )}
           </div>
 
-          {shown.blocks.map((b) => (
-            <SheetBlockView
-              key={b.recordId}
-              block={b}
-              materials={shown.materials}
-              agentName={shown.agent.name}
-            />
-          ))}
+          {shown.blocks.map((b) => {
+            const settlement = blockSettlements.get(b.recordId);
+            return (
+              <div key={b.recordId} className="flex flex-col gap-4">
+                <SheetBlockView
+                  block={b}
+                  materials={shown.materials}
+                  agentName={shown.agent.name}
+                />
+                {settlement ? (
+                  <SettlementBlock
+                    settlement={settlement}
+                    agentId={shown.agent.id}
+                    from={from}
+                    to={to}
+                    canSettle={canSettle}
+                  />
+                ) : null}
+              </div>
+            );
+          })}
         </>
       ) : (
         <EmptyState icon={FileTextIcon} title={t("noData")} />
       )}
+
+      {/* ---- Settlement history (per agent, whatever the range says) ----- */}
+      {agentId && !agentErr ? (
+        <section className="rounded-2xl border border-primary/40 bg-card p-5">
+          <h2 className="mb-3 font-semibold">{ta("settlementsHistory")}</h2>
+          {settlements.length === 0 ? (
+            <p className="text-sm text-muted-foreground">{ta("noSettlements")}</p>
+          ) : (
+            <>
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
+                      <th className="py-2 pr-3">{ta("colPeriod")}</th>
+                      <th className="py-2 pr-3 text-right">{ta("colExpected")}</th>
+                      <th className="py-2 pr-3 text-right">{ta("colActual")}</th>
+                      <th className="py-2 pr-3 text-right">{ta("colCarry")}</th>
+                      <th className="py-2 pr-3 text-right">{ta("settlementHapta")}</th>
+                      <th className="py-2 text-right">{ta("settlementDues")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {settlements.map((s) => (
+                      <tr key={s.id} className="border-b border-border/40 last:border-0">
+                        <td className="py-2 pr-3 font-mono text-xs">
+                          {s.periodStart.toISOString().slice(0, 10)}
+                        </td>
+                        <td className="py-2 pr-3 text-right font-mono">
+                          <Num value={Number(s.expectedBiri)} />
+                        </td>
+                        <td className="py-2 pr-3 text-right font-mono">
+                          <Num value={Number(s.actualBiri)} />
+                        </td>
+                        <td className="py-2 pr-3 text-right font-mono">
+                          <Num value={Number(s.carryOutShortfall)} />
+                        </td>
+                        <td className="py-2 pr-3 text-right font-mono">
+                          ₹<Num value={Number(s.amount)} />
+                        </td>
+                        <td className="py-2 text-right font-mono">
+                          ₹<Num value={Number(s.dues)} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <ul className="flex flex-col gap-3 md:hidden">
+                {settlements.map((s) => (
+                  <MobileCard
+                    key={s.id}
+                    title={
+                      <span className="font-mono">{s.periodStart.toISOString().slice(0, 10)}</span>
+                    }
+                    fields={[
+                      { label: ta("colExpected"), value: <Num value={Number(s.expectedBiri)} /> },
+                      { label: ta("colActual"), value: <Num value={Number(s.actualBiri)} /> },
+                      {
+                        label: ta("colCarry"),
+                        value: <Num value={Number(s.carryOutShortfall)} />,
+                      },
+                      {
+                        label: ta("settlementHapta"),
+                        value: (
+                          <>
+                            ₹<Num value={Number(s.amount)} />
+                          </>
+                        ),
+                      },
+                      {
+                        label: ta("settlementDues"),
+                        value: (
+                          <>
+                            ₹<Num value={Number(s.dues)} />
+                          </>
+                        ),
+                      },
+                    ]}
+                  />
+                ))}
+              </ul>
+            </>
+          )}
+          <Pagination
+            page={hpage}
+            total={settlementCount}
+            pageSize={PAGE_SIZE}
+            params={sp}
+            param="spage"
+          />
+        </section>
+      ) : null}
     </div>
   );
 }

@@ -18,9 +18,15 @@ export default async function DashboardPage() {
   const userId = session?.user?.id ?? "";
   if (!userId) redirect("/login");
 
-  const [perms, openWeeks, low, weekNet, weekPic] = await Promise.all([
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  const [perms, weekSheets, low, weekNet, weekPic] = await Promise.all([
     getEffectivePermissions(userId),
-    prisma.weeklyRecord.count({ where: { status: "open" } }),
+    // Sheets open for the CURRENT week (weeks never freeze - "every week is
+    // open" is meaningless, so the useful number is how many are in progress).
+    prisma.weeklyRecord.count({
+      where: { weekStart: { lte: new Date() }, weekEnd: { gte: today } },
+    }),
     // Low stock: items at/below their reorder level. Items with no balance
     // row yet count as stock 0 - see countLowStockItems().
     countLowStockItems(),
@@ -53,7 +59,7 @@ export default async function DashboardPage() {
   const can = (code: string) => perms.has(code);
 
   const cards = [
-    { label: t("kpiOpenWeeks"), value: <Num value={openWeeks} />, href: can("agent.read") ? "/agents" : null, danger: false },
+    { label: t("kpiWeekSheets"), value: <Num value={weekSheets} />, href: can("agent.read") ? "/agents" : null, danger: false },
     { label: t("kpiLowStock"), value: <Num value={low} />, href: can("stock.read") ? "/stock/raw" : null, danger: low > 0 },
     { label: t("kpiWeekNet"), value: <Num value={weekNet} />, href: can("agent.read") ? "/agents" : null, danger: false },
     { label: t("kpiWeekPic"), value: <Num value={weekPic} />, href: null, danger: false },

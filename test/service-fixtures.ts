@@ -29,12 +29,8 @@ export const FIX = {
   bookId: "svc-book-1",
   bookCode: "SVC-BOOK-1",
   recordId: "svc-record-1",
-  /**
-   * Second record, in a later week. Tests that CLOSE a record must use this
-   * one: weekly_closing rows are append-only, so a closed record can never be
-   * deleted and would break every later suite's teardown. Its mutable fields
-   * (status/isFinal) are reset by seedFixtures instead.
-   */
+  /** Second record, in a later week: the stable pair for sequence and
+   *  carry-forward tests (nothing on a record is append-only anymore). */
   recordId2: "svc-record-2",
   week2Start: "2026-12-07",
   week2End: "2026-12-13",
@@ -88,16 +84,11 @@ export async function cleanPayments(): Promise<void> {
   });
 }
 
-/**
- * Clear a record's mutable children. weekly_closing is deliberately absent:
- * those rows are append-only (DB trigger), which is exactly why a closed
- * record cannot be torn down - see FIX.recordId2.
- */
+/** Clear a record's mutable children (daily entries, movements, payments). */
 async function clearRecordChildren(recordId: string): Promise<void> {
   await prisma.registerDailyEntry.deleteMany({ where: { weeklyRecordId: recordId } });
   await prisma.recordMovement.deleteMany({ where: { weeklyRecordId: recordId } });
   await prisma.recordPayment.deleteMany({ where: { weeklyRecordId: recordId } });
-  await prisma.recordMaterial.deleteMany({ where: { weeklyRecordId: recordId } });
 }
 
 export async function cleanFixtures(): Promise<void> {
@@ -114,34 +105,23 @@ export async function cleanFixtures(): Promise<void> {
   // catalog: created once, then reused by every run.
   await clearRecordChildren(FIX.recordId);
   await clearRecordChildren(FIX.recordId2);
-  // Every record except the one that may hold append-only closings - that one
-  // is reset by seedFixtures rather than deleted.
-  await prisma.weeklyRecord.deleteMany({
-    where: { id: { not: FIX.recordId2 } },
-  });
+  // Weeks never freeze and no record row is append-only anymore, so every
+  // record can go - seedFixtures() recreates the fixed pair right after.
+  await prisma.weeklyRecord.deleteMany({});
   await prisma.uom.deleteMany({ where: { id: FIX.orphanUomId } });
-  // Book, agent, user, warehouse, items and record 2 all stay: they are
-  // referenced either by append-only rows or by record 2 itself (which cannot
-  // be deleted because of its closings). seedFixtures() upserts all of them.
+  // Book, agent, user, warehouse and items all stay: they are referenced by
+  // append-only stock_movement rows. seedFixtures() upserts all of them.
 }
 
 /**
- * Reset both fixture records to a fresh draft: children cleared, mutable
- * flags cleared. weekly_closing rows are NOT touched (append-only) - a test
- * that closes record 2 leaves its closings behind, which is why carry-forward
- * assertions must re-close it themselves rather than assume a clean slate.
+ * Reset both fixture records to a fresh state: children cleared. Records a
+ * test created (for sequence/carry-forward checks) are removed between tests
+ * so a duplicate-key error cannot masquerade as a real one.
  */
 export async function resetRecords(): Promise<void> {
   for (const id of [FIX.recordId, FIX.recordId2]) {
     await clearRecordChildren(id);
   }
-  await prisma.weeklyRecord.updateMany({
-    where: { id: { in: [FIX.recordId, FIX.recordId2] } },
-    data: { status: "open", isFinal: false, closedAt: null, finalAt: null, finalById: null },
-  });
-  // Records a test created (for sequence/carry-forward checks) are removed
-  // between tests so a duplicate-key error cannot masquerade as a real one.
-  // Only record 2 may be closed, so nothing here has append-only children.
   await prisma.weeklyRecord.deleteMany({
     where: { id: { notIn: [FIX.recordId, FIX.recordId2] } },
   });
@@ -311,31 +291,25 @@ export async function seedFixtures(): Promise<void> {
 
   await prisma.weeklyRecord.upsert({
     where: { id: FIX.recordId },
-    // Reset in case an earlier run left it final (final is mutable; only
-    // closings are append-only).
-    update: { status: "open", isFinal: false, closedAt: null, finalAt: null, finalById: null },
+    update: {},
     create: {
       id: FIX.recordId,
       recordCode: "1",
       agentId: FIX.agentId,
       weekStart: new Date(FIX.weekStart),
       weekEnd: new Date(FIX.weekEnd),
-      openingSource: "manual",
-      status: "open",
     },
   });
 
   await prisma.weeklyRecord.upsert({
     where: { id: FIX.recordId2 },
-    update: { status: "open", isFinal: false, closedAt: null, finalAt: null, finalById: null },
+    update: {},
     create: {
       id: FIX.recordId2,
       recordCode: "1",
       agentId: FIX.agentId,
       weekStart: new Date(FIX.week2Start),
       weekEnd: new Date(FIX.week2End),
-      openingSource: "manual",
-      status: "open",
     },
   });
 

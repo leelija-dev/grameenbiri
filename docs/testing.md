@@ -21,7 +21,7 @@ without touching theirs — and wipe their database without touching mine.
 
 | Role | Email | Password |
 |---|---|---|
-| **Admin** — full access: settings, users, close week, corrections | `tester.admin@grameenbiri.local` | `Admin#Test2026` |
+| **Admin** — full access: settings, users, corrections | `tester.admin@grameenbiri.local` | `Admin#Test2026` |
 | **Staff** — register entry (day-to-day data entry, read-only elsewhere) | `tester.staff@grameenbiri.local` | `Staff#Test2026` |
 
 Give testers the **staff** account unless you want them reviewing admin

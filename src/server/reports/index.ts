@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { listBalances } from "@/server/stock/movements";
 import { listBatches } from "@/server/stock/recipes";
 import { computeSettlement } from "@/server/agents/settlement";
+import { liveFootersForAgent } from "@/server/registers/records";
 import { agentSheetsToSheet, buildAgentReport } from "./agent-sheets";
 
 /**
@@ -100,15 +101,20 @@ async function weeklyRegister(params: ReportParams): Promise<ReportSheet> {
   const record = await prisma.weeklyRecord.findUnique({
     where: { id: params.recordId ?? "" },
     include: {
-      agent: { select: { name: true, code: true, payPerBiri: true } },
+      agent: { select: { name: true, code: true } },
       dailyEntries: { orderBy: { entryDate: "asc" } },
-      closings: { orderBy: { computedAt: "desc" }, take: 1 },
-      materials: { include: { stockItem: { select: { code: true } } } },
     },
   });
   if (!record) throw new Error("record_not_found");
 
-  const closing = record.closings[0];
+  // The live footer chain: this week's material rows and money totals -
+  // weeks never freeze, so nothing is read from a close snapshot.
+  const chain = await liveFootersForAgent(record.agentId);
+  const row = chain.rows.find((r) => r.id === record.id);
+  if (!row) throw new Error("record_not_found");
+  const footer = row.footer;
+  const codeById = new Map(chain.materials.map((m) => [m.stockItemId, m.code]));
+
   const net = record.dailyEntries.reduce((a, e) => a + Number(e.netQty), 0);
   const scrap = record.dailyEntries.reduce((a, e) => a + Number(e.scrapQty), 0);
 
@@ -117,7 +123,6 @@ async function weeklyRegister(params: ReportParams): Promise<ReportSheet> {
     meta: [
       `Agent: ${record.agent.name} (${record.agent.code})`,
       `Week: ${iso(record.weekStart)} → ${iso(record.weekEnd)}`,
-      `Status: ${record.status}${record.isFinal ? " / final" : ""}`,
     ],
     sections: [
       {
@@ -133,8 +138,8 @@ async function weeklyRegister(params: ReportParams): Promise<ReportSheet> {
       {
         heading: "Materials",
         columns: ["Material", "Provided", "Expense (খরচ)", "Balance (জের)"],
-        rows: record.materials.map((m) => [
-          m.stockItem.code,
+        rows: footer.materials.map((m) => [
+          codeById.get(m.stockItemId) ?? m.stockItemId,
           Number(m.provided),
           Number(m.expense),
           Number(m.balance),
@@ -143,9 +148,7 @@ async function weeklyRegister(params: ReportParams): Promise<ReportSheet> {
     ],
     totals: [
       `Net: ${net}  Scrap: ${scrap}  Scrap%: ${net + scrap > 0 ? ((scrap / (net + scrap)) * 100).toFixed(2) : 0}%`,
-      closing
-        ? `হপ্তা: ${Number(closing.haptaEarned)}  Total Pay: ${Number(closing.totalPay)}  DUE: ${Number(closing.due)}`
-        : "(week not closed - footer incomplete)",
+      `হপ্তা: ${footer.hapta}  Total Pay: ${footer.totalPay}  DUE: ${footer.due}`,
     ],
     generatedAt: new Date(),
   };

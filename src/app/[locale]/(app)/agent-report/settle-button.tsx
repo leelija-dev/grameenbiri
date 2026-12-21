@@ -4,13 +4,29 @@ import { Button, Dialog, DialogClose, DialogContent, DialogHeader, DialogTitle, 
 import { useId } from "react";
 import { useTranslations } from "next-intl";
 
-import { settleAction } from "../actions";
+import { settleAction } from "../agents/actions";
 
 /**
  * Settle (snapshot) the week's statement: the warning makes clear this
  * writes an immutable settlement row (PLAN §5.4).
+ *
+ * Lives on /agent-report now (client request 2026-12-19: the entry page
+ * carries raw data only) and posts the report's own from/to range, so the
+ * action's redirect lands back on exactly this filtered view.
  */
-export function SettleButton({ agentId, weekStart, label }: { agentId: string; weekStart: string; label: string }) {
+export function SettleButton({
+  agentId,
+  weekStart,
+  from,
+  to,
+  label,
+}: {
+  agentId: string;
+  weekStart: string;
+  from: string;
+  to: string;
+  label: string;
+}) {
   const formId = useId();
   const t = useTranslations("Agents");
   return (
@@ -18,6 +34,8 @@ export function SettleButton({ agentId, weekStart, label }: { agentId: string; w
       <form id={formId} action={settleAction} hidden>
         <input type="hidden" name="agentId" value={agentId} />
         <input type="hidden" name="weekStart" value={weekStart} />
+        <input type="hidden" name="from" value={from} />
+        <input type="hidden" name="to" value={to} />
       </form>
       <Dialog>
         <DialogTrigger render={<Button size="sm">{label}</Button>} />

@@ -1,4 +1,4 @@
-import { Badge, MobileCard, Pagination } from "@/components";
+import { MobileCard, Pagination } from "@/components";
 import { Num } from "@/components/num";
 import { getTranslations } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
@@ -8,6 +8,8 @@ import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
 import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { prisma } from "@/lib/db";
 import { weekBounds } from "@/server/registers/formulas";
+import { liveFootersForAgents } from "@/server/registers/records";
+import { expectedBiriForAgents } from "@/server/agents/expected";
 
 import { AgentDialog } from "./agent-dialog";
 
@@ -32,16 +34,16 @@ const ERR: Record<string, { ns: Ns; key: string }> = {
 /**
  * Agent list - the app's front door after the register removal: not just a
  * directory, but a "who needs work" board. Every row carries the CURRENT
- * week at a glance (days entered, net, DUE, status) so nobody has to open
- * an agent to find out whether anything has been entered yet.
+ * week at a glance (net, latest DUE) plus the CUMULATIVE expected biri
+ * (material handed out ÷ consumptionPerPic, minus biri already back), so
+ * nobody has to open an agent to find out where things stand.
  *
  * Two renderings of the SAME data (the repo-wide list pattern): a table from
- * `md` up, one MobileCard per agent below it, so a phone never scrolls a
- * nine-column grid sideways. Both read the single `weekSummary()` call per
+ * `md` up, one MobileCard per agent below it, so a phone never scrolls an
+ * eight-column grid sideways. Both read the single `weekSummary()` call per
  * agent, so the two views cannot disagree.
  *
- * All week data is fetched in two bulk queries for the whole page - no
- * per-agent query.
+ * All week data is fetched in bulk for the whole page - no per-agent query.
  */
 export default async function AgentsPage({
   searchParams,
@@ -78,10 +80,6 @@ export default async function AgentsPage({
       orderBy: { code: "asc" },
       skip: skipFor(page),
       take: PAGE_SIZE,
-      include: {
-        materials: { include: { stockItem: { select: { code: true, nameEn: true } } } },
-        _count: { select: { settlements: true } },
-      },
     }),
     canManage
       ? prisma.stockItem.findMany({
@@ -95,61 +93,44 @@ export default async function AgentsPage({
   // What the edit dialog posts back: the same scalars this row displays.
   const editOf = (a: (typeof agents)[number]) => ({
     id: a.id,
-    code: a.code,
     name: a.name,
     phone: a.phone,
     address: a.address,
     payPerBiri: Number(a.payPerBiri),
   });
 
-  // Current week's state + the latest carried DUE, for the whole page.
+  // Current week's state + each agent's LATEST live DUE, for the whole page.
   const weekStartDay =
     (await prisma.appSetting.findUnique({ where: { id: "singleton" } }))?.weekStartDay ?? 1;
   const bounds = weekBounds(new Date(), weekStartDay);
   const agentIds = agents.map((a) => a.id);
-  const [weekRecords, closings] = await Promise.all([
+  const [weekRecords, chains, expectedByAgent] = await Promise.all([
     agentIds.length
       ? prisma.weeklyRecord.findMany({
           where: { agentId: { in: agentIds }, weekStart: bounds.start },
           select: {
             agentId: true,
-            status: true,
-            isFinal: true,
             dailyEntries: { select: { netQty: true } },
           },
         })
       : [],
-    agentIds.length
-      ? prisma.weeklyClosing.findMany({
-          where: { weeklyRecord: { agentId: { in: agentIds } } },
-          orderBy: { computedAt: "desc" }, // first row per agent = its latest
-          select: { due: true, weeklyRecord: { select: { agentId: true } } },
-        })
-      : [],
+    liveFootersForAgents(agentIds),
+    expectedBiriForAgents(agentIds),
   ]);
 
   const weekByAgent = new Map(weekRecords.map((r) => [r.agentId, r]));
-  const dueByAgent = new Map<string, number>();
-  for (const c of closings) {
-    const agentId = c.weeklyRecord.agentId;
-    if (!dueByAgent.has(agentId)) dueByAgent.set(agentId, Number(c.due));
-  }
 
   const weekSummary = (agentId: string) => {
     const record = weekByAgent.get(agentId);
-    const days = record?.dailyEntries.length ?? 0;
     const net = record
       ? record.dailyEntries.reduce((sum, e) => sum + Number(e.netQty), 0)
       : 0;
-    const due = dueByAgent.get(agentId) ?? null;
-    const badge = !record ? null : record.status === "closed" ? (
-      <Badge variant="outline">{tr("closed")}</Badge>
-    ) : record.isFinal ? (
-      <Badge>{tr("final")}</Badge>
-    ) : (
-      <Badge variant="secondary">{tr("draft")}</Badge>
-    );
-    return { days, net, due, badge };
+    // The agent's most recent week, priced live (weeks never freeze, so
+    // there is no closing row to read - the chain IS the source).
+    const chainRows = chains.get(agentId)?.rows ?? [];
+    const last = chainRows.length > 0 ? chainRows[chainRows.length - 1] : null;
+    const due = last ? last.footer.due : null;
+    return { net, due };
   };
 
   return (
@@ -180,19 +161,19 @@ export default async function AgentsPage({
             <thead>
               <tr className="border-b border-border text-left text-xs whitespace-nowrap uppercase tracking-wide text-muted-foreground">
                 <th className="px-4 py-3">{t("colAgent")}</th>
-                <th className="px-4 py-3">{t("agentMaterials")}</th>
+                <th className="px-4 py-3">{tr("fieldPhone")}</th>
+                <th className="px-4 py-3">{t("colAddress")}</th>
                 <th className="px-4 py-3">{t("payRate")}</th>
-                <th className="px-4 py-3">{t("colDays")}</th>
+                <th className="px-4 py-3">{t("colExpectedBiri")}</th>
                 <th className="px-4 py-3">{tr("fNet")}</th>
                 <th className="px-4 py-3">{tr("fDue")}</th>
-                <th className="px-4 py-3">{t("colStatus")}</th>
-                <th className="px-4 py-3">{t("colActivity")}</th>
                 <th className="px-4 py-3 text-right">{t("openStatement")}</th>
               </tr>
             </thead>
             <tbody>
               {agents.map((a) => {
                 const week = weekSummary(a.id);
+                const expected = expectedByAgent.get(a.id) ?? null;
                 return (
                   <tr
                     key={a.id}
@@ -201,29 +182,24 @@ export default async function AgentsPage({
                     <td className="px-4 py-2.5">
                       <div className="font-medium">{a.name}</div>
                       <div className="font-mono text-xs text-muted-foreground">{a.code}</div>
-                      {a.address ? (
-                        <div className="text-xs text-muted-foreground">{a.address}</div>
-                      ) : null}
-                      {a.phone ? (
-                        <div className="font-mono text-xs text-muted-foreground">{a.phone}</div>
-                      ) : null}
+                    </td>
+                    <td className="px-4 py-2.5 font-mono whitespace-nowrap">
+                      {a.phone ?? <span className="text-muted-foreground">—</span>}
                     </td>
                     <td className="px-4 py-2.5">
-                      <div className="flex flex-wrap gap-1.5">
-                        {a.materials.length > 0 ? (
-                          a.materials.map((m) => (
-                            <Badge key={m.stockItemId} variant="secondary">
-                              {m.stockItem.code}
-                            </Badge>
-                          ))
-                        ) : (
-                          <span className="text-muted-foreground">—</span>
-                        )}
-                      </div>
+                      {a.address ?? <span className="text-muted-foreground">—</span>}
                     </td>
                     <td className="px-4 py-2.5 font-mono">{Number(a.payPerBiri)}</td>
-                    <td className="px-4 py-2.5 whitespace-nowrap">
-                      <Num value={week.days} />/<Num value={7} /> {t("daysEntered")}
+                    <td className="px-4 py-2.5 font-mono">
+                      {expected === null ? (
+                        <span className="text-muted-foreground">—</span>
+                      ) : (
+                        // Negative = more biri back than the material handed out
+                        // can account for: flagged red, like a negative DUE.
+                        <span className={expected < 0 ? "text-destructive" : ""}>
+                          <Num value={expected} />
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-2.5 font-mono">
                       <Num value={week.net} />
@@ -236,12 +212,6 @@ export default async function AgentsPage({
                           ₹<Num value={week.due} />
                         </span>
                       )}
-                    </td>
-                    <td className="px-4 py-2.5">
-                      {week.badge ?? <Badge variant="outline">{t("weekNotOpened")}</Badge>}
-                    </td>
-                    <td className="px-4 py-2.5 text-xs text-muted-foreground">
-                      <Num value={a._count.settlements} /> {t("settlementsHistory")}
                     </td>
                     <td className="px-4 py-2.5 text-right">
                       <div className="flex items-center justify-end gap-2">
@@ -266,54 +236,38 @@ export default async function AgentsPage({
         <ul className="flex flex-col gap-3 md:hidden">
           {agents.map((a) => {
             const week = weekSummary(a.id);
+            const expected = expectedByAgent.get(a.id) ?? null;
             return (
               <MobileCard
                 key={a.id}
                 title={a.name}
-                meta={
-                  <>
-                    <span className="font-mono">{a.code}</span>
-                    {a.phone ? (
-                      <>
-                        {" · "}
-                        <span className="font-mono">{a.phone}</span>
-                      </>
-                    ) : null}
-                  </>
-                }
-                badge={week.badge ?? <Badge variant="outline">{t("weekNotOpened")}</Badge>}
+                meta={<span className="font-mono">{a.code}</span>}
                 fields={[
+                  {
+                    label: tr("fieldPhone"),
+                    value: a.phone ?? "—",
+                  },
                   {
                     label: t("colAddress"),
                     value: a.address ?? "—",
                     full: true,
                   },
                   {
-                    label: t("agentMaterials"),
-                    value:
-                      a.materials.length > 0 ? (
-                        <div className="flex flex-wrap gap-1.5">
-                          {a.materials.map((m) => (
-                            <Badge key={m.stockItemId} variant="secondary">
-                              {m.stockItem.code}
-                            </Badge>
-                          ))}
-                        </div>
-                      ) : (
-                        "—"
-                      ),
-                  },
-                  {
                     label: t("payRate"),
                     value: <span className="font-mono">{Number(a.payPerBiri)}</span>,
                   },
                   {
-                    label: t("colDays"),
-                    value: (
-                      <>
-                        <Num value={week.days} />/<Num value={7} /> {t("daysEntered")}
-                      </>
-                    ),
+                    label: t("colExpectedBiri"),
+                    value:
+                      expected === null ? (
+                        <span className="text-muted-foreground">—</span>
+                      ) : (
+                        <span
+                          className={`font-mono ${expected < 0 ? "text-destructive" : ""}`}
+                        >
+                          <Num value={expected} />
+                        </span>
+                      ),
                   },
                   {
                     label: tr("fNet"),
@@ -335,15 +289,6 @@ export default async function AgentsPage({
                           ₹<Num value={week.due} />
                         </span>
                       ),
-                  },
-                  {
-                    label: t("colActivity"),
-                    value: (
-                      <>
-                        <Num value={a._count.settlements} /> {t("settlementsHistory")}
-                      </>
-                    ),
-                    full: true,
                   },
                 ]}
                 actions={

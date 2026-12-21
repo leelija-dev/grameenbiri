@@ -9,10 +9,8 @@ import {
 } from "@/server/agents/settlement";
 import {
   addRecordMovement,
-  closeRecord,
   openWeekForAgent,
   saveDailyEntries,
-  saveRecordFinal,
 } from "@/server/registers/records";
 
 import {
@@ -33,9 +31,9 @@ import {
  *   hapta  = net x pay_per_biri
  *   DUE    = prevDue + totalPay - hapta
  *
- * A settlement can only be computed from a CLOSED record, and every earlier
- * week for that agent must be closed too (an open earlier week means its
- * numbers are not final).
+ * Computed LIVE (client decision 2026-12-19): an open week settles like any
+ * other, and every earlier week - open or not - folds into the shortfall
+ * chain. Only the immutable AgentSettlement snapshot still needs settling.
  */
 
 /** A fresh week that no other test touches - agent 2 has no earlier weeks. */
@@ -47,7 +45,7 @@ beforeAll(seedFixtures);
 
 beforeEach(async () => {
   // Records a test created (and their settlements) must not leak into the
-  // next test - both are deletable, unlike weekly_closing.
+  // next test - both are plain rows now that closings are gone.
   await resetRecords();
   await resetBalances();
   await prisma.agentSettlement.deleteMany({});
@@ -55,8 +53,8 @@ beforeEach(async () => {
 
 afterAll(cleanFixtures);
 
-/** Build a closed record for agent 2 with known numbers. */
-async function closedWeek(): Promise<void> {
+/** Build a record for agent 2 with known numbers (never closed - no need). */
+async function knownWeek(): Promise<void> {
   const record = await openWeekForAgent(
     { agentId: FIX.agentId2, weekStartIso: W4.start },
     admin,
@@ -69,8 +67,6 @@ async function closedWeek(): Promise<void> {
     { kind: "given", stockItemId: FIX.itemId, qty: 2000 },
     admin,
   );
-  await saveRecordFinal(record.id, admin);
-  await closeRecord(record.id, admin);
 }
 
 describe("computeSettlement validation", () => {
@@ -85,36 +81,57 @@ describe("computeSettlement validation", () => {
     });
   });
 
-  it("rejects an open record", async () => {
-    await openWeekForAgent(
+  it("computes for an OPEN record (weeks never freeze)", async () => {
+    const record = await openWeekForAgent(
       { agentId: FIX.agentId2, weekStartIso: W4.start },
       admin,
     );
-    await expect(computeSettlement(FIX.agentId2, W4.start)).rejects.toMatchObject({
-      code: "not_closed",
-    });
+    await saveDailyEntries(record.id, [{ dateIso: W4.start, net: 500, scrap: 0 }], admin);
+
+    const result = await computeSettlement(FIX.agentId2, W4.start);
+    expect(result.actualBiri).toBe(500);
   });
 
-  it("refuses to settle while an EARLIER week is still open", async () => {
-    // Close week 2 while week 1 is still a draft: week 2's own numbers are
-    // final, but the carry chain through week 1 is not.
+  it("folds earlier OPEN weeks into the shortfall chain", async () => {
+    // Week 1 (fixture record) gets a big gap and is NEVER closed; week 2
+    // must still inherit it - there is no closed-only chain anymore.
     await saveDailyEntries(
-      FIX.recordId2,
-      [{ dateIso: "2026-12-07", net: 1000, scrap: 100 }],
+      FIX.recordId,
+      [{ dateIso: "2026-12-01", net: 1000, scrap: 0 }],
       admin,
     );
-    await saveRecordFinal(FIX.recordId2, admin);
-    await closeRecord(FIX.recordId2, admin);
+    await setBalance(5000);
+    await addRecordMovement(
+      FIX.recordId,
+      { kind: "given", stockItemId: FIX.itemId, qty: 2000 },
+      admin,
+    );
+    // Week 2: 44 g given (expected 100) but net 500.
+    await saveDailyEntries(
+      FIX.recordId2,
+      [{ dateIso: "2026-12-07", net: 500, scrap: 0 }],
+      admin,
+    );
+    await addRecordMovement(
+      FIX.recordId2,
+      { kind: "given", stockItemId: FIX.itemId, qty: 44 },
+      admin,
+    );
 
-    await expect(computeSettlement(FIX.agentId, "2026-12-07")).rejects.toMatchObject({
-      code: "earlier_open",
-    });
+    const result = await computeSettlement(FIX.agentId, "2026-12-07");
+
+    // Week 1 carry: expected 4545.455 − actual 1000 = 3545.455.
+    expect(result.carryInShortfall).toBeCloseTo(3545.455, 3);
+    // Week 2 still HOLDS week 1's জের (2000 − 440 খরচ = 1560 g) plus the
+    // 44 g just given -> provided 1604 / 0.44 = 3645.455 expected;
+    // shortfall = 3545.455 + 3645.455 − 500 actual.
+    expect(result.shortfall).toBeCloseTo(6690.91, 3);
   });
 });
 
 describe("computeSettlement numbers", () => {
-  it("computes expected, shortfall, hapta and DUE from the closed record", async () => {
-    await closedWeek();
+  it("computes expected, shortfall, hapta and DUE from the week's live footer", async () => {
+    await knownWeek();
 
     const result = await computeSettlement(FIX.agentId2, W4.start);
 
@@ -157,8 +174,6 @@ describe("computeSettlement numbers", () => {
     await saveDailyEntries(record.id, [{ dateIso: W4.start, net: 500, scrap: 0 }], admin);
     await setBalance(1000);
     await addRecordMovement(record.id, { kind: "given", stockItemId: FIX.itemId, qty: 44 }, admin);
-    await saveRecordFinal(record.id, admin);
-    await closeRecord(record.id, admin);
 
     const result = await computeSettlement(FIX.agentId2, W4.start);
     expect(result.expectedBiri).toBeCloseTo(100, 3);
@@ -170,7 +185,7 @@ describe("computeSettlement numbers", () => {
 
 describe("settleAgent", () => {
   it("snapshots the settlement and audits it", async () => {
-    await closedWeek();
+    await knownWeek();
 
     const result = await settleAgent(FIX.agentId2, W4.start, FIX.userId);
     expect(result.alreadySettled).toBe(false);
@@ -196,7 +211,7 @@ describe("settleAgent", () => {
   });
 
   it("refuses to settle the same week twice", async () => {
-    await closedWeek();
+    await knownWeek();
     await settleAgent(FIX.agentId2, W4.start, FIX.userId);
 
     await expect(settleAgent(FIX.agentId2, W4.start, FIX.userId)).rejects.toMatchObject({
@@ -210,7 +225,7 @@ describe("settleAgent", () => {
 
 describe("listSettlements", () => {
   it("filters by agent and honours take", async () => {
-    await closedWeek();
+    await knownWeek();
     await settleAgent(FIX.agentId2, W4.start, FIX.userId);
 
     const all = await listSettlements();

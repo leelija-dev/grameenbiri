@@ -61,43 +61,64 @@ export async function login(page: Page, identifier: string, password: string) {
 }
 
 /**
- * Open `?week=` on an agent's page (the strip only honours its 8 cells, and
- * the page defaults to the current week without the param).
+ * Open an agent's entry page and return the Monday of `offset` weeks as a
+ * DATE to enter data for. The forms are date-driven now (no week strip, no
+ * open-week step), so callers use the returned iso as the day to save.
  */
 export async function openAgentWeek(page: Page, agentId: string, offset: number) {
   const iso = weekIso(offset);
-  await goto(page, `/agents/${agentId}?week=${iso}`);
+  await goto(page, `/agents/${agentId}`);
   return iso;
 }
 
-/**
- * Open the selected week on the agent page - the server action lands back on
- * the sheet (with the `record_created` banner) instead of navigating.
- */
-export async function openWeek(page: Page) {
-  await page.getByRole("button", { name: "সপ্তাহ খুলুন" }).click();
-  await expect(page.getByText("রেকর্ড তৈরি হয়েছে।")).toBeVisible();
-}
-
-/** Fill one daily row and save the sheet. */
+/** Fill the single-day entry form and save it (the entries tab is default). */
 export async function saveEntry(page: Page, dateIso: string, net: number, scrap: number) {
-  await page.locator(`input[name="net"][aria-label="নিট ${dateIso}"]`).fill(String(net));
-  await page.locator(`input[name="scrap"][aria-label="ছাট ${dateIso}"]`).fill(String(scrap));
+  await page.locator("#de-date").fill(dateIso);
+  await page.locator("#de-net").fill(String(net));
+  await page.locator("#de-scrap").fill(String(scrap));
   await page.locator('form:has(input[name="net"]) button[type="submit"]').click();
   await expect(page.getByText("এন্ট্রি সেভ হয়েছে।")).toBeVisible();
 }
 
 /**
+ * The agent page's three entry tabs (client request 2026-12-19): the panel
+ * lives in `?tab=`, so clicking a tab is a real navigation.
+ */
+const TAB_LABEL = {
+  entries: "দৈনিক এন্ট্রি",
+  materials: "দেওয়া কাঁচা মাল",
+  payments: "পেমেন্ট",
+} as const;
+export type TabKey = keyof typeof TAB_LABEL;
+
+export async function openTab(page: Page, tab: TabKey) {
+  await page.getByRole("tab", { name: TAB_LABEL[tab] }).click();
+  // The default panel carries no param (bare week URL keeps the URL clean).
+  if (tab === "entries") await expect(page).not.toHaveURL(/tab=/);
+  else await expect(page).toHaveURL(new RegExp(`tab=${tab}`));
+}
+
+/**
  * Give material to the agent. There is no kind select any more: every entry
  * is a `given` row that posts a real `to_agent` warehouse outflow, so the
- * warehouse must actually hold the qty.
+ * warehouse must actually hold the qty. Opens the Materials tab first.
  */
 export async function addMovement(page: Page, itemId: string, qty: number, whId = IDS.wh) {
+  await openTab(page, "materials");
   await page.locator("#mv-wh").selectOption(whId);
   await page.locator("#mv-item").selectOption(itemId);
   await page.locator("#mv-qty").fill(String(qty));
   await page.locator('form:has(#mv-qty) button[type="submit"]').click();
   await expect(page.getByText("লেনদেন যোগ হয়েছে।")).toBeVisible();
+}
+
+/** Add a payment on the Payments tab (date blank = today). */
+export async function addPayment(page: Page, amount: number, paidOn?: string) {
+  await openTab(page, "payments");
+  await page.locator("#pay-amount").fill(String(amount));
+  if (paidOn) await page.locator("#pay-on").fill(paidOn);
+  await page.locator('form:has(#pay-amount) button[type="submit"]').click();
+  await expect(page.getByText("পেমেন্ট যোগ হয়েছে।")).toBeVisible();
 }
 
 /**
@@ -118,30 +139,4 @@ export async function balanceOf(page: Page, itemCode: string): Promise<number> {
   return Number(
     match[1].replace(/[০-৯]/g, (d) => String("০১২৩৪৫৬৭৮৯".indexOf(d))).replace(/,/g, ""),
   );
-}
-
-/** Final-save through its warning dialog (irreversible). */
-export async function finalSave(page: Page) {
-  await page.getByRole("button", { name: "সেভ (চূড়ান্ত)" }).first().click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("সেভ করার পর আর পরিবর্তন করা যাবে না");
-  await dialog.getByRole("button", { name: "সেভ (চূড়ান্ত)" }).click();
-  await expect(page.getByText("রেকর্ড চূড়ান্ত সেভ হয়েছে।")).toBeVisible();
-}
-
-/** Close the week through its confirmation dialog. */
-export async function closeWeek(page: Page) {
-  await page.getByRole("button", { name: "সপ্তাহ বন্ধ" }).first().click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "সপ্তাহ বন্ধ" }).click();
-  await expect(page.getByText("সপ্তাহ বন্ধ হয়েছে। ওপেনিং বহন হয়েছে।")).toBeVisible();
-}
-
-/**
- * The sheet is read-only: `DailyEntriesForm` stays mounted but every input is
- * `disabled={!canEdit}` and its save button is not rendered at all.
- */
-export async function expectSheetLocked(page: Page) {
-  await expect(page.locator('input[name="net"]').first()).toBeDisabled();
-  await expect(page.locator('form:has(input[name="net"]) button[type="submit"]')).toHaveCount(0);
 }

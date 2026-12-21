@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import {
   addRecordPayment,
   getRecordDetail,
+  openWeekForAgent,
   saveDailyEntries,
 } from "@/server/registers/records";
 import { FIX, cleanFixtures, resetRecords, seedFixtures } from "../../../test/service-fixtures";
@@ -321,15 +322,29 @@ describe("agentSheetsToSheet (Excel/PDF export)", () => {
   });
 
   it("labels a positive balance ADV. and a negative one DUE", async () => {
-    const report = await buildAgentReport(FULL);
+    // A third week whose হপ্তা outruns the carried balance -> negative DUE.
+    const rec3 = await openWeekForAgent(
+      { agentId: FIX.agentId, weekStartIso: "2026-12-14" },
+      admin,
+    );
+    await saveDailyEntries(rec3.id, [{ dateIso: "2026-12-14", net: 5000, scrap: 0 }], admin);
+
+    const report = await buildAgentReport({
+      agentId: FIX.agentId,
+      from: "2026-11-30",
+      to: "2026-12-20",
+    });
     const sheet = agentSheetsToSheet(report);
     const money = (i: number) =>
       String(sheet.sections[i].rows.find((r) => r[0] === "ইজলা")?.[7]);
 
     // Week 1: 1000 paid - 378 earned = +622 -> ADV.
     expect(money(0)).toBe("ADV.: 622");
-    // Week 2: nothing paid, 293.79 earned -> DUE (negative), red on screen.
-    expect(money(1)).toMatch(/^DUE: -/);
+    // Week 2: carries +622 live, earns 293.79 -> still +328.21 (weeks never
+    // freeze, so week 1's DUE is inherited without any close).
+    expect(money(1)).toBe("ADV.: 328.21");
+    // Week 3: carries +328.21 but earns 5000 x 0.21 = 1050 -> DUE, red.
+    expect(money(2)).toMatch(/^DUE: -/);
   });
 
   it("marks a clipped week's heading partial", async () => {

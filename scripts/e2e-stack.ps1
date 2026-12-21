@@ -3,8 +3,8 @@
   Local E2E stack for Grameen Biri (PLAN §9: 10 Playwright journeys).
 
   A THIRD, isolated Next.js instance so the Playwright journeys can write
-  irreversible data (final-save, week close, batches, dispatches,
-  settlements - all append-only) without touching anything else:
+  irreversible data (batches, settlements, stock movements - all
+  append-only) without touching anything else:
 
     mine     -> http://localhost:3003   database grameenbiri        build .next
     testers  -> http://<LAN-IP>:3005    database grameenbiri_test   build .next-test
@@ -157,7 +157,7 @@ function Install-Database {
   & pnpm exec prisma db seed
   if ($LASTEXITCODE -ne 0) { throw "seed failed" }
 
-  Write-Info "E2E fixtures (accounts, catalog, agents, closed week) ..."
+  Write-Info "E2E fixtures (accounts, catalog, agents, seeded week) ..."
   & pnpm exec tsx scripts/seed-e2e-fixtures.ts
   if ($LASTEXITCODE -ne 0) { throw "E2E fixtures failed" }
 
