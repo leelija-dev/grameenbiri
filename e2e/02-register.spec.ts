@@ -26,6 +26,17 @@ test("entry across three tabs, always editable, visuals on the report", async ({
   // start, and the date it posts decides which week record gets used.
   await expect(page.locator("#de-date")).toBeVisible();
 
+  // LIVE "Expected finished product" beside Net: typing net must move the
+  // figure by the amount typed, and clearing it must land back on exactly
+  // the baseline (no arithmetic here - unit tests own the formula; this
+  // pins that the readout reacts at all).
+  const expected = page.locator("#de-expected");
+  const baseline = await expected.innerText();
+  await page.locator("#de-net").fill("100");
+  await expect(expected).not.toHaveText(baseline);
+  await page.locator("#de-net").fill("");
+  await expect(expected).toHaveText(baseline);
+
   // Three tabs, straight from the URL - each entry type has its own panel.
   await expect(page.getByRole("tab", { name: "দৈনিক এন্ট্রি" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "দেওয়া কাঁচা মাল" })).toBeVisible();
