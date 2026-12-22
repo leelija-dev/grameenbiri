@@ -17,7 +17,6 @@ import { parseBiriTab, type BiriTab } from "./tab-config";
 import { BiriTabs } from "./tabs";
 import { AssignPanel } from "./assign-panel";
 import { LedgerPanel } from "./ledger-panel";
-import { PackagingAgentDialog } from "../../packaging-agents/packaging-agent-dialog";
 
 export const metadata = { robots: { index: false, follow: false } };
 
@@ -36,8 +35,8 @@ export const metadata = { robots: { index: false, follow: false } };
  * (registers/records.ts), which is what keeps these balances current.
  *
  * Each action tab follows the raw/agent-page shape: form on top, filtered,
- * paginated history below. The Packaging-agent quick-create dialog stays in
- * the header (also reachable from Packaged Product and its own menu).
+ * paginated history below. Packaging agents are managed from their own menu
+ * (client request 2026-12-22) - this header no longer quick-creates them.
  */
 const BIRI_KINDS = ["finished"] as const;
 const LEDGER_KINDS = ["biri_received", "to_packaging"] as const;
@@ -130,10 +129,7 @@ export default async function AgentBiriPage({
 
   const session = await auth();
   const userId = session?.user?.id ?? "";
-  const [canAssign, canManageAgents] = await Promise.all([
-    hasPermission(userId, "stock.assign"),
-    hasPermission(userId, "agent.manage"),
-  ]);
+  const canAssign = await hasPermission(userId, "stock.assign");
 
   // Filters drop away with Clear; the tab itself always rides along.
   const clearHref = viewHref(tab, {});
@@ -245,12 +241,7 @@ export default async function AgentBiriPage({
   }
 
   const errText = err ? t((ERRORS[err] ?? "errEmpty") as "errEmpty") : null;
-  const msgText =
-    msg === "assigned"
-      ? t("biriAssigned")
-      : msg === "agentCreated"
-        ? t("packagingAgentCreated")
-        : null;
+  const msgText = msg === "assigned" ? t("biriAssigned") : null;
 
   return (
     <div className="flex flex-1 flex-col gap-6 p-6 lg:p-8">
@@ -259,7 +250,6 @@ export default async function AgentBiriPage({
           <h1 className="text-2xl font-semibold tracking-tight">{t("agentBiriTitle")}</h1>
           <p className="text-sm text-muted-foreground">{t("agentBiriSubtitle")}</p>
         </div>
-        {canManageAgents ? <PackagingAgentDialog returnTo="/stock/agent-biri" /> : null}
       </div>
 
       {msgText ? (

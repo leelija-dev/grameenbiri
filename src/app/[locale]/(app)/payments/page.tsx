@@ -10,7 +10,6 @@ import {
   PAYMENT_CATEGORIES,
   PAYMENT_TYPES,
   listPaymentHistory,
-  paymentHistoryTotals,
   type PaymentCategory,
   type PaymentType,
 } from "@/server/payment-history";
@@ -91,23 +90,12 @@ export default async function PaymentsPage({
   const canWrite = await hasPermission(userId, "payment.write");
 
   const filters = { type, q, from, to };
-  const [{ rows, total }, totals] = await Promise.all([
-    listPaymentHistory({ ...filters, category, take: PAGE_SIZE, skip: skipFor(page) }),
-    paymentHistoryTotals(filters),
-  ]);
-
-  // Params every chip / card / form field carries along (page resets itself).
-  const keep = new URLSearchParams();
-  if (type) keep.set("type", type);
-  if (q) keep.set("q", q);
-  if (fromIso) keep.set("from", fromIso);
-  if (toIso) keep.set("to", toIso);
-  const hrefFor = (cat?: PaymentCategory) => {
-    const params = new URLSearchParams(keep);
-    if (cat) params.set("cat", cat);
-    const qs = params.toString();
-    return qs ? `/payments?${qs}` : "/payments";
-  };
+  const { rows, total } = await listPaymentHistory({
+    ...filters,
+    category,
+    take: PAGE_SIZE,
+    skip: skipFor(page),
+  });
 
   const msgText = sp.msg === "created" ? t("paymentRecorded") : null;
   const errText =
@@ -140,32 +128,11 @@ export default async function PaymentsPage({
         </div>
       ) : null}
 
-      {/* Category chips */}
-      <div className="flex flex-wrap items-center gap-2">
-        <Link
-          href={hrefFor()}
-          className={`rounded-lg border px-3 py-1.5 text-sm ${!category ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card"}`}
-        >
-          {t("filterAll")}
-        </Link>
-        {PAYMENT_CATEGORIES.map((cat) => (
-          <Link
-            key={cat}
-            href={hrefFor(cat)}
-            className={`rounded-lg border px-3 py-1.5 text-sm ${category === cat ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card"}`}
-          >
-            {t(CATEGORY_LABEL[cat] as "catRawPurchase")}
-          </Link>
-        ))}
-      </div>
-
-      {/* Search + type + date filters (URL-synced; submit resets paging) */}
+      {/* Search + category + type + date filters (URL-synced; submit resets paging) */}
       <form
         method="get"
         className="flex flex-wrap items-end gap-3 rounded-2xl border border-border bg-card p-4"
       >
-        <input type="hidden" name="cat" value={category ?? ""} />
-
         <div className="flex min-w-52 flex-col gap-1.5">
           <Label htmlFor="pf-q">{t("filterSearch")}</Label>
           <Input
@@ -175,6 +142,18 @@ export default async function PaymentsPage({
             placeholder={t("searchPlaceholder")}
             autoComplete="off"
           />
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="pf-cat">{t("colCategory")}</Label>
+          <select id="pf-cat" name="cat" defaultValue={category ?? ""} className={selectCls}>
+            <option value="">{t("filterAll")}</option>
+            {PAYMENT_CATEGORIES.map((cat) => (
+              <option key={cat} value={cat}>
+                {t(CATEGORY_LABEL[cat] as "catRawPurchase")}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div className="flex flex-col gap-1.5">
@@ -208,27 +187,6 @@ export default async function PaymentsPage({
           </Link>
         </div>
       </form>
-
-      {/* Per-category totals (respect every filter but the category itself) */}
-      <div className="flex flex-wrap gap-3">
-        {totals.map((row) => (
-          <Link
-            key={row.category}
-            href={hrefFor(row.category)}
-            className={`rounded-xl border px-4 py-3 ${category === row.category ? "border-primary bg-primary/5" : "border-border bg-card"}`}
-          >
-            <div className="text-xs uppercase tracking-wide text-muted-foreground">
-              {t(CATEGORY_LABEL[row.category] as "catRawPurchase")}
-            </div>
-            <div className="mt-1 font-mono text-lg font-semibold">
-              ₹<Num value={row.total} />
-              <span className="ml-2 text-xs font-normal text-muted-foreground">
-                {row.count} {t("colCount")}
-              </span>
-            </div>
-          </Link>
-        ))}
-      </div>
 
       <div className="hidden overflow-x-auto rounded-2xl border border-border bg-card md:block">
         <table className="w-full min-w-[860px] text-sm">

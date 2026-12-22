@@ -85,15 +85,11 @@ const MODALS: Modal[] = [
     open: (p) => button(p, "সংশোধন"),
   },
   {
-    // Stock split (2026-12-17): quick-create for a packaging agent, reachable
-    // from both the Agent Biri and Packaged Product menus.
-    name: "packaging-agent/create",
-    path: "/stock/agent-biri",
-    open: (p) => button(p, "নতুন প্যাকেজিং এজেন্ট"),
-  },
-  {
-    // ...and its own management page (client request 2026-12-21): the same
-    // dialog in the header, plus one per row for editing.
+    // ...the management page (client request 2026-12-21): the same dialog in
+    // the header, plus one per row for editing. The quick-create button on
+    // /stock/agent-biri and /stock/packaged is GONE (client request
+    // 2026-12-22) - agents are managed here only, so this is the one create
+    // modal left.
     name: "packaging-agents/create",
     path: "/packaging-agents",
     open: (p) => button(p, "নতুন প্যাকেজিং এজেন্ট"),
@@ -265,7 +261,7 @@ async function audit(page: Page, modal: Modal): Promise<string[]> {
 }
 
 test("every modal fits the viewport", async ({ page }) => {
-  // 18 modals x (goto + open + measure + escape) blows past the config's 60s.
+  // 17 modals x (goto + open + measure + escape) blows past the config's 60s.
   test.setTimeout(240_000);
 
   await login(page, ADMIN.email, ADMIN.password);

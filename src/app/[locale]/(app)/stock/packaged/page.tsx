@@ -2,16 +2,14 @@ import type { ReactNode } from "react";
 import { getTranslations } from "next-intl/server";
 
 import { BalanceCard } from "@/components/stock/balance-card";
-import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { hasPermission, requirePagePermission } from "@/lib/permissions";
+import { requirePagePermission } from "@/lib/permissions";
 import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
 import { countMovements, listBalances, listMovements } from "@/server/stock/movements";
 
 import { parsePackagedTab, type PackagedTab } from "./tab-config";
 import { PackagedTabs } from "./tabs";
 import { LedgerPanel } from "./ledger-panel";
-import { PackagingAgentDialog } from "../../packaging-agents/packaging-agent-dialog";
 
 export const metadata = { robots: { index: false, follow: false } };
 
@@ -27,20 +25,15 @@ export const metadata = { robots: { index: false, follow: false } };
  * is GONE (client request 2026-12-21): packaged stock is meant to arrive
  * with the packaging flow, so this menu only READS it. Historical receipts
  * stay visible through the Ledger, which reads the movements they posted.
+ *
+ * The Packaging-agent quick-create dialog is GONE from this header too
+ * (client request 2026-12-22): agents are managed on their own menu, so
+ * this page has no `msg`/`err` flash codes left to render.
  */
 const BRAND_KINDS = ["brand"] as const;
 const LEDGER_KINDS = ["from_packaging"] as const;
 
-/** Flash codes the quick-create dialog on this page's header can land with. */
-const ERRORS: Record<string, string> = {
-  dup: "errDup",
-  missing: "errNotFound",
-  bad_input: "errBadInput",
-};
-
 type Sp = {
-  msg?: string;
-  err?: string;
   tab?: string;
   page?: string;
   fitem?: string;
@@ -96,11 +89,6 @@ export default async function PackagedProductPage({
   const t = await getTranslations("Stock");
   const sp = await searchParams;
   const tab = parsePackagedTab(str(sp.tab));
-  const { msg, err } = sp;
-
-  const session = await auth();
-  const userId = session?.user?.id ?? "";
-  const canManageAgents = await hasPermission(userId, "agent.manage");
 
   const clearHref = viewHref(tab, {});
 
@@ -151,9 +139,6 @@ export default async function PackagedProductPage({
     );
   }
 
-  const errText = err ? t((ERRORS[err] ?? "errBadInput") as "errBadInput") : null;
-  const msgText = msg === "agentCreated" ? t("packagingAgentCreated") : null;
-
   return (
     <div className="flex flex-1 flex-col gap-6 p-6 lg:p-8">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -161,17 +146,7 @@ export default async function PackagedProductPage({
           <h1 className="text-2xl font-semibold tracking-tight">{t("packagedTitle")}</h1>
           <p className="text-sm text-muted-foreground">{t("packagedSubtitle")}</p>
         </div>
-        {canManageAgents ? <PackagingAgentDialog returnTo="/stock/packaged" /> : null}
       </div>
-
-      {msgText ? (
-        <div className="rounded-xl border border-border bg-card px-4 py-3 text-sm">{msgText}</div>
-      ) : null}
-      {errText ? (
-        <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-          {errText}
-        </div>
-      ) : null}
 
       <PackagedTabs
         tab={tab}

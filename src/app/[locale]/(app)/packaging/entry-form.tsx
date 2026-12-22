@@ -52,11 +52,15 @@ function localToday(): string {
  */
 export function EntryForm({
   edit,
+  agentId,
   returnTo,
   cancelHref,
 }: {
   /** The entry being corrected, or null for a fresh row. */
   edit: Entry | null;
+  /** The agent whose statement hosts this form - stamped on new rows (and
+      posted as the fallback landing target; corrections keep the row's own). */
+  agentId: string;
   /** Where to land after saving - the current view WITHOUT `edit`. */
   returnTo: string;
   /** The same view with `edit` dropped (Cancel). */
@@ -74,6 +78,7 @@ export function EntryForm({
         className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-5"
       >
         {editing ? <input type="hidden" name="id" value={edit.id} /> : null}
+        <input type="hidden" name="packagingAgentId" value={agentId} />
         <input type="hidden" name="returnTo" value={returnTo} />
 
         {/* One row per date (the sheet is day-wise); create defaults to today. */}

@@ -35,7 +35,7 @@ test("a packaging entry is money and counts only - it never moves stock", async 
   await goto(page, "/stock/raw");
   const tobaccoBefore = await balanceOf(page, "E2E-TOBACCO");
 
-  await goto(page, "/packaging-agents?tab=entries"); // the register lives here now
+  await goto(page, `/packaging-agents/${IDS.packager}?tab=entries`); // the register lives on the agent's statement now
   // No modal: the one entry form sits inline above the history.
   await page.locator("#pk-date").fill("2026-11-01");
   await page.locator("#pk-work").fill("500");

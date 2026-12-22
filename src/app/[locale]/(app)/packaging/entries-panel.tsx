@@ -11,17 +11,18 @@ import { countPackagingEntries, listPackagingEntries } from "@/server/packaging"
 import { EntryForm } from "./entry-form";
 
 /**
- * The packaging register's own body (client request 2026-12-21): ONE inline
- * form on top (create, or a correction when `?edit=` is present and the user
- * may correct), a filter bar over the history, then the paginated table /
- * mobile cards below.
+ * The packaging register's own body (client request 2026-12-21, moved onto
+ * the agent statement 2026-12-22): ONE inline form on top (create, or a
+ * correction when `?edit=` is present and the user may correct), a filter
+ * bar over the history, then the paginated table / mobile cards below.
  *
- * It used to BE a page at `/packaging`; the module merged into the Packaging
- * agents menu (same request), so it now renders as that page's `?tab=entries`
- * panel and every URL it builds (returnTo / clear / edit / pager) carries
- * `tab=entries`. The register is company-wide - one row per date, no agent
- * column - which is why it sits on the module's landing page rather than
- * inside one agent's statement.
+ * It used to BE a page at `/packaging`, then the module landing page's
+ * `?tab=entries` panel; entries are AGENT-WISE now, so it renders on
+ * `/packaging-agents/[id]?tab=entries` - in place of the old Receipts tab -
+ * and every URL it builds (returnTo / clear / edit / pager) carries the
+ * agent id and `tab=entries`. Only THAT agent's rows are listed, the
+ * one-per-day rule and the running balance are theirs alone, and `?edit=`
+ * is scoped to them too (a foreign id simply never matches).
  *
  * Money + counts only: the biri OUT is an assignment in Stock → Agent Biri,
  * so this panel never touches stock - there is no "what moved" column here
@@ -72,11 +73,14 @@ function day(v: string): Date | undefined {
 }
 
 export async function EntriesPanel({
+  agentId,
   sp,
   canEntry,
   canCorrect,
   canConfigure,
 }: {
+  /** The agent whose statement hosts this panel - scopes every query and URL. */
+  agentId: string;
   sp: Sp;
   canEntry: boolean;
   canCorrect: boolean;
@@ -89,6 +93,7 @@ export async function EntriesPanel({
   const q = str(sp.q).trim();
 
   const filters = {
+    packagingAgentId: agentId,
     ...(day(ffrom) ? { from: day(ffrom) } : {}),
     ...(day(fto) ? { to: day(fto) } : {}),
     ...(q ? { q } : {}),
@@ -98,12 +103,12 @@ export async function EntriesPanel({
     countPackagingEntries(filters),
   ]);
 
-  // ?edit=<id> prefills the inline form for a correction (data.correct only;
-  // a stale/foreign id simply renders no edit mode).
+  // ?edit=<id> prefills the inline form for a correction (data.correct only).
+  // Scoped to THIS agent: a stale/foreign id simply renders no edit mode.
   const editId = str(sp.edit).trim();
   const editRow =
     editId && canCorrect
-      ? await prisma.packagingEntry.findUnique({ where: { id: editId } })
+      ? await prisma.packagingEntry.findFirst({ where: { id: editId, packagingAgentId: agentId } })
       : null;
 
   // Where saves land: the current view WITHOUT `edit` (Save drops out of
@@ -115,9 +120,9 @@ export async function EntriesPanel({
   if (q) base.set("q", q);
   if (page > 1) base.set("page", String(page));
   const qs = base.toString();
-  const returnTo = `/packaging-agents?${qs}`;
-  const editHref = (id: string) => `/packaging-agents?${qs}&edit=${id}`;
-  const clearHref = "/packaging-agents?tab=entries";
+  const returnTo = `/packaging-agents/${agentId}?${qs}`;
+  const editHref = (id: string) => `/packaging-agents/${agentId}?${qs}&edit=${id}`;
+  const clearHref = `/packaging-agents/${agentId}?tab=entries`;
 
   const fields: FilterField[] = [
     { type: "date", name: "ffrom", label: t("filterFrom"), value: ffrom },
@@ -148,6 +153,7 @@ export async function EntriesPanel({
       {canEntry || (editRow && canCorrect) ? (
         <EntryForm
           edit={editRow ? entryPayload(editRow) : null}
+          agentId={agentId}
           returnTo={returnTo}
           cancelHref={returnTo}
         />

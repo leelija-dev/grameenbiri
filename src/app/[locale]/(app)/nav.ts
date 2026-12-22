@@ -6,6 +6,7 @@ import {
   BoxesIcon,
   HandshakeIcon,
   LayoutDashboardIcon,
+  LayoutGridIcon,
   SettingsIcon,
 } from "@/icons";
 import type { SidebarNavItem } from "@/components";
@@ -29,6 +30,20 @@ type NavItem = {
 
 export const APP_NAV: NavItem[] = [
   { href: "/dashboard", labelKey: "navDashboard", icon: LayoutDashboardIcon },
+  // Master Data (client request 2026-12-22): the reference-data screens
+  // (items / warehouses / recipes) move out of Stock into their own group.
+  // The group is intentionally ungated - children filter themselves, so a
+  // user with only `recipe.read` still sees Master Data > Recipes.
+  {
+    href: "/stock",
+    labelKey: "navMasterData",
+    icon: LayoutGridIcon,
+    children: [
+      { href: "/stock/items", labelKey: "navItems", seePermission: "stock.read" },
+      { href: "/stock/warehouses", labelKey: "navWarehouses", seePermission: "stock.read" },
+      { href: "/stock/recipes", labelKey: "navRecipes", seePermission: "recipe.read" },
+    ],
+  },
   {
     href: "/stock",
     labelKey: "navStock",
@@ -40,9 +55,6 @@ export const APP_NAV: NavItem[] = [
       { href: "/stock/raw", labelKey: "navRaw", seePermission: "stock.read" },
       { href: "/stock/agent-biri", labelKey: "navAgentBiri", seePermission: "stock.read" },
       { href: "/stock/packaged", labelKey: "navPackaged", seePermission: "stock.read" },
-      { href: "/stock/items", labelKey: "navItems", seePermission: "stock.read" },
-      { href: "/stock/recipes", labelKey: "navRecipes", seePermission: "recipe.read" },
-      { href: "/stock/warehouses", labelKey: "navWarehouses", seePermission: "stock.read" },
     ],
   },
   // ONE Agents group (client request 2026-12-21): the field-agent module

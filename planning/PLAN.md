@@ -165,7 +165,7 @@ Every mutable table: `created_at / updated_at / deleted_at` (soft delete).
 ### 5.5 Packaging (mirrors `product packaging.png`)
 | Table | Key fields |
 |---|---|
-| `packaging_entries` | id, entry_date, **bindu, gram, filter, other** (brand columns — brands are stock items), total_pic (auto = sum), bag, work, pay_date, pay_amount, balance, remarks, account_id |
+| `packaging_entries` | id, **packaging_agent_id** (agent-wise since 2026-12-22), entry_date, **bindu, gram, filter, other** (brand columns — brands are stock items), total_pic (auto = sum), bag, work, pay_date, pay_amount, balance, remarks, account_id |
 
 ### 5.6 Payments (manual)
 | Table | Key fields |

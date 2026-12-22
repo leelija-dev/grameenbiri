@@ -28,6 +28,11 @@ beforeEach(async () => {
   await resetBalances();
   await prisma.packagingBatchReceipt.deleteMany({});
   await prisma.biriAssignment.deleteMany({});
+  // Entries reference agents ON DELETE RESTRICT (20261222 migration) - clear
+  // them first or the agent delete below is blocked by the FK.
+  await prisma.packagingEntry.deleteMany({
+    where: { packagingAgent: { code: { startsWith: "SVC-" } } },
+  });
   await prisma.packagingAgent.deleteMany({ where: { code: { startsWith: "SVC-" } } });
 });
 

@@ -547,6 +547,11 @@ model AgentMaterial {
 
 model PackagingEntry {
   id         String   @id @default(cuid())
+  /// Agent-wise (client request 2026-12-22): the register moved onto the
+  /// packaging agent's statement, so a row belongs to exactly one agent and
+  /// the running balance chains per agent.
+  packagingAgentId String
+  packagingAgent   PackagingAgent @relation(fields: [packagingAgentId], references: [id])
   entryDate  DateTime @db.Date
   /// Brand columns are quantities per brand (Bindu/Gram/Filter/Other).
   bindu      Decimal  @default(0) @db.Decimal(18, 3)
@@ -572,6 +577,7 @@ model PackagingEntry {
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
+  @@index([packagingAgentId, entryDate])
   @@index([entryDate])
 }
 
@@ -592,6 +598,7 @@ model PackagingAgent {
 
   assignments BiriAssignment[]
   receipts    PackagingBatchReceipt[]
+  entries     PackagingEntry[]
 }
 
 /// A purchased raw-material lot: header only. Each line is a `purchase`

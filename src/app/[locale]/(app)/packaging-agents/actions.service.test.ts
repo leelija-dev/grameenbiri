@@ -11,10 +11,10 @@ import {
 } from "./actions";
 
 /**
- * Packaging-agent management actions (client request 2026-12-21): the
- * dialogs moved out of the stock menus onto their own /packaging-agents
- * page, but create still returns to whichever HOST opened it - whitelisted,
- * never an arbitrary URL. Everything here needs agent.manage.
+ * Packaging-agent management actions (client request 2026-12-21, stock-menu
+ * dialogs removed 2026-12-22): create returns to whichever HOST opened it -
+ * whitelisted, never an arbitrary URL, and a retired stock-menu host falls
+ * back to the management page. Everything here needs agent.manage.
  */
 
 const PK_AGENT = "SVC-PK-MAN";
@@ -23,6 +23,11 @@ beforeAll(seedFixtures);
 
 beforeEach(async () => {
   resetActionContext();
+  // Entries reference agents ON DELETE RESTRICT (20261222 migration) - clear
+  // them first or the agent delete below is blocked by the FK.
+  await prisma.packagingEntry.deleteMany({
+    where: { packagingAgent: { code: { startsWith: "SVC-" } } },
+  });
   await prisma.packagingAgent.deleteMany({ where: { code: { startsWith: "SVC-" } } });
 });
 
@@ -42,15 +47,26 @@ describe("createPackagingAgentAction", () => {
     expect(await prisma.packagingAgent.count({ where: { code: PK_AGENT } })).toBe(0);
   });
 
-  it("creates the agent and returns to the host menu that asked", async () => {
+  it("creates the agent and returns to the host page that asked", async () => {
+    await createPackagingAgentAction(
+      form({ code: PK_AGENT, name: "Pack", phone: "017", returnTo: "/packaging-agents" }),
+    ).catch(() => undefined);
+
+    expect(lastRedirect()).toBe("/packaging-agents?msg=agentCreated");
+    const row = await prisma.packagingAgent.findFirstOrThrow({ where: { code: PK_AGENT } });
+    expect(row.name).toBe("Pack");
+    expect(row.phone).toBe("017");
+  });
+
+  it("falls back to the management page for a retired stock-menu host", async () => {
+    // The Product / Packaged product menus no longer host the dialog, so
+    // their old returnTo is out of the whitelist and must not be followed.
     await createPackagingAgentAction(
       form({ code: PK_AGENT, name: "Pack", phone: "017", returnTo: "/stock/packaged" }),
     ).catch(() => undefined);
 
-    expect(lastRedirect()).toBe("/stock/packaged?msg=agentCreated");
-    const row = await prisma.packagingAgent.findFirstOrThrow({ where: { code: PK_AGENT } });
-    expect(row.name).toBe("Pack");
-    expect(row.phone).toBe("017");
+    expect(lastRedirect()).toBe("/packaging-agents?msg=agentCreated");
+    expect(await prisma.packagingAgent.count({ where: { code: PK_AGENT } })).toBe(1);
   });
 
   it("maps a duplicate code to err=dup", async () => {

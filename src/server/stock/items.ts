@@ -269,6 +269,70 @@ export async function countLowStockItems(): Promise<number> {
   return Number(rows[0]?.c ?? 0);
 }
 
+/** One row of the dashboard's "Needs attention" panel. */
+export type LowStockRow = {
+  id: string;
+  code: string;
+  nameBn: string;
+  nameEn: string;
+  reorderLevel: number;
+  /** Smallest warehouse balance; an item with no balance row is 0. */
+  qty: number;
+};
+
+/**
+ * The worst `take` low-stock items - the list behind the count above.
+ *
+ * Same rule as countLowStockItems() (smallest warehouse balance, missing
+ * balance row = 0), sorted by how far BELOW the level each item sits so the
+ * panel shows the most urgent first. Returns plain numbers: the raw query
+ * hands back DECIMAL/DECIMAL-as-string values that JSX must not format.
+ */
+export async function listLowStockItems(take = 5): Promise<LowStockRow[]> {
+  const rows = await prisma.$queryRaw<
+    Array<{
+      id: string;
+      code: string;
+      nameBn: string;
+      nameEn: string;
+      reorderLevel: string | number;
+      qty: string | number;
+    }>
+  >`
+    SELECT si.id,
+           si.code,
+           si.nameBn,
+           si.nameEn,
+           si.reorderLevel,
+           COALESCE(
+             (SELECT MIN(sb.quantity) FROM StockBalance sb WHERE sb.stockItemId = si.id),
+             0
+           ) AS qty
+    FROM StockItem si
+    WHERE si.reorderLevel IS NOT NULL
+      AND si.deletedAt IS NULL
+      AND si.isActive = 1
+      AND COALESCE(
+        (SELECT MIN(sb.quantity) FROM StockBalance sb WHERE sb.stockItemId = si.id),
+        0
+      ) <= si.reorderLevel
+    ORDER BY (COALESCE(
+               (SELECT MIN(sb.quantity) FROM StockBalance sb WHERE sb.stockItemId = si.id),
+               0
+             ) - si.reorderLevel) ASC,
+             si.code ASC
+    LIMIT ${take}`;
+
+  return rows.map((r) => ({
+    id: r.id,
+    code: r.code,
+    nameBn: r.nameBn,
+    nameEn: r.nameEn,
+    reorderLevel: Number(r.reorderLevel),
+    qty: Number(r.qty),
+  }));
+}
+
 export async function getRateHistory(stockItemId: string) {
   return prisma.stockItemRate.findMany({
     where: { stockItemId },

@@ -219,4 +219,21 @@ describe("the locale preference cookie (gb_locale)", () => {
     expect(await locationOf("/bn/stock", true)).toBeNull();
     expect(await preferenceSetBy("/bn/stock", true)).toBe("e:bn");
   });
+
+  it("never lets a background prefetch rewrite the pick", async () => {
+    // The visitor picked English; the app shell then prefetches its /bn/ nav
+    // links (Next-Router-Prefetch: 1). Those must serve the url's locale but
+    // leave gb_locale alone - otherwise one hover silently drags an explicit
+    // e:en pick back to Bengali (08-locale's English switch failed this way).
+    const prefetch = new NextRequest("http://localhost/bn/stock", {
+      headers: { cookie: `${SESSION}; gb_locale=e:en`, "next-router-prefetch": "1" },
+    });
+    const res = await proxy(prefetch);
+    expect(res.cookies.get(LOCALE_COOKIE)?.value ?? null).toBeNull();
+    // The pick is still read for rendering: bn wins for this prefetch...
+    expect(res.headers.get("x-middleware-rewrite")).toBeNull(); // /bn/ is kept as-is
+
+    // ...and a REAL navigation to the same url still moves it.
+    expect(await preferenceSetBy("/bn/stock", true, "gb_locale=e:en")).toBe("e:bn");
+  });
 });

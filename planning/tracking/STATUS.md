@@ -98,6 +98,21 @@
   filters sit behind every new bar, including a search box on Raw Material's ledger.
   Gates green: tsc 0 - lint 0 - unit 228 - service 782 - Playwright desktop 22/22 +
   mobile 23/23 (same known `08-locale` flake as above: failed one run, passed the re-run).
+- [x] 2026-12-22 - **Daily entries go agent-wise (2026-12-22 call) shipped**: the packaging
+  register moved off the `/packaging-agents` landing page onto each agent's statement
+  (`/packaging-agents/[id]?tab=entries`, in place of the removed Receipts tab - the header's
+  Receipts stat card stays). `PackagingEntry` gained a required `packaging_agent_id` (migration
+  `20261222054928_packaging_entry_agent` backfills every existing row to the single live agent,
+  so dev's stored balances stay correct): one-row-per-agent-per-day and the running-balance
+  chain are now per agent, create validates the agent (`bad_agent` → `err=agent`), `?edit=` is
+  agent-scoped, and the correction cascade walks only that agent's later rows. The landing page
+  lost its tab bar (`tab-config.ts`/`tabs.tsx` deleted, agent-only msg/err codes), `/packaging`
+  lands on the list (no global register URL exists anymore), payment-history rows link to their
+  own agent's register tab, and the statement gained the msg/err banners (entry saves AND the
+  agent dialogs' saves were silently landing there without one). Orphaned i18n keys removed from
+  both catalogs: tabAgents, tabReceipts, noReceipts, colBatchNo, packagingTitle/Subtitle.
+  Gates green: tsc 0 - lint 0 - unit 222 - service 60 (the four touched suites) - Playwright
+  05-packaging + 13-menus 4/4.
 - [ ] **Client demo build** (P10)
 - [ ] UAT sessions complete
 - [ ] Parallel-run week matches spreadsheet (gram & taka)
@@ -138,6 +153,7 @@
 | 2026-12-19 | Settlement computes for OPEN weeks: the `not_closed` / `earlier_open` guards are gone and the shortfall chain folds every earlier week live. `settleAction` still writes the immutable `AgentSettlement` snapshot, but redirects back to the report's own filtered view (`agentId/from/to`) |
 | 2026-12-19 | Raw-material hand-over gained a **date field** (defaults to today): day-to-day entry can be backdated onto the right day row of the report instead of always stamping "now" |
 | 2026-12-21 | **Settlement removed entirely** (client): the Weekly statement block, Settle action and settlement history are off `/agent-report`, the `agent_statement` report is off `/reports` (registry now 9), `settleAction` + `settlement.ts` and their suites are deleted, `AgentSettlement` is dropped by migration `20261221120000_drop_agent_settlement` (historical `agent_settled` audit rows deliberately stay — AuditLog is trigger-blocked from DELETE), and `agent.settlement_write` leaves the RBAC catalog (now 23 codes; seed reports admin 23 / agent_handler 12). `limitingExpected` moved into `expected.ts`, which the `/agents` "Expected biri" column still needs |
+| 2026-12-22 | **Packaging entries are agent-wise** (client): "Daily entries" left the `/packaging-agents` landing page for the agent's own statement, replacing the Receipts tab (its history is reachable nowhere else now; the header stat card keeps the count). Migration `20261222054928_packaging_entry_agent` makes `packaging_agent_id` required and backfills all existing rows to the one live agent - with a single agent the old global running-balance chain IS that agent's chain, so stored balances stay correct. One-row-per-day and the balance cascade are per agent from now on; reports/dashboard stay company-wide aggregates |
 
 ## Blockers / open questions
 

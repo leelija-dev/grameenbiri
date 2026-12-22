@@ -284,7 +284,7 @@ async function fetchPackagingPayments(ctx: SourceCtx): Promise<PaymentHistoryRow
     },
     orderBy: [{ payDate: "desc" }, { entryDate: "desc" }, { createdAt: "desc" }],
     take: SOURCE_CAP,
-    select: { id: true, entryDate: true, payDate: true, payAmount: true, remarks: true },
+    select: { id: true, entryDate: true, payDate: true, payAmount: true, remarks: true, packagingAgentId: true },
   });
 
   return entries.map((e) => ({
@@ -296,7 +296,8 @@ async function fetchPackagingPayments(ctx: SourceCtx): Promise<PaymentHistoryRow
     method: null,
     kind: null,
     note: e.remarks,
-    href: "/packaging-agents?tab=entries",
+    // Entries are agent-wise: land on that agent's own register tab.
+    href: `/packaging-agents/${e.packagingAgentId}?tab=entries`,
   }));
 }
 

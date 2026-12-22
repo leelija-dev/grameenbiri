@@ -84,6 +84,13 @@ export function DailyEntryForm({
             {labels.date}
           </label>
           <input
+            // Remount when the edit target changes: React does NOT re-apply a
+            // new defaultValue to an existing uncontrolled input, and Chrome
+            // never re-parses type=date's value attribute - the field silently
+            // kept "today" after a client-side ?edit= navigation, so saving
+            // re-dated the entry (e2e/02-register history-edit). A new key
+            // makes React build a fresh node from the server-rendered value.
+            key={edit ? `edit-${edit.entryId}` : "new"}
             id="de-date"
             name="date"
             type="date"

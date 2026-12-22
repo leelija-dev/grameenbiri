@@ -50,12 +50,22 @@ function pathLocale(pathname: string): AppLocale | "" {
   return "";
 }
 
-/** Persist the resolved preference when it differs from what the request had. */
+/**
+ * Persist the resolved preference when it differs from what the request had.
+ *
+ * `persist = false` for background RSC prefetches (`Next-Router-Prefetch: 1`):
+ * a hover/viewport prefetch of a `/bn/...` nav link is NOT the visitor
+ * following that url, so it must serve the url's locale while leaving their
+ * remembered pick alone - otherwise one prefetch silently downgrades an
+ * explicit `e:en` pick back to Bengali (08-locale's English switch).
+ */
 function withPreference<T extends NextResponse>(
   response: T,
   resolution: LocaleResolution | null,
   previous: string | undefined,
+  persist = true,
 ): T {
+  if (!persist) return response;
   const next = resolution?.preference ? serializeLocalePreference(resolution.preference) : null;
   if (next === null || next === previous) return response;
   response.cookies.set(LOCALE_COOKIE, next, {
@@ -111,6 +121,9 @@ export default async function proxy(request: NextRequest) {
         preference: parseLocalePreference(previousPreference),
       })
     : null;
+  // Next Link prefetches share the cookie jar: serving them in the url's
+  // locale is right, but they must never rewrite the visitor's pick.
+  const persistPreference = request.headers.get("next-router-prefetch") !== "1";
 
   if (!isPublic) {
     const hasSession = SESSION_COOKIES.some((name) => request.cookies.has(name));
@@ -122,7 +135,7 @@ export default async function proxy(request: NextRequest) {
       // pathname (already locale-prefixed when present).
       const loginUrl = new URL(prefix === "" ? "/login" : `/${prefix}/login`, request.url);
       loginUrl.searchParams.set("callbackUrl", pathname);
-      return withPreference(NextResponse.redirect(loginUrl), resolution, previousPreference);
+      return withPreference(NextResponse.redirect(loginUrl), resolution, previousPreference, persistPreference);
     }
   }
 
@@ -133,11 +146,11 @@ export default async function proxy(request: NextRequest) {
   if (resolution.redirectToBare) {
     const url = request.nextUrl.clone();
     url.pathname = barePath;
-    return withPreference(NextResponse.redirect(url), resolution, previousPreference);
+    return withPreference(NextResponse.redirect(url), resolution, previousPreference, persistPreference);
   }
 
   const intl = prefix === "" ? intlFor(resolution.locale) : intlFor(routing.defaultLocale);
-  return withPreference(intl(request), resolution, previousPreference);
+  return withPreference(intl(request), resolution, previousPreference, persistPreference);
 }
 
 export const config = {

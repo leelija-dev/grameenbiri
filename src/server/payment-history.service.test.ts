@@ -97,6 +97,7 @@ async function seedWorld(): Promise<void> {
   await prisma.packagingEntry.create({
     data: {
       id: "svc-hist-pk-1",
+      packagingAgentId: FIX.packagingAgentId,
       entryDate: new Date("2030-01-21"),
       totalPic: 10,
       payDate: new Date("2030-01-22"),
@@ -105,7 +106,13 @@ async function seedWorld(): Promise<void> {
   });
   // payAmount 0 = not paid yet -> never a payment row.
   await prisma.packagingEntry.create({
-    data: { id: "svc-hist-pk-2", entryDate: new Date("2030-01-24"), totalPic: 5, payAmount: 0 },
+    data: {
+      id: "svc-hist-pk-2",
+      packagingAgentId: FIX.packagingAgentId,
+      entryDate: new Date("2030-01-24"),
+      totalPic: 5,
+      payAmount: 0,
+    },
   });
 
   await createMiscPayment({
@@ -154,7 +161,12 @@ describe("listPaymentHistory union", () => {
       kind: "payment",
       href: `/agents/${FIX.agentId}`,
     });
-    expect(byCat("packaging_agent")).toMatchObject({ amount: 300, date: new Date("2030-01-22") });
+    expect(byCat("packaging_agent")).toMatchObject({
+      amount: 300,
+      date: new Date("2030-01-22"),
+      // Entries are agent-wise: the row links to THAT agent's register tab.
+      href: `/packaging-agents/${FIX.packagingAgentId}?tab=entries`,
+    });
     expect(byCat("miscellaneous", 0)).toMatchObject({
       amount: 50,
       party: "Hist Misc",

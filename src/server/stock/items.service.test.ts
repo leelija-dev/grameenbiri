@@ -8,6 +8,7 @@ import {
   createItem,
   getRateHistory,
   listItems,
+  listLowStockItems,
   updateItem,
 } from "@/server/stock/items";
 
@@ -400,5 +401,57 @@ describe("countLowStockItems", () => {
 
     await prisma.stockItem.update({ where: { id: created.id }, data: { deletedAt: new Date() } });
     expect(await countLowStockItems()).toBe(before);
+  });
+});
+
+/**
+ * The list behind that count, feeding the dashboard's "Needs attention"
+ * panel. The two things a raw query gets wrong are pinned here: DECIMAL
+ * columns coming back as strings (JSX would print "10" vs 10 differently
+ * but arithmetic/rendering would break), and the worst item not being first.
+ */
+describe("listLowStockItems", () => {
+  it("orders the worst gap first and exposes plain numbers", async () => {
+    const low = await createItem(item({ reorderLevel: 100 }));
+    const worse = await createItem(item({ reorderLevel: 100 }));
+    await prisma.stockBalance.create({
+      data: { stockItemId: low.id, warehouseId: FIX.warehouseId, quantity: 90 },
+    });
+    await prisma.stockBalance.create({
+      data: { stockItemId: worse.id, warehouseId: FIX.warehouseId, quantity: 10 },
+    });
+
+    const rows = await listLowStockItems();
+    const ids = rows.map((r) => r.id);
+    expect(ids).toContain(low.id);
+    expect(ids).toContain(worse.id);
+    expect(ids.indexOf(worse.id)).toBeLessThan(ids.indexOf(low.id));
+
+    const worst = rows.find((r) => r.id === worse.id)!;
+    expect(worst.qty).toBe(10);
+    expect(worst.reorderLevel).toBe(100);
+    expect(worst.nameEn).toBe("Test Item");
+    expect(worst.code).toMatch(/^SVC-IT-/);
+  });
+
+  it("treats an item with no balance row as zero stock", async () => {
+    const created = await createItem(item({ reorderLevel: 50 }));
+    const mine = (await listLowStockItems()).find((r) => r.id === created.id);
+    expect(mine?.qty).toBe(0);
+    expect(mine?.reorderLevel).toBe(50);
+  });
+
+  it("leaves an item that rose back above its level out of the list", async () => {
+    const created = await createItem(item({ reorderLevel: 100 }));
+    await prisma.stockBalance.create({
+      data: { stockItemId: created.id, warehouseId: FIX.warehouseId, quantity: 500 },
+    });
+    const ids = (await listLowStockItems()).map((r) => r.id);
+    expect(ids).not.toContain(created.id);
+  });
+
+  it("caps the list at `take`", async () => {
+    await createItem(item({ reorderLevel: 100 }));
+    expect(await listLowStockItems(1)).toHaveLength(1);
   });
 });

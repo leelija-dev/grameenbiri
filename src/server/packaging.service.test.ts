@@ -3,6 +3,7 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db";
 import {
   PackagingError,
+  countPackagingEntries,
   correctPackagingEntry,
   createPackagingEntry,
   listPackagingEntries,
@@ -38,6 +39,7 @@ beforeEach(async () => {
 function entry(entryDateIso: string, patch: Partial<PackagingInput> = {}): PackagingInput {
   return {
     entryDateIso,
+    packagingAgentId: FIX.packagingAgentId,
     bindu: 0,
     gram: 0,
     filter: 0,
@@ -50,8 +52,10 @@ function entry(entryDateIso: string, patch: Partial<PackagingInput> = {}): Packa
   };
 }
 
-const balanceOf = async (iso: string): Promise<number> => {
-  const row = await prisma.packagingEntry.findFirst({ where: { entryDate: new Date(iso) } });
+const balanceOf = async (iso: string, agentId: string = FIX.packagingAgentId): Promise<number> => {
+  const row = await prisma.packagingEntry.findFirst({
+    where: { entryDate: new Date(iso), packagingAgentId: agentId },
+  });
   return row ? Number(row.balance) : Number.NaN;
 };
 
@@ -78,11 +82,24 @@ describe("createPackagingEntry validation", () => {
     ).rejects.toMatchObject({ code: "bad_qty" });
   });
 
-  it("allows one row per date only (the sheet is day-wise)", async () => {
+  it("allows one row per agent per date (the sheet is day-wise)", async () => {
     await createPackagingEntry(entry("2026-12-01", { work: 100 }));
     await expect(createPackagingEntry(entry("2026-12-01", { work: 200 }))).rejects.toMatchObject({
       code: "bad_date",
     });
+    // Another agent may well have the same day: the rule is per agent.
+    await expect(
+      createPackagingEntry(
+        entry("2026-12-01", { work: 200, packagingAgentId: FIX.packagingAgentId2 }),
+      ),
+    ).resolves.toMatchObject({ packagingAgentId: FIX.packagingAgentId2 });
+  });
+
+  it("rejects an unknown packaging agent", async () => {
+    await expect(
+      createPackagingEntry(entry("2026-12-01", { packagingAgentId: "no-such-agent" })),
+    ).rejects.toMatchObject({ code: "bad_agent" });
+    expect(await prisma.packagingEntry.count()).toBe(0);
   });
 });
 
@@ -108,6 +125,21 @@ describe("server-computed totals", () => {
 
     expect(await balanceOf("2026-12-01")).toBe(300); // 0 + 500 − 200
     expect(await balanceOf("2026-12-02")).toBe(600); // 300 + 300
+  });
+
+  it("keeps each agent's balance chain separate", async () => {
+    await createPackagingEntry(entry("2026-12-01", { work: 500, payAmount: 200 }));
+    await createPackagingEntry(
+      entry("2026-12-01", { work: 100, packagingAgentId: FIX.packagingAgentId2 }),
+    );
+    await createPackagingEntry(
+      entry("2026-12-02", { work: 50, packagingAgentId: FIX.packagingAgentId2 }),
+    );
+
+    // Agent 1: 300 and nothing on the 2nd - agent 2's rows never bleed in.
+    expect(await balanceOf("2026-12-01")).toBe(300);
+    expect(await balanceOf("2026-12-02", FIX.packagingAgentId2)).toBe(150); // its own chain: 100 + 50
+    expect(await balanceOf("2026-12-02")).toBe(Number.NaN); // agent 1 has no row that day
   });
 
   it("rounds money to 2 decimals", async () => {
@@ -151,16 +183,28 @@ describe("an entry never moves stock", () => {
 });
 
 describe("listPackagingEntries", () => {
-  it("returns newest first and honours take", async () => {
+  it("returns newest first, honours take, and only lists the asked agent", async () => {
     await createPackagingEntry(entry("2026-12-01", { work: 100 }));
     await createPackagingEntry(entry("2026-12-02", { work: 200 }));
+    await createPackagingEntry(
+      entry("2026-12-03", { work: 300, packagingAgentId: FIX.packagingAgentId2 }),
+    );
 
-    const rows = await listPackagingEntries(1);
+    const rows = await listPackagingEntries(1, 0, {
+      packagingAgentId: FIX.packagingAgentId,
+    });
     expect(rows).toHaveLength(1);
     expect(rows[0].entryDate.toISOString().slice(0, 10)).toBe("2026-12-02");
     expect(rows[0].enteredBy?.name).toBe("Service Fixture");
 
-    expect(await listPackagingEntries()).toHaveLength(2);
+    const all = await listPackagingEntries(60, 0, {
+      packagingAgentId: FIX.packagingAgentId,
+    });
+    expect(all).toHaveLength(2); // agent 2's row is never listed here
+
+    expect(
+      await countPackagingEntries({ packagingAgentId: FIX.packagingAgentId2 }),
+    ).toBe(1);
   });
 });
 

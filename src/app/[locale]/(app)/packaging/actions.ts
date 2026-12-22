@@ -13,16 +13,23 @@ import {
   PackagingError,
 } from "@/server/packaging";
 
-/** Where a save lands when the form posts no usable `returnTo`: the register
- *  now lives on the Packaging agents menu's `?tab=entries` panel. */
-const BACK = "/packaging-agents?tab=entries";
+/** Where a save lands when the form posts no usable `returnTo`: the entry's
+ *  own agent statement (entries are agent-wise now), or the management list
+ *  when the posted agent id is unusable. */
+function backFallback(formData: FormData): string {
+  // cuid-style ids: letters, digits, hyphen, underscore (no dots/slashes).
+  const agent = String(formData.get("packagingAgentId") ?? "");
+  return /^[A-Za-z0-9_-]+$/.test(agent)
+    ? `/packaging-agents/${agent}?tab=entries`
+    : "/packaging-agents";
+}
 
 /** Where a save lands: whatever the form posts as `returnTo` (the page's
- *  current filters + pager, never `edit`), falling back to `BACK`.
+ *  current filters + pager, never `edit`), falling back to `backFallback`.
  *  Same-origin absolute paths only - never scheme-relative or backslash. */
 function backTo(formData: FormData, locale: string): string {
   const raw = String(formData.get("returnTo") ?? "");
-  const path = raw.startsWith("/") && !raw.startsWith("//") && !raw.includes("\\") ? raw : BACK;
+  const path = raw.startsWith("/") && !raw.startsWith("//") && !raw.includes("\\") ? raw : backFallback(formData);
   return localizeHref(path, locale);
 }
 
@@ -39,8 +46,8 @@ function num(v: FormDataEntryValue | null): number {
 }
 
 /**
- * Failure -> `?err=` code. Every code here has a message on the Packaging
- * agents page (this register renders as its `?tab=entries` panel); an
+ * Failure -> `?err=` code. Every code here has a message on the agent
+ * statement (this register renders as its `?tab=entries` panel); an
  * unmapped code would render nothing (silent failure), so anything unknown
  * is rethrown rather than guessed at.
  */
@@ -51,6 +58,8 @@ function mapCreateError(e: unknown): string {
         return "date";
       case "missing":
         return "not_found";
+      case "bad_agent":
+        return "agent";
       default:
         return "qty";
     }
@@ -68,6 +77,8 @@ export async function createPackagingAction(formData: FormData): Promise<void> {
   try {
     await createPackagingEntry({
       entryDateIso: String(formData.get("entryDate") ?? ""),
+      // The agent of the statement the form was opened on (hidden field).
+      packagingAgentId: String(formData.get("packagingAgentId") ?? ""),
       // The dialog no longer asks for brand counts or bags - the columns stay
       // on the register (0 on new rows) until the brand split is added. A
       // missing field parses to NaN, so default it rather than reject it.

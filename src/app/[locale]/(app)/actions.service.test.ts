@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 import { actionContext, actAs, lastRedirect, resetActionContext } from "@test/action-context";
 import { FIX, seedFixtures } from "@test/service-fixtures";
 
-import { signOutAction } from "./actions";
+import { markNotificationsReadAction, signOutAction } from "./actions";
 
 /**
  * Sign-out action (PLAN M1): with the JWT strategy Auth.js only clears the
@@ -91,5 +91,52 @@ describe("signOutAction", () => {
     await signOutAction().catch(() => undefined);
     expect(lastRedirect()).toBe("/login");
     expect(await prisma.userSession.findUnique({ where: { id: gone } })).toBeNull();
+  });
+});
+
+/**
+ * Header bell "mark all read". The action can only ever stamp its CALLER's
+ * rows (markAllRead is accountId-scoped), and being signed out is a silent
+ * no-op - the shell renders the button for a live session only.
+ */
+const NOTIF_PREFIX = "svc-act-notif-";
+
+async function makeNotification(id: string, accountId: string): Promise<void> {
+  await prisma.notification.create({
+    data: { id: `${NOTIF_PREFIX}${id}`, accountId, titleBn: "Bn title", titleEn: "En title" },
+  });
+}
+
+async function unread(id: string): Promise<number> {
+  return prisma.notification.count({ where: { id: `${NOTIF_PREFIX}${id}`, readAt: null } });
+}
+
+describe("markNotificationsReadAction", () => {
+  beforeEach(async () => {
+    await prisma.notification.deleteMany({ where: { id: { startsWith: NOTIF_PREFIX } } });
+  });
+
+  afterAll(async () => {
+    await prisma.notification.deleteMany({ where: { id: { startsWith: NOTIF_PREFIX } } });
+  });
+
+  it("clears the signed-in user's unread rows and nobody else's", async () => {
+    await makeNotification("1", FIX.userId);
+    await makeNotification("2", FIX.ownerId);
+    actAs(FIX.userId);
+
+    await markNotificationsReadAction();
+
+    expect(await unread("1")).toBe(0);
+    expect(await unread("2")).toBe(1);
+  });
+
+  it("is a no-op when signed out", async () => {
+    await makeNotification("3", FIX.userId);
+    actAs(null);
+
+    await markNotificationsReadAction();
+
+    expect(await unread("3")).toBe(1);
   });
 });

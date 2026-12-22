@@ -75,7 +75,14 @@ function NotificationBell({
           <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-destructive ring-2 ring-background" />
         ) : null}
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 p-0">
+      <PopoverContent
+        align="end"
+        // w-80 (320px) anchored to a trigger that sits ~86px short of the
+        // right edge landed the box 5-6px from the LEFT edge on a 412/360px
+        // phone (the modal audit requires >=8px). 256px keeps >=18px on
+        // both test viewports; the max-w caps anything narrower.
+        className="w-64 max-w-[calc(100vw-2rem)] p-0"
+      >
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <p className="text-sm font-semibold text-foreground">{t("notifications")}</p>
           {unreadCount > 0 ? (

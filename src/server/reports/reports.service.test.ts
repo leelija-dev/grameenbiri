@@ -287,11 +287,13 @@ describe("packaging_summary", () => {
     await prisma.packagingEntry.createMany({
       data: [
         {
+          packagingAgentId: FIX.packagingAgentId,
           entryDate: new Date("2026-12-01"),
           bindu: 10, gram: 20, filter: 5, other: 5,
           totalPic: 40, bag: 2, work: 100, payAmount: 80, balance: 20,
         },
         {
+          packagingAgentId: FIX.packagingAgentId,
           entryDate: new Date("2026-12-02"),
           bindu: 1, gram: 2, filter: 3, other: 4,
           totalPic: 10, bag: 1, work: 50, payAmount: 40, balance: 10,

@@ -1,8 +1,7 @@
 import { getTranslations } from "next-intl/server";
 import { redirect } from "next/navigation";
 
-import { Badge, MobileCard, Pagination, StatCard } from "@/components";
-import { Num } from "@/components/num";
+import { Badge, StatCard } from "@/components";
 import { FilterBar, type FilterField } from "@/components/stock/filter-bar";
 import { AssignmentsTable } from "@/components/stock/assignments-table";
 import { Link } from "@/i18n/navigation";
@@ -12,30 +11,34 @@ import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
 import { countAssignments, listAssignments } from "@/server/stock/assignments";
 
+import { EntriesPanel } from "../../packaging/entries-panel";
 import { PackagingAgentDialog } from "../packaging-agent-dialog";
 
 export const metadata = { robots: { index: false, follow: false } };
 
 /**
- * THE packaging agent's statement (client request 2026-12-21): the second
- * half of the merged Packaging agents menu, in the shape `/agents/[id]`
- * already uses - the list's "Open statement" button opens this page, and the
- * sidebar never shows a second entry.
+ * THE packaging agent's statement (client request 2026-12-21, reworked
+ * 2026-12-22): the second half of the merged Packaging agents menu, in the
+ * shape `/agents/[id]` already uses - the list's "Open statement" button
+ * opens this page, and the sidebar never shows a second entry.
  *
  * Two tabs, URL-synced like every other reworked menu:
  *
  *   work      (default) this agent's assignments - who holds what, open
  *                      first, behind a status/range/search filter + pager;
- *   receipts          what came back from them (read-only history of the
- *                      batch receipts; the flow that CREATED them is gone,
- *                      so there is no form here).
+ *   entries          the agent's OWN daily packaging entries (client request
+ *                      2026-12-22): the register moved here from the module
+ *                      landing page, in place of the old Receipts tab. The
+ *                      form, filters and history are the EntriesPanel's; the
+ *                      rows, the one-per-day rule and the running balance
+ *                      are all scoped to THIS agent.
  *
  * The header carries the workload at a glance (assignments / still open /
  * receipts) so nobody opens a tab to find out where things stand.
  *
  * Nothing is computed here: it reads rows and renders them.
  */
-const TABS = ["work", "receipts"] as const;
+const TABS = ["work", "entries"] as const;
 type Tab = (typeof TABS)[number];
 
 type Sp = {
@@ -45,9 +48,30 @@ type Sp = {
   fstatus?: string;
   ffrom?: string;
   fto?: string;
+  edit?: string;
   msg?: string;
   err?: string;
   [key: string]: string | string[] | undefined;
+};
+
+/** Every code the entry actions and the agent dialogs can emit. An unknown
+ *  code shows nothing rather than an unrelated sentence. */
+const MSGS: Record<string, string> = {
+  created: "entryCreated",
+  corrected: "entryCorrected",
+  agentCreated: "agentSaved",
+  agentUpdated: "agentUpdated",
+  agentActivated: "agentActivated",
+  agentDeactivated: "agentDeactivated",
+};
+const ERRS: Record<string, string> = {
+  date: "errDate",
+  qty: "errQty",
+  not_found: "errNotFound",
+  agent: "errAgentMissing",
+  dup: "errAgentDup",
+  missing: "errAgentMissing",
+  bad_input: "errAgentInput",
 };
 
 /** Single value out of a search param (Next may hand back an array). */
@@ -85,12 +109,16 @@ export default async function PackagingAgentStatementPage({
   if (!agent) redirect("/packaging-agents");
 
   const session = await auth();
-  const canManage = session?.user?.id
-    ? await hasPermission(session.user.id, "agent.manage")
-    : false;
+  const userId = session?.user?.id ?? "";
+  const [canManage, canEntry, canCorrect, canConfigure] = await Promise.all([
+    hasPermission(userId, "agent.manage"),
+    hasPermission(userId, "packaging.entry"),
+    hasPermission(userId, "data.correct"),
+    hasPermission(userId, "settings.manage"),
+  ]);
 
   // --- the URL: tab + filters + that tab's pager ---------------------------
-  const tab: Tab = sp.tab === "receipts" ? "receipts" : "work";
+  const tab: Tab = sp.tab === "entries" ? "entries" : "work";
   const q = str(sp.q).trim();
   const fstatus = sp.fstatus === "open" || sp.fstatus === "completed" ? sp.fstatus : undefined;
   const fromIso = str(sp.ffrom);
@@ -101,7 +129,8 @@ export default async function PackagingAgentStatementPage({
 
   /**
    * This page's URL. Filters ride along everywhere (so switching tabs never
-   * loses a search); the pager only survives on its OWN tab.
+   * loses a search); the pager only survives on its OWN tab. `edit` never
+   * rides - Save and Cancel both land on `returnTo`, which drops it.
    */
   function hrefFor(target: Tab, opts: { keepPage?: boolean; dropFilters?: boolean } = {}) {
     const p = new URLSearchParams();
@@ -120,46 +149,29 @@ export default async function PackagingAgentStatementPage({
   const clearHref = hrefFor(tab, { dropFilters: true });
 
   // --- only what the active tab needs --------------------------------------
-  const [assignmentCount, openCount, receiptCount, assignments, total, receipts, receiptTotal] =
-    await Promise.all([
-      prisma.biriAssignment.count({ where: { packagingAgentId: id } }),
-      prisma.biriAssignment.count({ where: { packagingAgentId: id, status: "open" } }),
-      prisma.packagingBatchReceipt.count({ where: { packagingAgentId: id } }),
-      tab === "work"
-        ? listAssignments(PAGE_SIZE, skipFor(page), {
-            packagingAgentId: id,
-            ...(fstatus ? { status: fstatus } : {}),
-            ...(from ? { from } : {}),
-            ...(to ? { to } : {}),
-            ...(q ? { q } : {}),
-          })
-        : Promise.resolve([]),
-      tab === "work"
-        ? countAssignments({
-            packagingAgentId: id,
-            ...(fstatus ? { status: fstatus } : {}),
-            ...(from ? { from } : {}),
-            ...(to ? { to } : {}),
-            ...(q ? { q } : {}),
-          })
-        : Promise.resolve(0),
-      tab === "receipts"
-        ? prisma.packagingBatchReceipt.findMany({
-            where: { packagingAgentId: id },
-            orderBy: [{ entryDate: "desc" }, { createdAt: "desc" }],
-            take: PAGE_SIZE,
-            skip: skipFor(page),
-            include: {
-              stockItem: { select: { code: true, nameEn: true } },
-              warehouse: { select: { code: true } },
-              enteredBy: { select: { name: true } },
-            },
-          })
-        : Promise.resolve([]),
-      tab === "receipts"
-        ? prisma.packagingBatchReceipt.count({ where: { packagingAgentId: id } })
-        : Promise.resolve(0),
-    ]);
+  const [assignmentCount, openCount, receiptCount, assignments, total] = await Promise.all([
+    prisma.biriAssignment.count({ where: { packagingAgentId: id } }),
+    prisma.biriAssignment.count({ where: { packagingAgentId: id, status: "open" } }),
+    prisma.packagingBatchReceipt.count({ where: { packagingAgentId: id } }),
+    tab === "work"
+      ? listAssignments(PAGE_SIZE, skipFor(page), {
+          packagingAgentId: id,
+          ...(fstatus ? { status: fstatus } : {}),
+          ...(from ? { from } : {}),
+          ...(to ? { to } : {}),
+          ...(q ? { q } : {}),
+        })
+      : Promise.resolve([]),
+    tab === "work"
+      ? countAssignments({
+          packagingAgentId: id,
+          ...(fstatus ? { status: fstatus } : {}),
+          ...(from ? { from } : {}),
+          ...(to ? { to } : {}),
+          ...(q ? { q } : {}),
+        })
+      : Promise.resolve(0),
+  ]);
 
   const filterFields: FilterField[] = [
     {
@@ -182,6 +194,10 @@ export default async function PackagingAgentStatementPage({
       placeholder: tr("searchPlaceholder"),
     },
   ];
+
+  // --- banners (entry saves and agent-dialog saves both land here) --------
+  const msgText = sp.msg && MSGS[str(sp.msg)] ? t(MSGS[str(sp.msg)] as "entryCreated") : null;
+  const errText = sp.err && ERRS[str(sp.err)] ? t(ERRS[str(sp.err)] as "errQty") : null;
 
   return (
     <div className="flex flex-1 flex-col gap-6 p-6 lg:p-8">
@@ -241,10 +257,19 @@ export default async function PackagingAgentStatementPage({
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
-            {tb === "work" ? t("tabAssignments") : t("tabReceipts")}
+            {tb === "work" ? t("tabAssignments") : t("tabEntries")}
           </Link>
         ))}
       </div>
+
+      {msgText ? (
+        <div className="rounded-xl border border-border bg-card px-4 py-3 text-sm">{msgText}</div>
+      ) : null}
+      {errText ? (
+        <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          {errText}
+        </div>
+      ) : null}
 
       {tab === "work" ? (
         <>
@@ -267,77 +292,13 @@ export default async function PackagingAgentStatementPage({
         </>
       ) : (
         <>
-          <h2 className="text-lg font-semibold">{t("tabReceipts")}</h2>
-          {receipts.length === 0 ? (
-            <p className="rounded-2xl border border-border bg-card px-4 py-6 text-sm text-muted-foreground">
-              {t("noReceipts")}
-            </p>
-          ) : (
-            <div className="flex flex-col gap-3">
-              <div className="hidden overflow-x-auto rounded-2xl border border-border bg-card md:block">
-                <table className="w-full min-w-[760px] text-sm">
-                  <thead>
-                    <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
-                      <th className="px-4 py-3">{t("colEntryDate")}</th>
-                      <th className="px-4 py-3">{t("colBatchNo")}</th>
-                      <th className="px-4 py-3">{tr("colItem")}</th>
-                      <th className="px-4 py-3">{tr("colWarehouse")}</th>
-                      <th className="px-4 py-3 text-right">{tr("colQty")}</th>
-                      <th className="px-4 py-3">{tr("colNote")}</th>
-                      <th className="px-4 py-3">{tr("colBy")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {receipts.map((r) => (
-                      <tr key={r.id} className="border-b border-border/50 last:border-0">
-                        <td className="whitespace-nowrap px-4 py-2.5">
-                          {r.entryDate.toISOString().slice(0, 10)}
-                        </td>
-                        <td className="px-4 py-2.5 font-mono text-xs">{r.batchNo ?? "—"}</td>
-                        <td className="px-4 py-2.5">
-                          <span className="font-mono text-xs text-muted-foreground">
-                            {r.stockItem.code}
-                          </span>{" "}
-                          {r.stockItem.nameEn}
-                        </td>
-                        <td className="px-4 py-2.5 font-mono text-xs">{r.warehouse.code}</td>
-                        <td className="px-4 py-2.5 text-right font-mono">
-                          <Num value={Number(r.quantity)} />
-                        </td>
-                        <td className="max-w-40 truncate px-4 py-2.5 text-xs text-muted-foreground">
-                          {r.note ?? "—"}
-                        </td>
-                        <td className="px-4 py-2.5 text-muted-foreground">
-                          {r.enteredBy?.name ?? "—"}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              <ul className="flex flex-col gap-3 md:hidden">
-                {receipts.map((r) => (
-                  <MobileCard
-                    key={r.id}
-                    title={r.entryDate.toISOString().slice(0, 10)}
-                    meta={<span className="font-mono">{r.batchNo ?? "—"}</span>}
-                    fields={[
-                      { label: tr("colItem"), value: `${r.stockItem.code} · ${r.stockItem.nameEn}` },
-                      { label: tr("colWarehouse"), value: r.warehouse.code },
-                      {
-                        label: tr("colQty"),
-                        value: <Num value={Number(r.quantity)} />,
-                      },
-                      { label: tr("colNote"), value: r.note ?? "—", full: true },
-                    ]}
-                  />
-                ))}
-              </ul>
-
-              <Pagination page={page} total={receiptTotal} pageSize={PAGE_SIZE} params={sp} />
-            </div>
-          )}
+          <EntriesPanel
+            agentId={id}
+            sp={sp}
+            canEntry={canEntry}
+            canCorrect={canCorrect}
+            canConfigure={canConfigure}
+          />
         </>
       )}
     </div>

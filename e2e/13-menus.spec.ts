@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
 
-import { ADMIN, goto, login } from "./helpers";
+import { ADMIN, IDS, goto, login } from "./helpers";
 
-// Journey: the menus reworked 2026-12-21.
+// Journey: the menus reworked 2026-12-21, register moved 2026-12-22.
 //
 //   Stock → Agent Biri     - three URL-synced tabs (balance | assign |
 //                            ledger), each an action form above its
@@ -13,9 +13,11 @@ import { ADMIN, goto, login } from "./helpers";
 //   Packaging agents       - a child of the "Agents" group (Product agents |
 //                            Packaging agents): the list + workload +
 //                            dialogs + search, a row button opening that
-//                            agent's statement at /packaging-agents/[id],
-//                            and the old /packaging register as the "Daily
-//                            entries" tab.
+//                            agent's statement at /packaging-agents/[id] -
+//                            whose tabs are the assignments and that
+//                            agent's own "Daily entries" register (moved
+//                            here from the landing page 2026-12-22; the
+//                            old Receipts tab is gone).
 //
 // The server renders exactly one panel per URL and the tab bar is plain
 // links, so every tab is shareable and back/forward-safe.
@@ -144,16 +146,21 @@ test("packaging agents are managed under the Agents group", async ({ page }) => 
   );
   await expect(page.locator("#fb-fstatus")).toBeVisible();
 
-  // The register is a TAB of this menu now - /packaging is gone as a
+  // The register is a TAB of the AGENT'S STATEMENT now (agent-wise,
+  // 2026-12-22, in place of the Receipts tab) - /packaging is gone as a
   // destination and the sidebar carries a single packaging entry (nested
   // under the Agents group).
-  await goto(page, "/packaging-agents?tab=entries");
+  await goto(page, `/packaging-agents/${IDS.packager}?tab=entries`);
   await expect(page.getByRole("tab", { name: "দৈনিক এন্ট্রি" })).toHaveAttribute(
     "aria-selected",
     "true",
   );
   await expect(page.locator("#pk-date")).toBeVisible();
+  // Exactly two tabs: assignments + entries (Receipts is gone).
+  await expect(page.getByRole("tablist").getByRole("tab")).toHaveCount(2);
 
   await goto(page, "/packaging");
-  await expect(page).toHaveURL(/packaging-agents\?tab=entries/);
+  // The old register URL has no global target anymore: it lands on the list.
+  await expect(page).toHaveURL(/packaging-agents$/);
+  await expect(page).not.toHaveURL(/tab=/);
 });

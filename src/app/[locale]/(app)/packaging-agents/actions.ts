@@ -13,10 +13,11 @@ import {
   updatePackagingAgent,
 } from "@/server/packaging-agents";
 
-/** The pages that host the create/edit dialogs (the two stock menus, the
- *  management page itself and its per-agent statement). Anything else falls
- *  back to the management page - never an arbitrary URL. */
-const HOSTS = ["/stock/agent-biri", "/stock/packaged", "/packaging-agents"];
+/** The pages that host the create/edit dialogs: the management page and its
+ *  per-agent statement (client request 2026-12-22 removed the quick-create
+ *  dialogs from the two stock menus). Anything else falls back to the
+ *  management page - never an arbitrary URL. */
+const HOSTS = ["/packaging-agents"];
 const BACK = "/packaging-agents";
 
 function backTo(formData: FormData, locale: string): string {
@@ -54,8 +55,7 @@ function mapError(e: unknown): string {
   throw e;
 }
 
-/** Create from any host dialog (the header button on both stock menus and
- *  the management page). */
+/** Create from the management page's header dialog (and the statement page's). */
 export async function createPackagingAgentAction(formData: FormData): Promise<void> {
   const session = await auth();
   if (!session?.user?.id) redirect("/login");

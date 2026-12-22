@@ -21,6 +21,10 @@ import { recordAudit } from "@/lib/audit";
  * Counts are immutable once posted (the sheet is day-wise and other money
  * reads them); corrections are admin-only (data.correct) with before/after
  * in the audit log and a forward cascade of the running balance.
+ *
+ * Agent-wise (client request 2026-12-22): a row belongs to one packaging
+ * agent - the register renders on that agent's statement - so the
+ * one-row-per-date rule and the running balance are both PER AGENT.
  */
 
 export class PackagingError extends Error {
@@ -29,6 +33,7 @@ export class PackagingError extends Error {
       | "bad_date"
       | "bad_qty"
       | "missing"
+      | "bad_agent"
       | "forbidden",
   ) {
     super(code);
@@ -72,6 +77,8 @@ export async function getConversionConfig(): Promise<ConversionConfig> {
 
 export type PackagingInput = {
   entryDateIso: string;
+  /** The agent whose statement this row lives on (validated on create). */
+  packagingAgentId: string;
   bindu: number;
   gram: number;
   filter: number;
@@ -84,9 +91,11 @@ export type PackagingInput = {
   actorId: string;
 };
 
-async function previousBalance(entryDate: Date, excludeId?: string): Promise<number> {
+/** The agent's running-balance chain: its own previous row, in date order. */
+async function previousBalance(entryDate: Date, packagingAgentId: string, excludeId?: string): Promise<number> {
   const prev = await prisma.packagingEntry.findFirst({
     where: {
+      packagingAgentId,
       entryDate: { lt: entryDate },
       ...(excludeId ? { id: { not: excludeId } } : {}),
     },
@@ -103,17 +112,29 @@ export async function createPackagingEntry(input: PackagingInput) {
     if (!Number.isFinite(v) || v < 0) throw new PackagingError("bad_qty");
   }
 
+  // The form posts the agent of the statement it was opened from; a crafted
+  // id must not park rows on a nonexistent (or deleted) agent.
+  const agent = await prisma.packagingAgent.findFirst({
+    where: { id: input.packagingAgentId, deletedAt: null },
+    select: { id: true },
+  });
+  if (!agent) throw new PackagingError("bad_agent");
+
   // Brand counts are no longer asked for: they stay 0 on a new row (the
   // register keeps its columns for the brand split that comes later).
   const totalPic = QTY(input.bindu + input.gram + input.filter + input.other);
 
   const config = await getConversionConfig();
 
-  const prev = await previousBalance(entryDate);
+  const prev = await previousBalance(entryDate, input.packagingAgentId);
   const balance = MONEY(prev + input.work - input.payAmount);
 
-  // One row per date (the sheet is day-wise); balance ordering depends on it.
-  const clash = await prisma.packagingEntry.findFirst({ where: { entryDate }, select: { id: true } });
+  // One row per agent per date (the sheet is day-wise); balance ordering
+  // depends on it - another agent may well have the same day.
+  const clash = await prisma.packagingEntry.findFirst({
+    where: { entryDate, packagingAgentId: input.packagingAgentId },
+    select: { id: true },
+  });
   if (clash) throw new PackagingError("bad_date");
 
   // Money + counts only: the biri OUT is posted by the Agent Biri menu's
@@ -121,6 +142,7 @@ export async function createPackagingEntry(input: PackagingInput) {
   // receipt, so there is no stock movement - and nothing to roll back - here.
   const entry = await prisma.packagingEntry.create({
     data: {
+      packagingAgentId: input.packagingAgentId,
       entryDate,
       bindu: input.bindu,
       gram: input.gram,
@@ -158,6 +180,9 @@ export async function createPackagingEntry(input: PackagingInput) {
 }
 
 export type PackagingEntryFilters = {
+  /** The agent whose statement is being listed (required: entries are
+   *  agent-wise, there is no company-wide view of them anymore). */
+  packagingAgentId: string;
   /** entryDate >= from (inclusive). */
   from?: Date;
   /** entryDate <= to (inclusive; end of day when the caller extends it). */
@@ -168,6 +193,7 @@ export type PackagingEntryFilters = {
 
 function entryWhere(f: PackagingEntryFilters) {
   return {
+    packagingAgentId: f.packagingAgentId,
     ...(f.from || f.to
       ? {
           entryDate: {
@@ -181,9 +207,9 @@ function entryWhere(f: PackagingEntryFilters) {
 }
 
 export async function listPackagingEntries(
-  take = 60,
-  skip = 0,
-  filters: PackagingEntryFilters = {},
+  take: number,
+  skip: number,
+  filters: PackagingEntryFilters,
 ) {
   return prisma.packagingEntry.findMany({
     where: entryWhere(filters),
@@ -195,7 +221,7 @@ export async function listPackagingEntries(
 }
 
 /** Row count matching listPackagingEntries' filters (pagination). */
-export async function countPackagingEntries(filters: PackagingEntryFilters = {}): Promise<number> {
+export async function countPackagingEntries(filters: PackagingEntryFilters): Promise<number> {
   return prisma.packagingEntry.count({ where: entryWhere(filters) });
 }
 
@@ -222,7 +248,8 @@ export async function correctPackagingEntry(
   const payAmount = patch.payAmount ?? Number(current.payAmount);
 
   const totalPic = QTY(bindu + gram + filter + other);
-  const prev = await previousBalance(entryDate, id);
+  // The chain is the AGENT's: a correction never reads another agent's rows.
+  const prev = await previousBalance(entryDate, current.packagingAgentId, id);
   const balance = MONEY(prev + work - payAmount);
 
   // Correction + forward cascade commit together: a mid-walk failure must
@@ -239,10 +266,10 @@ export async function correctPackagingEntry(
       },
     });
 
-    // Cascade: later rows' running balances depend on this one.
+    // Cascade: later rows' running balances depend on this one - same agent only.
     let cursor = balance;
     const later = await tx.packagingEntry.findMany({
-      where: { entryDate: { gt: entryDate } },
+      where: { packagingAgentId: current.packagingAgentId, entryDate: { gt: entryDate } },
       orderBy: { entryDate: "asc" },
     });
     for (const row of later) {

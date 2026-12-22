@@ -50,6 +50,12 @@ export const FIX = {
   /** A Monday, matching the app's configurable week start. */
   weekStart: "2026-11-30",
   weekEnd: "2026-12-06",
+  /** Packaging agent for the agent-wise register (entries reference it). */
+  packagingAgentId: "svc-pk-1",
+  packagingAgentCode: "SVC-PK-1",
+  /** Second packaging agent: per-agent day/balance isolation tests. */
+  packagingAgentId2: "svc-pk-2",
+  packagingAgentCode2: "SVC-PK-2",
 } as const;
 
 /**
@@ -345,6 +351,20 @@ export async function seedFixtures(): Promise<void> {
       kind: "raw",
       consumptionPerPic: 0.44,
     },
+  });
+
+  // Packaging agents: entries are agent-wise, so every packaging row and
+  // action test needs a live one (plus a second for isolation checks).
+  // `isActive: true` in the update: a crashed toggle must not stick.
+  await prisma.packagingAgent.upsert({
+    where: { id: FIX.packagingAgentId },
+    update: { code: FIX.packagingAgentCode, isActive: true, deletedAt: null },
+    create: { id: FIX.packagingAgentId, code: FIX.packagingAgentCode, name: "Svc Packer" },
+  });
+  await prisma.packagingAgent.upsert({
+    where: { id: FIX.packagingAgentId2 },
+    update: { code: FIX.packagingAgentCode2, isActive: true, deletedAt: null },
+    create: { id: FIX.packagingAgentId2, code: FIX.packagingAgentCode2, name: "Svc Packer 2" },
   });
 
   // Known starting balance: every test begins from zero regardless of what

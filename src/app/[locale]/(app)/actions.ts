@@ -6,6 +6,7 @@ import { getLocale } from "next-intl/server";
 import { prisma } from "@/lib/db";
 import { auth, signOut } from "@/lib/auth";
 import { localizeHref } from "@/i18n/routing";
+import { markAllRead } from "@/server/notifications";
 
 /**
  * AppShell-compatible sign-out action (FormAction signature).
@@ -30,4 +31,18 @@ export async function signOutAction(): Promise<void> {
   const locale = await getLocale();
   await signOut({ redirect: false });
   redirect(localizeHref("/login", locale));
+}
+
+/**
+ * Header bell "Mark all read" (FormAction signature).
+ *
+ * Scoped to the signed-in user inside markAllRead() - a forged call can only
+ * ever clear its own caller's rows. Signed-out is a silent no-op rather than
+ * a redirect: the shell only renders the button for a live session.
+ */
+export async function markNotificationsReadAction(): Promise<void> {
+  const session = await auth();
+  const userId = session?.user?.id;
+  if (!userId) return;
+  await markAllRead(userId);
 }
