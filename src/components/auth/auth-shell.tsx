@@ -2,7 +2,13 @@ import Image from "next/image";
 import { getTranslations } from "next-intl/server";
 import type { ReactNode } from "react";
 
-import { GrameenBiriMark } from "../brand/grameenbiri-mark";
+import {
+  BRAND_BAND_PATH,
+  BRAND_BIDI_PATH,
+  BRAND_BIDI_TRANSFORM,
+  BRAND_HEXAGON_PATH,
+  GrameenBiriMark,
+} from "../brand/grameenbiri-mark";
 
 export interface AuthShellProps {
   /** Headline of the form column, e.g. "Sign in to Grameen Biri". */
@@ -216,8 +222,11 @@ function HeroArt({ showMark = true }: { showMark?: boolean }) {
                 opacity={0.25 + (20 - depth) * 0.03}
                 className="text-primary/30"
               >
-                <path d="M82 22 L50 6 L12 27 L12 73 L50 94 L82 78" />
-                <path d="M12 50 L62 50" />
+                <path d={BRAND_HEXAGON_PATH} />
+                <g transform={BRAND_BIDI_TRANSFORM}>
+                  <path d={BRAND_BIDI_PATH} />
+                  <path d={BRAND_BAND_PATH} />
+                </g>
               </g>
             ))}
           </g>

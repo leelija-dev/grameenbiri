@@ -1,16 +1,29 @@
 import type { SVGProps } from "react";
 
 /**
- * The Grameen Biri brand mark: a rounded hexagon with an "E" cut into it.
+ * The Grameen Biri brand mark: a gradient-filled hexagon with a white bidi
+ * (hand-rolled cigarette) laid across it on the diagonal, tied by a band.
  *
  * Inlined as SVG rather than shipped as an image so it stays crisp at any
- * size, inherits the theme colour, and adds no asset to the build.
+ * size, adds no asset to the build, and keeps one source of truth for the
+ * geometry: the auth hero extrudes the same exported paths, so the art can
+ * never drift from the logo.
  *
  * `width`/`height` are set as *attributes*, not just CSS: a bare `<svg>` with a
  * `viewBox` and no intrinsic size collapses to `width: 100%` in a flex column
  * and blows up to the container width. Attributes keep it bounded even if a
  * sizing utility is ever purged from the stylesheet.
  */
+
+/** Outer hexagon of the mark (100×100 viewBox). */
+export const BRAND_HEXAGON_PATH = "M50 3 L90.7 26.5 V73.5 L50 97 L9.3 73.5 V26.5 Z";
+/** The bidi body: a tapered strip, drawn upright then rotated onto the diagonal. */
+export const BRAND_BIDI_PATH = "M39 18H61L56 82H44Z";
+/** The tie band across the bidi (blue over the white body). */
+export const BRAND_BAND_PATH = "M36 62H64";
+/** Rotation that lays the bidi across the hexagon. */
+export const BRAND_BIDI_TRANSFORM = "rotate(45 50 50)";
+
 export function GrameenBiriMark({
   title,
   size = 88,
@@ -27,22 +40,28 @@ export function GrameenBiriMark({
       {...props}
     >
       <defs>
-        <linearGradient id="grameenbiri-mark" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#4F7DF9" />
-          <stop offset="100%" stopColor="#2563EB" />
+        <linearGradient
+          id="grameenbiri-mark"
+          gradientUnits="userSpaceOnUse"
+          x1="0"
+          y1="0"
+          x2="100"
+          y2="100"
+        >
+          <stop offset="0" stopColor="#4F7DF9" />
+          <stop offset="1" stopColor="#2563EB" />
         </linearGradient>
       </defs>
-      <g
-        fill="none"
+      <path
+        d={BRAND_HEXAGON_PATH}
+        fill="url(#grameenbiri-mark)"
         stroke="url(#grameenbiri-mark)"
-        strokeWidth="12.5"
-        strokeLinecap="round"
+        strokeWidth="4"
         strokeLinejoin="round"
-      >
-        {/* Hexagon with the right side open. */}
-        <path d="M82 22 L50 6 L12 27 L12 73 L50 94 L82 78" />
-        {/* The middle stroke that turns the hexagon into an "E". */}
-        <path d="M12 50 L62 50" />
+      />
+      <g transform={BRAND_BIDI_TRANSFORM}>
+        <path d={BRAND_BIDI_PATH} fill="#fff" />
+        <path d={BRAND_BAND_PATH} stroke="url(#grameenbiri-mark)" strokeWidth="7" />
       </g>
     </svg>
   );
