@@ -2,13 +2,7 @@ import Image from "next/image";
 import { getTranslations } from "next-intl/server";
 import type { ReactNode } from "react";
 
-import {
-  BRAND_BAND_PATH,
-  BRAND_BIDI_PATH,
-  BRAND_BIDI_TRANSFORM,
-  BRAND_HEXAGON_PATH,
-  GrameenBiriMark,
-} from "../brand/grameenbiri-mark";
+import { GrameenBiriMark } from "../brand/grameenbiri-mark";
 
 export interface AuthShellProps {
   /** Headline of the form column, e.g. "Sign in to Grameen Biri". */
@@ -46,9 +40,6 @@ export interface AuthShellProps {
  *
  * Layout notes:
  * - The hero drops below `lg` so phones get the full width for the form.
- * - The isometric extrusion of the mark is faked with offset stroke copies of
- *   the same paths `GrameenBiriMark` uses, so the art can never drift from the
- *   logo: it IS the logo, scaled up and deepened.
  */
 export async function AuthShell({
   title,
@@ -64,9 +55,6 @@ export async function AuthShell({
   const t = await getTranslations("Auth");
   const start = variant === "start";
   const label = brandName || "Grameen Biri";
-  // The extruded hero art IS the Grameen Biri mark, so it must not sit behind a
-  // tenant's own brand (the ambient glows and accents stay).
-  const showGrameenBiriArt = !brandName;
 
   /** Tenant logo when one is supplied, else the Grameen Biri mark — but a tenant
    *  without a logo shows its name alone rather than someone else's mark. */
@@ -95,7 +83,7 @@ export async function AuthShell({
           start ? "lg:justify-center" : "lg:justify-between"
         }`}
       >
-        <HeroArt showMark={showGrameenBiriArt} />
+        <HeroArt />
 
         {start ? (
           <div className="relative flex flex-col items-center gap-4 text-center">
@@ -173,17 +161,11 @@ export async function AuthShell({
   );
 }
 
-/** Depth offsets (back to front) of the extrusion copies of the hero mark. */
-const EXTRUSION_LAYERS = [20, 17, 14, 11, 8, 5, 2, 0];
-
 /**
- * Decorative hero artwork: the brand mark drawn huge and extruded, plus thin
- * diagonal accents. Purely `currentColor` + opacity so it adapts to the theme.
- *
- * `showMark` drops only the extruded mark (it is Grameen Biri's geometry); the
- * ambient glows and accents keep the composition alive for a tenant brand.
+ * Decorative hero artwork: a soft ambient glow plus thin diagonal accents.
+ * Purely `currentColor` + opacity so it adapts to the theme.
  */
-function HeroArt({ showMark = true }: { showMark?: boolean }) {
+function HeroArt() {
   return (
     <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
       <div className="absolute top-1/4 left-1/2 size-[620px] -translate-x-1/3 rounded-full bg-primary/10 blur-3xl" />
@@ -207,30 +189,6 @@ function HeroArt({ showMark = true }: { showMark?: boolean }) {
           strokeWidth="1.5"
           className="text-primary/20"
         />
-
-        {showMark ? (
-          <g transform="translate(120 150) scale(6.2) skewY(-6)">
-            {EXTRUSION_LAYERS.map((depth) => (
-              <g
-                key={depth}
-                transform={`translate(${depth * 0.45} ${depth * 0.7})`}
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                opacity={0.25 + (20 - depth) * 0.03}
-                className="text-primary/30"
-              >
-                <path d={BRAND_HEXAGON_PATH} />
-                <g transform={BRAND_BIDI_TRANSFORM}>
-                  <path d={BRAND_BIDI_PATH} />
-                  <path d={BRAND_BAND_PATH} />
-                </g>
-              </g>
-            ))}
-          </g>
-        ) : null}
       </svg>
     </div>
   );

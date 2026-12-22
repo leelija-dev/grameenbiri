@@ -5,9 +5,9 @@ import type { SVGProps } from "react";
  * (hand-rolled cigarette) laid across it on the diagonal, tied by a band.
  *
  * Inlined as SVG rather than shipped as an image so it stays crisp at any
- * size, adds no asset to the build, and keeps one source of truth for the
- * geometry: the auth hero extrudes the same exported paths, so the art can
- * never drift from the logo.
+ * size, adds no asset to the build, and keeps the geometry in one place (the
+ * `BRAND_*` path constants below are exported for reuse, e.g. by tooling that
+ * must match this art).
  *
  * `width`/`height` are set as *attributes*, not just CSS: a bare `<svg>` with a
  * `viewBox` and no intrinsic size collapses to `width: 100%` in a flex column
