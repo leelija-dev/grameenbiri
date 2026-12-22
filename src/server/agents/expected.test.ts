@@ -2,14 +2,42 @@ import { describe, expect, it } from "vitest";
 
 import { nextAgentCode } from "@/server/agents";
 
-import { expectedBiriFromTotals } from "./expected";
+import { expectedBiriFromTotals, limitingExpected } from "./expected";
 
 /**
- * Pure pieces of the agent list's numbers: the cumulative "expected biri"
- * formula and the sequential `AG-###` handle generator. No database - the
- * DB-shaped bulk fetch lives in expectedBiriForAgents (covered by the
- * service suite).
+ * Pure pieces of the agent list's numbers: the limiting-material estimator,
+ * the cumulative "expected biri" formula and the sequential `AG-###` handle
+ * generator. No database - the DB-shaped bulk fetch is expectedBiriForAgents.
  */
+
+describe("limitingExpected (estimate from materials provided)", () => {
+  it("uses the limiting material", () => {
+    // tobacco 5000g @ 0.28/g -> 17,857 biri; filter 2000g @ 0.05/g -> 40,000
+    // the tobacco runs out first -> estimate = 5000 / 0.28
+    expect(
+      limitingExpected([
+        { provided: 5000, rate: 0.28 },
+        { provided: 2000, rate: 0.05 },
+      ]),
+    ).toBe(17857.143);
+  });
+
+  it("ignores materials with zero provided (not yet tracked)", () => {
+    // only tobacco provided -> its own estimate, not 0
+    expect(
+      limitingExpected([
+        { provided: 5000, rate: 0.28 },
+        { provided: 0, rate: 0.05 },
+      ]),
+    ).toBe(17857.143);
+  });
+
+  it("returns 0 when nothing was provided or no rate is set", () => {
+    expect(limitingExpected([])).toBe(0);
+    expect(limitingExpected([{ provided: 0, rate: 0.28 }])).toBe(0);
+    expect(limitingExpected([{ provided: 5000, rate: 0 }])).toBe(0);
+  });
+});
 
 describe("nextAgentCode", () => {
   it("starts at AG-001 on an empty catalog", () => {

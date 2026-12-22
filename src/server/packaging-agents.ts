@@ -48,18 +48,113 @@ export async function createPackagingAgent(input: {
   return { id: agent.id };
 }
 
-export async function listPackagingAgentsAll() {
-  return prisma.packagingAgent.findMany({
-    where: { deletedAt: null },
-    orderBy: { code: "asc" },
-    select: {
-      id: true,
-      code: true,
-      name: true,
-      phone: true,
-      isActive: true,
-      _count: { select: { assignments: true, receipts: true } },
-    },
+export type PackagingAgentAdminRow = {
+  id: string;
+  code: string;
+  name: string;
+  phone: string | null;
+  isActive: boolean;
+  /** Total assignments ever booked against this agent. */
+  assignmentCount: number;
+  /** Receipts that came back from this agent. */
+  receiptCount: number;
+  /** Assignments still open - the number that matters day to day. */
+  openCount: number;
+};
+
+export type PackagingAgentAdminFilters = {
+  /** Free text over code, name or phone. */
+  q?: string;
+  take?: number;
+  skip?: number;
+};
+
+/**
+ * The management page's list (/packaging-agents): every live row with its
+ * workload - total assignments/receipts plus what is still OPEN - narrowed
+ * by `q` and paged.
+ */
+export async function listPackagingAgentsAdmin(
+  filter: PackagingAgentAdminFilters = {},
+): Promise<{ rows: PackagingAgentAdminRow[]; total: number }> {
+  const where = {
+    deletedAt: null,
+    ...(filter.q
+      ? {
+          OR: [
+            { code: { contains: filter.q } },
+            { name: { contains: filter.q } },
+            { phone: { contains: filter.q } },
+          ],
+        }
+      : {}),
+  };
+
+  const [rows, total, open] = await Promise.all([
+    prisma.packagingAgent.findMany({
+      where,
+      orderBy: { code: "asc" },
+      take: filter.take,
+      skip: filter.skip,
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        phone: true,
+        isActive: true,
+        _count: { select: { assignments: true, receipts: true } },
+      },
+    }),
+    prisma.packagingAgent.count({ where }),
+    // ONE grouped query for the whole page's open workload. Counts only: a
+    // quantity would sum across different items and mean nothing.
+    prisma.biriAssignment.groupBy({
+      by: ["packagingAgentId"],
+      where: { status: "open" },
+      _count: { _all: true },
+    }),
+  ]);
+
+  const openBy = new Map(open.map((o) => [o.packagingAgentId, o._count._all]));
+  return {
+    total,
+    rows: rows.map((r) => ({
+      id: r.id,
+      code: r.code,
+      name: r.name,
+      phone: r.phone,
+      isActive: r.isActive,
+      assignmentCount: r._count.assignments,
+      receiptCount: r._count.receipts,
+      openCount: openBy.get(r.id) ?? 0,
+    })),
+  };
+}
+
+/** Edit the two fields the dialog collects (code is the immutable handle). */
+export async function updatePackagingAgent(input: {
+  id: string;
+  name: string;
+  phone?: string | null;
+  actorId: string;
+}): Promise<void> {
+  const agent = await prisma.packagingAgent.findFirst({
+    where: { id: input.id, deletedAt: null },
+    select: { id: true, code: true, name: true, phone: true },
+  });
+  if (!agent) throw new PackagingAgentError("missing");
+  const name = input.name.trim();
+  if (!name) throw new PackagingAgentError("bad_input");
+
+  const phone = input.phone?.trim() || null;
+  await prisma.packagingAgent.update({ where: { id: input.id }, data: { name, phone } });
+  await recordAudit({
+    accountId: input.actorId,
+    action: "packaging_agent_updated",
+    entity: "packaging_agent",
+    entityId: input.id,
+    before: { name: agent.name, phone: agent.phone },
+    after: { name, phone },
   });
 }
 

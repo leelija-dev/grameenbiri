@@ -85,6 +85,19 @@
   unit 216 · service 727 · coverage **76.28% overall / 93.33% `src/server`** · Playwright
   desktop 19/19 + mobile 20/20 (one observed flake: `08-locale` proxy-cache timing — passes
   in isolation and on re-run)
+- [x] 2026-12-21 - **Entry + menus simplification (2026-12-21 call) shipped**: `/agents/[id]`
+  rebuilt as one-day forms over a filtered, paginated history (week strip / open-week / Sl.
+  card gone - the posted date resolves its week, a corrected date MOVES the row together with
+  its stock postings, deletes reverse what they posted, `?edit=` ids are agent-scoped);
+  Stock -> Agent Biri = 4 URL-synced tabs, Stock -> Packaged = 3, each action tab =
+  form-on-top + filtered history with `returnTo` landing back on its own tab; Packaging =
+  inline create/correct form above a filtered list (the modal is gone, a failed correction
+  stays in edit mode); **new top-level `/packaging-agents` menu** (searchable list with
+  assignment/open/receipt counts, create + per-row edit dialogs with a locked code,
+  activate/deactivate); `MovementFilters.q` plus assignment/batch-receipt/entry date+search
+  filters sit behind every new bar, including a search box on Raw Material's ledger.
+  Gates green: tsc 0 - lint 0 - unit 228 - service 782 - Playwright desktop 22/22 +
+  mobile 23/23 (same known `08-locale` flake as above: failed one run, passed the re-run).
 - [ ] **Client demo build** (P10)
 - [ ] UAT sessions complete
 - [ ] Parallel-run week matches spreadsheet (gram & taka)
@@ -124,6 +137,7 @@
 | 2026-12-19 | **Weeks never freeze** (client): final-save / close / reopen removed end-to-end. জের carry-forward, DUE and settlement are computed LIVE from the previous week's current data by `liveFootersForAgent()` — one chain feeds the agent page, the report and settlement, so they can never disagree. Migration `20261219010000_drop_week_lifecycle` drops `WeeklyClosing` + `RecordMaterial`, the lifecycle columns on `weekly_records`, the legacy carry rows in `record_movements` and the `register.close` permission (catalog now 25 codes) |
 | 2026-12-19 | Settlement computes for OPEN weeks: the `not_closed` / `earlier_open` guards are gone and the shortfall chain folds every earlier week live. `settleAction` still writes the immutable `AgentSettlement` snapshot, but redirects back to the report's own filtered view (`agentId/from/to`) |
 | 2026-12-19 | Raw-material hand-over gained a **date field** (defaults to today): day-to-day entry can be backdated onto the right day row of the report instead of always stamping "now" |
+| 2026-12-21 | **Settlement removed entirely** (client): the Weekly statement block, Settle action and settlement history are off `/agent-report`, the `agent_statement` report is off `/reports` (registry now 9), `settleAction` + `settlement.ts` and their suites are deleted, `AgentSettlement` is dropped by migration `20261221120000_drop_agent_settlement` (historical `agent_settled` audit rows deliberately stay — AuditLog is trigger-blocked from DELETE), and `agent.settlement_write` leaves the RBAC catalog (now 23 codes; seed reports admin 23 / agent_handler 12). `limitingExpected` moved into `expected.ts`, which the `/agents` "Expected biri" column still needs |
 
 ## Blockers / open questions
 

@@ -1,9 +1,9 @@
-import { Badge, MobileCard, Pagination } from "@/components";
-import { Num } from "@/components/num";
+import type { ReactNode } from "react";
 import { getTranslations } from "next-intl/server";
 
-import { prisma } from "@/lib/db";
+import { BalanceCard } from "@/components/stock/balance-card";
 import { auth } from "@/lib/auth";
+import { prisma } from "@/lib/db";
 import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
 import { countMovements, listBalances, listMovements } from "@/server/stock/movements";
@@ -13,25 +13,37 @@ import {
   listPackagingAgents,
 } from "@/server/stock/assignments";
 
-import { AssignBiriForm } from "./assign-form";
-import { PackagingAgentDialog } from "./packaging-agent-dialog";
-import { ReceiveBiriForm } from "./receive-form";
+import { parseBiriTab, type BiriTab } from "./tab-config";
+import { BiriTabs } from "./tabs";
+import { AssignPanel } from "./assign-panel";
+import { LedgerPanel } from "./ledger-panel";
+import { PackagingAgentDialog } from "../../packaging-agents/packaging-agent-dialog";
 
 export const metadata = { robots: { index: false, follow: false } };
 
 /**
- * Stock → Agent Biri (stock split 2026-12-17): the middle stage of the
- * pipeline. Receive finished biri back from a field agent (IN), then hand
- * it to a packaging agent (OUT) - each step posts its own movement and the
- * assignment list shows who currently holds what.
+ * Stock → Agent Biri (stock split 2026-12-17, tabs 2026-12-21): the middle
+ * stage of the pipeline, split into URL-synced tabs like Raw Material - the
+ * server renders exactly ONE panel and fetches only what it needs:
+ *
+ *   balance (default)  finished-biri balances
+ *   assign             one hand-over form + who-holds-what, filtered
+ *   ledger             every movement of this menu behind the filter bar
+ *
+ * There is deliberately NO receive tab (client request 2026-12-21): biri
+ * flows through this menu without a home warehouse, and the agent
+ * statement's daily entries post the `biri_received` inflows themselves
+ * (registers/records.ts), which is what keeps these balances current.
+ *
+ * Each action tab follows the raw/agent-page shape: form on top, filtered,
+ * paginated history below. The Packaging-agent quick-create dialog stays in
+ * the header (also reachable from Packaged Product and its own menu).
  */
 const BIRI_KINDS = ["finished"] as const;
 const LEDGER_KINDS = ["biri_received", "to_packaging"] as const;
 
-const KIND_LABEL: Record<string, string> = {
-  biri_received: "kindBiriReceived",
-  to_packaging: "kindToPackaging",
-};
+const KIND_FILTERS = ["biri_received", "to_packaging"] as const;
+const STATUS_FILTERS = ["open", "completed"] as const;
 
 const ERRORS: Record<string, string> = {
   insufficient: "errInsufficient",
@@ -39,25 +51,83 @@ const ERRORS: Record<string, string> = {
   no_path: "errNoPath",
   bad_qty: "errBadQty",
   inactive: "errInactive",
-  date: "errDate",
   not_found: "errNotFound",
   not_open: "errNotOpen",
   dup: "errDup",
   bad_input: "errBadInput",
 };
 
+type Sp = {
+  msg?: string;
+  err?: string;
+  tab?: string;
+  page?: string;
+  apage?: string;
+  fitem?: string;
+  fwh?: string;
+  fkind?: string;
+  fagent?: string;
+  fstatus?: string;
+  ffrom?: string;
+  fto?: string;
+  q?: string;
+};
+
+/** Single value out of a search param (Next may hand back an array). */
+function str(v: string | string[] | undefined): string {
+  return Array.isArray(v) ? (v[0] ?? "") : (v ?? "");
+}
+
+/** `YYYY-MM-DD` → Date; `end` pushes it to the end of that day. */
+function parseDay(v: string, end: boolean): Date | undefined {
+  if (!v) return undefined;
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return undefined;
+  if (end) d.setHours(23, 59, 59, 999);
+  return d;
+}
+
+/**
+ * This tab's URL carrying its current filters - where Clear drops to (no
+ * filters) and where a save lands (`returnTo`, filters kept, pager left off
+ * so the fresh row shows at the top of page 1).
+ */
+function viewHref(tab: BiriTab, filters: Record<string, string | undefined>): string {
+  const p = new URLSearchParams({ tab });
+  for (const [k, v] of Object.entries(filters)) if (v) p.set(k, v);
+  return `/stock/agent-biri?${p.toString()}`;
+}
+
+const ITEM_SELECT = {
+  id: true,
+  code: true,
+  nameEn: true,
+  uomId: true,
+  kind: true,
+} as const;
+const ITEM_ORDER = {
+  orderBy: { code: "asc" as const },
+  where: { deletedAt: null, isActive: true },
+  select: ITEM_SELECT,
+} as const;
+const WH_SELECT = {
+  orderBy: { code: "asc" as const },
+  where: { isActive: true },
+  select: { id: true, code: true },
+} as const;
+
 export default async function AgentBiriPage({
   searchParams,
 }: {
-  searchParams: Promise<{ msg?: string; err?: string; page?: string; apage?: string }>;
+  searchParams: Promise<Sp>;
 }) {
   await requirePagePermission("stock.read");
 
   const t = await getTranslations("Stock");
   const sp = await searchParams;
+  const tab = parseBiriTab(str(sp.tab));
   const { msg, err } = sp;
-  const page = pageNum(sp);
-  const apage = pageNum(sp, "apage");
+
   const session = await auth();
   const userId = session?.user?.id ?? "";
   const [canAssign, canManageAgents] = await Promise.all([
@@ -65,50 +135,122 @@ export default async function AgentBiriPage({
     hasPermission(userId, "agent.manage"),
   ]);
 
-  const [items, warehouses, agents, movements, movementTotal, assignments, assignmentTotal] =
-    await Promise.all([
-      prisma.stockItem.findMany({
-        where: { deletedAt: null, isActive: true },
-        orderBy: { code: "asc" },
-        select: { id: true, code: true, nameEn: true, uomId: true, kind: true },
-      }),
-      prisma.warehouse.findMany({
-        where: { isActive: true },
-        orderBy: { code: "asc" },
-        select: { id: true, code: true },
-      }),
+  // Filters drop away with Clear; the tab itself always rides along.
+  const clearHref = viewHref(tab, {});
+
+  let panel: ReactNode = null;
+
+  if (tab === "balance") {
+    const allRows = await listBalances();
+    const rows = allRows.filter((r) => (BIRI_KINDS as readonly string[]).includes(r.kind));
+    panel = (
+      <BalanceCard title={t("agentBiriBalances")} rows={rows} empty={t("noBalances")} />
+    );
+  } else if (tab === "assign") {
+    const apage = pageNum(sp, "apage");
+    const fagent = str(sp.fagent);
+    const fstatusRaw = str(sp.fstatus);
+    const fstatus = (STATUS_FILTERS as readonly string[]).includes(fstatusRaw)
+      ? (fstatusRaw as "open" | "completed")
+      : "";
+    const ffrom = str(sp.ffrom);
+    const fto = str(sp.fto);
+    const q = str(sp.q).trim();
+    const where = {
+      ...(fagent ? { packagingAgentId: fagent } : {}),
+      ...(fstatus ? { status: fstatus } : {}),
+      ...(parseDay(ffrom, false) ? { from: parseDay(ffrom, false) } : {}),
+      ...(parseDay(fto, true) ? { to: parseDay(fto, true) } : {}),
+      ...(q ? { q } : {}),
+    };
+    const [items, warehouses, agents, assignments, total, received] = await Promise.all([
+      prisma.stockItem.findMany(ITEM_ORDER),
+      prisma.warehouse.findMany(WH_SELECT),
       listPackagingAgents(),
-      listMovements({ kinds: [...LEDGER_KINDS], take: PAGE_SIZE, skip: skipFor(page) }),
-      countMovements({ kinds: [...LEDGER_KINDS] }),
-      listAssignments(PAGE_SIZE, skipFor(apage)),
-      countAssignments(),
+      listAssignments(PAGE_SIZE, skipFor(apage), where),
+      countAssignments(where),
+      // Recent inflows the assign form can book against (id + human label).
+      listMovements({ kind: "biri_received", take: 20 }),
     ]);
+    const biriItems = items.filter((i) => (BIRI_KINDS as readonly string[]).includes(i.kind));
+    const formItems = biriItems.length > 0 ? biriItems : items;
+    const receivedOpts = received.map((m) => ({
+      movementId: m.id,
+      label: `${m.occurredAt.toISOString().slice(0, 10)} · ${m.stockItem.code} · ${Number(m.quantity)}`,
+    }));
 
-  // The forms offer the biri items this menu handles; a fresh install with
-  // no `finished` item yet still gets a usable form (fall back to all items).
-  const biriItems = items.filter((i) => (BIRI_KINDS as readonly string[]).includes(i.kind));
-  const formItems = biriItems.length > 0 ? biriItems : items;
+    panel = (
+      <AssignPanel
+        canWrite={canAssign}
+        items={formItems}
+        warehouses={warehouses}
+        agents={agents}
+        received={receivedOpts}
+        assignments={assignments}
+        total={total}
+        page={apage}
+        params={sp}
+        filters={{ fagent, fstatus: fstatusRaw, ffrom, fto, q }}
+        clearHref={clearHref}
+        returnTo={viewHref("assign", {
+          fagent: fagent || undefined,
+          fstatus: fstatusRaw || undefined,
+          ffrom: ffrom || undefined,
+          fto: fto || undefined,
+          q: q || undefined,
+        })}
+      />
+    );
+  } else {
+    // Ledger tab: this menu's kinds, narrowed by the filter bar.
+    const page = pageNum(sp);
+    const fitem = str(sp.fitem);
+    const fwh = str(sp.fwh);
+    const fkindRaw = str(sp.fkind);
+    const fkind = (KIND_FILTERS as readonly string[]).includes(fkindRaw)
+      ? (fkindRaw as (typeof KIND_FILTERS)[number])
+      : "";
+    const ffrom = str(sp.ffrom);
+    const fto = str(sp.fto);
+    const q = str(sp.q).trim();
+    const where = {
+      ...(fkind ? { kind: fkind } : { kinds: [...LEDGER_KINDS] }),
+      ...(fitem ? { stockItemId: fitem } : {}),
+      ...(fwh ? { warehouseId: fwh } : {}),
+      ...(parseDay(ffrom, false) ? { from: parseDay(ffrom, false) } : {}),
+      ...(parseDay(fto, true) ? { to: parseDay(fto, true) } : {}),
+      ...(q ? { q } : {}),
+    };
+    const [items, warehouses, movements, total] = await Promise.all([
+      prisma.stockItem.findMany(ITEM_ORDER),
+      prisma.warehouse.findMany(WH_SELECT),
+      listMovements({ ...where, take: PAGE_SIZE, skip: skipFor(page) }),
+      countMovements(where),
+    ]);
+    const biriItems = items.filter((i) => (BIRI_KINDS as readonly string[]).includes(i.kind));
+    const formItems = biriItems.length > 0 ? biriItems : items;
 
-  // Recent inflows the assign form can book against (id + human label).
-  const received = await listMovements({ kind: "biri_received", take: 20 });
-  const receivedOpts = received.map((m) => ({
-    movementId: m.id,
-    label: `${m.occurredAt.toISOString().slice(0, 10)} · ${m.stockItem.code} · ${Number(m.quantity)}`,
-  }));
-
-  // Balances of the biri items, for the menu's own stock view.
-  const allRows = await listBalances();
-  const balanceRows = allRows.filter((r) => (BIRI_KINDS as readonly string[]).includes(r.kind));
+    panel = (
+      <LedgerPanel
+        items={formItems}
+        warehouses={warehouses}
+        movements={movements}
+        total={total}
+        page={page}
+        params={sp}
+        filters={{ fitem, fwh, fkind: fkindRaw, ffrom, fto, q }}
+        clearHref={clearHref}
+      />
+    );
+  }
 
   const errText = err ? t((ERRORS[err] ?? "errEmpty") as "errEmpty") : null;
   const msgText =
-    msg === "received"
-      ? t("biriReceived")
-      : msg === "assigned"
-        ? t("biriAssigned")
-        : msg === "agentCreated"
-          ? t("packagingAgentCreated")
-          : null;
+    msg === "assigned"
+      ? t("biriAssigned")
+      : msg === "agentCreated"
+        ? t("packagingAgentCreated")
+        : null;
 
   return (
     <div className="flex flex-1 flex-col gap-6 p-6 lg:p-8">
@@ -129,267 +271,16 @@ export default async function AgentBiriPage({
         </div>
       ) : null}
 
-      {/* --- balances of biri items --------------------------------------- */}
-      <section className="rounded-2xl border border-border bg-card">
-        <div className="border-b border-border px-5 py-4">
-          <h2 className="font-semibold">{t("agentBiriBalances")}</h2>
-        </div>
-        {balanceRows.length === 0 ? (
-          <p className="px-5 py-6 text-sm text-muted-foreground">{t("noBalances")}</p>
-        ) : (
-          <ul className="divide-y divide-border/50">
-            {balanceRows.map((r) => (
-              <li
-                key={`${r.stockItemId}>${r.warehouseId}`}
-                className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm"
-              >
-                <span>
-                  <span className="font-mono text-xs text-muted-foreground">{r.itemCode}</span>{" "}
-                  <span className="font-medium">{r.itemNameEn}</span>{" "}
-                  <span className="text-xs text-muted-foreground">· {r.warehouseCode}</span>
-                </span>
-                <span className="font-mono">
-                  <Num value={r.quantity} />{" "}
-                  <span className="text-xs text-muted-foreground">{r.uomCode}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      <BiriTabs
+        tab={tab}
+        labels={{
+          balance: t("tabBalance"),
+          assign: t("tabAssign"),
+          ledger: t("tabLedger"),
+        }}
+      />
 
-      {/* --- receive + assign --------------------------------------------- */}
-      {canAssign && formItems.length > 0 && warehouses.length > 0 ? (
-        <>
-          <section className="flex flex-col gap-4">
-            <div>
-              <h2 className="text-lg font-semibold">{t("receiveSection")}</h2>
-              <p className="text-sm text-muted-foreground">{t("receiveSectionHint")}</p>
-            </div>
-            <ReceiveBiriForm items={formItems} warehouses={warehouses} />
-          </section>
-
-          {agents.length > 0 ? (
-            <section className="flex flex-col gap-4">
-              <div>
-                <h2 className="text-lg font-semibold">{t("assignSection")}</h2>
-                <p className="text-sm text-muted-foreground">{t("assignSectionHint")}</p>
-              </div>
-              <AssignBiriForm
-                items={formItems}
-                warehouses={warehouses}
-                agents={agents}
-                received={receivedOpts}
-              />
-            </section>
-          ) : (
-            <p className="rounded-2xl border border-border bg-card px-4 py-6 text-sm text-muted-foreground">
-              {t("noPackagingAgents")}
-            </p>
-          )}
-        </>
-      ) : null}
-
-      {/* --- assignments: who holds what ---------------------------------- */}
-      <section className="flex flex-col gap-4">
-        <h2 className="text-lg font-semibold">{t("assignmentListTitle")}</h2>
-        {assignments.length === 0 ? (
-          <p className="rounded-2xl border border-border bg-card px-4 py-6 text-sm text-muted-foreground">
-            {t("noAssignments")}
-          </p>
-        ) : (
-          <>
-            <div className="hidden overflow-x-auto rounded-2xl border border-border bg-card md:block">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
-                    <th className="px-4 py-3">{t("colWhen")}</th>
-                    <th className="px-4 py-3">{t("fieldPackagingAgent")}</th>
-                    <th className="px-4 py-3">{t("colItem")}</th>
-                    <th className="px-4 py-3 text-right">{t("colQty")}</th>
-                    <th className="px-4 py-3">{t("colStatus")}</th>
-                    <th className="px-4 py-3">{t("colBy")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {assignments.map((a) => (
-                    <tr key={a.id} className="border-b border-border/50 last:border-0">
-                      <td className="whitespace-nowrap px-4 py-2.5 text-xs text-muted-foreground">
-                        {a.assignedAt.toISOString().slice(0, 10)}
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <span className="font-mono text-xs text-muted-foreground">
-                          {a.packagingAgent.code}
-                        </span>{" "}
-                        {a.packagingAgent.name}
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <span className="font-mono text-xs text-muted-foreground">
-                          {a.stockItem.code}
-                        </span>{" "}
-                        {a.stockItem.nameEn}
-                        <span className="ml-2 text-xs text-muted-foreground">
-                          {a.warehouse.code}
-                        </span>
-                      </td>
-                      <td className="px-4 py-2.5 text-right font-mono">
-                        <Num value={Number(a.quantity)} />{" "}
-                        <span className="text-xs text-muted-foreground">{a.stockItem.uom.code}</span>
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <Badge variant={a.status === "completed" ? "outline" : "secondary"}>
-                          {a.status === "completed" ? t("statusCompleted") : t("statusOpen")}
-                        </Badge>
-                      </td>
-                      <td className="px-4 py-2.5 text-muted-foreground">
-                        {a.enteredBy?.name ?? "—"}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <ul className="flex flex-col gap-3 md:hidden">
-              {assignments.map((a) => (
-                <MobileCard
-                  key={a.id}
-                  title={a.packagingAgent.name}
-                  meta={<span className="font-mono">{a.packagingAgent.code}</span>}
-                  badge={
-                    <Badge variant={a.status === "completed" ? "outline" : "secondary"}>
-                      {a.status === "completed" ? t("statusCompleted") : t("statusOpen")}
-                    </Badge>
-                  }
-                  fields={[
-                    {
-                      label: t("colItem"),
-                      value: (
-                        <span className="text-xs font-normal">
-                          {a.stockItem.code} · {a.stockItem.nameEn}
-                        </span>
-                      ),
-                    },
-                    {
-                      label: t("colQty"),
-                      value: (
-                        <>
-                          <Num value={Number(a.quantity)} />{" "}
-                          <span className="text-xs font-normal text-muted-foreground">
-                            {a.stockItem.uom.code}
-                          </span>
-                        </>
-                      ),
-                    },
-                    {
-                      label: t("colWhen"),
-                      value: (
-                        <span className="text-xs font-normal text-muted-foreground">
-                          {a.assignedAt.toISOString().slice(0, 10)}
-                        </span>
-                      ),
-                    },
-                  ]}
-                />
-              ))}
-            </ul>
-            <Pagination page={apage} total={assignmentTotal} pageSize={PAGE_SIZE} params={sp} param="apage" />
-          </>
-        )}
-      </section>
-
-      {/* --- ledger ------------------------------------------------------- */}
-      <section className="flex flex-col gap-4">
-        <h2 className="text-lg font-semibold">{t("ledgerTitle")}</h2>
-        <div className="hidden overflow-x-auto rounded-2xl border border-border bg-card md:block">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-border text-left text-xs uppercase tracking-wide text-muted-foreground">
-                <th className="px-4 py-3">{t("colWhen")}</th>
-                <th className="px-4 py-3">{t("colType")}</th>
-                <th className="px-4 py-3">{t("colItem")}</th>
-                <th className="px-4 py-3">{t("colWarehouse")}</th>
-                <th className="px-4 py-3 text-right">{t("colQty")}</th>
-                <th className="px-4 py-3">{t("colNote")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {movements.map((m) => (
-                <tr key={m.id} className="border-b border-border/50 last:border-0">
-                  <td className="whitespace-nowrap px-4 py-2.5 text-xs text-muted-foreground">
-                    {m.occurredAt.toLocaleDateString()}
-                  </td>
-                  <td className="px-4 py-2.5">
-                    <Badge variant={m.kind === "to_packaging" ? "destructive" : "secondary"}>
-                      {t((KIND_LABEL[m.kind] ?? "kindBiriReceived") as "kindBiriReceived")}
-                    </Badge>
-                  </td>
-                  <td className="px-4 py-2.5">
-                    <span className="font-mono text-xs text-muted-foreground">{m.stockItem.code}</span>{" "}
-                    {m.stockItem.nameEn}
-                  </td>
-                  <td className="px-4 py-2.5 font-mono text-xs">{m.warehouse.code}</td>
-                  <td className="px-4 py-2.5 text-right font-mono">
-                    <Num value={Number(m.quantity)} />{" "}
-                    <span className="text-xs text-muted-foreground">{m.stockItem.uom.code}</span>
-                  </td>
-                  <td className="max-w-40 truncate px-4 py-2.5 text-xs text-muted-foreground">
-                    {m.note ?? "—"}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        {movements.length === 0 ? (
-          <p className="rounded-2xl border border-border bg-card px-4 py-6 text-sm text-muted-foreground">
-            {t("noMovements")}
-          </p>
-        ) : (
-          <ul className="flex flex-col gap-3 md:hidden">
-            {movements.map((m) => (
-              <MobileCard
-                key={m.id}
-                title={m.stockItem.nameEn}
-                meta={<span className="font-mono">{m.stockItem.code}</span>}
-                badge={
-                  <Badge variant={m.kind === "to_packaging" ? "destructive" : "secondary"}>
-                    {t((KIND_LABEL[m.kind] ?? "kindBiriReceived") as "kindBiriReceived")}
-                  </Badge>
-                }
-                fields={[
-                  {
-                    label: t("colWhen"),
-                    value: (
-                      <span className="text-xs font-normal text-muted-foreground">
-                        {m.occurredAt.toLocaleDateString()}
-                      </span>
-                    ),
-                  },
-                  {
-                    label: t("colWarehouse"),
-                    value: <span className="font-mono">{m.warehouse.code}</span>,
-                  },
-                  {
-                    label: t("colQty"),
-                    value: (
-                      <>
-                        <Num value={Number(m.quantity)} />{" "}
-                        <span className="text-xs font-normal text-muted-foreground">
-                          {m.stockItem.uom.code}
-                        </span>
-                      </>
-                    ),
-                  },
-                  { label: t("colNote"), value: m.note ?? "—", full: true },
-                ]}
-              />
-            ))}
-          </ul>
-        )}
-
-        <Pagination page={page} total={movementTotal} pageSize={PAGE_SIZE} params={sp} />
-      </section>
+      {panel}
     </div>
   );
 }

@@ -8,7 +8,10 @@ test("signs in with email and lands on the dashboard", async ({ page }) => {
   await login(page, ADMIN.email, ADMIN.password);
   await expect(page).toHaveURL(/\/dashboard/);
   await expect(page.getByRole("navigation").first()).toBeVisible();
-  await expect(page.getByRole("link", { name: "এজেন্ট", exact: true })).toBeVisible();
+  // The Agents module is a GROUP now (2026-12-21), so no top-level "এজেন্ট"
+  // link exists on desktop (disclosure) or phones (behind "More") - assert a
+  // flat destination instead: Payments is a tab on every viewport.
+  await expect(page.getByRole("link", { name: "পেমেন্ট", exact: true })).toBeVisible();
 });
 
 test("signs in with the phone number", async ({ page }) => {

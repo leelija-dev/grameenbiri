@@ -28,7 +28,7 @@ beforeEach(async () => {
 
 // Teardown matters here: without it the LAST test's item survives into later
 // suites, and footerMaterials' "every active raw with a rate" fallback picks
-// it up - which turned a 1-material assertion in the settlement suite into 2.
+// it up - which turned a 1-material assertion in the agent-sheet suite into 2.
 afterAll(async () => {
   await prisma.stockItem.deleteMany({ where: { code: { startsWith: PREFIX } } });
   await prisma.recipe.deleteMany({ where: { code: { startsWith: PREFIX } } });

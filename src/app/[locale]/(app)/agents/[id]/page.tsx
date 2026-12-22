@@ -460,34 +460,34 @@ export default async function AgentDetailPage({
             </>
           ) : tab === "materials" ? (
             <>
+                {canEntry ? (
+                  <section className="rounded-2xl border border-border bg-card px-5 py-4">
+                    <AddMovementForm
+                      agentId={id}
+                      returnTo={returnTo}
+                      edit={editMovement}
+                      items={items}
+                      warehouses={warehouses}
+                      labels={{
+                        item: tr("materialStock"),
+                        qty: tr("colQty"),
+                        warehouse: tr("fieldWarehouse2"),
+                        note: tr("fieldNote"),
+                        date: tr("colDate"),
+                        add: tr("addMovement"),
+                        save: tr("save"),
+                        delete: tr("delete"),
+                        cancel: tr("cancel"),
+                      }}
+                    />
+                  </section>
+                ) : null}
               <HistoryFilters
                 tab={tab}
                 values={{ from: fromIso, to: toIso, q, kind }}
                 clearHref={clearHref}
                 labels={filterLabels}
               />
-              {canEntry ? (
-                <section className="rounded-2xl border border-border bg-card px-5 py-4">
-                  <AddMovementForm
-                    agentId={id}
-                    returnTo={returnTo}
-                    edit={editMovement}
-                    items={items}
-                    warehouses={warehouses}
-                    labels={{
-                      item: tr("materialStock"),
-                      qty: tr("colQty"),
-                      warehouse: tr("fieldWarehouse2"),
-                      note: tr("fieldNote"),
-                      date: tr("colDate"),
-                      add: tr("addMovement"),
-                      save: tr("save"),
-                      delete: tr("delete"),
-                      cancel: tr("cancel"),
-                    }}
-                  />
-                </section>
-              ) : null}
               <MovementsHistory
                 rows={movements?.rows ?? []}
                 total={movements?.total ?? 0}
@@ -520,6 +520,31 @@ export default async function AgentDetailPage({
             </>
           ) : (
             <>
+                {canEntry ? (
+                  <section className="rounded-2xl border border-border bg-card px-5 py-4">
+                    <AddPaymentForm
+                      agentId={id}
+                      returnTo={returnTo}
+                      edit={editPayment}
+                      labels={{
+                        kind: tr("fieldKind"),
+                        amount: tr("fieldAmount"),
+                        when: tr("fieldWhen"),
+                        note: tr("fieldNote"),
+                        add: tr("addPayment"),
+                        save: tr("save"),
+                        delete: tr("delete"),
+                        cancel: tr("cancel"),
+                        kinds: {
+                          pre_adv: tr("kindPreAdv"),
+                          advance: tr("kindAdvance"),
+                          payment: tr("kindPayment"),
+                          a_c_pay: tr("kindAcPay"),
+                        },
+                      }}
+                    />
+                  </section>
+                ) : null}
               <HistoryFilters
                 tab={tab}
                 values={{ from: fromIso, to: toIso, q, kind }}
@@ -532,31 +557,6 @@ export default async function AgentDetailPage({
                 clearHref={clearHref}
                 labels={filterLabels}
               />
-              {canEntry ? (
-                <section className="rounded-2xl border border-border bg-card px-5 py-4">
-                  <AddPaymentForm
-                    agentId={id}
-                    returnTo={returnTo}
-                    edit={editPayment}
-                    labels={{
-                      kind: tr("fieldKind"),
-                      amount: tr("fieldAmount"),
-                      when: tr("fieldWhen"),
-                      note: tr("fieldNote"),
-                      add: tr("addPayment"),
-                      save: tr("save"),
-                      delete: tr("delete"),
-                      cancel: tr("cancel"),
-                      kinds: {
-                        pre_adv: tr("kindPreAdv"),
-                        advance: tr("kindAdvance"),
-                        payment: tr("kindPayment"),
-                        a_c_pay: tr("kindAcPay"),
-                      },
-                    }}
-                  />
-                </section>
-              ) : null}
               <PaymentsHistory
                 rows={payments?.rows ?? []}
                 total={payments?.total ?? 0}

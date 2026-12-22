@@ -4,8 +4,8 @@ import { defineConfig, devices } from "@playwright/test";
  * Playwright runs ONE server against the isolated E2E stack
  * (scripts/e2e-stack.ps1 -> :3004 / grameenbiri_e2e / .next-e2e).
  *
- * The journeys write irreversible data (batches, settlements, stock
- * movements - append-only), so everything runs SERIALLY against a PRISTINE
+ * The journeys write irreversible data (batches, stock movements -
+ * append-only), so everything runs SERIALLY against a PRISTINE
  * database: workers = 1, fullyParallel = false, and the webServer command
  * drops + re-seeds the database before starting.
  *

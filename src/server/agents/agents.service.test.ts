@@ -7,8 +7,8 @@ import { FIX, seedFixtures } from "../../../test/service-fixtures";
 
 /**
  * Service tests for the agent directory (PLAN §5.4) - the external parties
- * registers and settlements hang off. Soft delete only: an agent referenced by
- * historical records must never disappear from the audit trail.
+ * registers hang off. Soft delete only: an agent referenced by historical
+ * records must never disappear from the audit trail.
  */
 
 const PREFIX = "SVC-AG-NEW-";

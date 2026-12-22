@@ -13,11 +13,24 @@ import {
   PackagingError,
 } from "@/server/packaging";
 
-const BACK = "/packaging";
+/** Where a save lands when the form posts no usable `returnTo`: the register
+ *  now lives on the Packaging agents menu's `?tab=entries` panel. */
+const BACK = "/packaging-agents?tab=entries";
 
-function back(locale: string, params: Record<string, string>): string {
+/** Where a save lands: whatever the form posts as `returnTo` (the page's
+ *  current filters + pager, never `edit`), falling back to `BACK`.
+ *  Same-origin absolute paths only - never scheme-relative or backslash. */
+function backTo(formData: FormData, locale: string): string {
+  const raw = String(formData.get("returnTo") ?? "");
+  const path = raw.startsWith("/") && !raw.startsWith("//") && !raw.includes("\\") ? raw : BACK;
+  return localizeHref(path, locale);
+}
+
+/** Append `?`/`&` params to an already-localised (possibly filtered) path. */
+function withParams(base: string, params: Record<string, string>): string {
   const qs = new URLSearchParams(params).toString();
-  return `${localizeHref(BACK, locale)}${qs ? `?${qs}` : ""}`;
+  if (!qs) return base;
+  return `${base}${base.includes("?") ? "&" : "?"}${qs}`;
 }
 
 /** Accepts Latin OR Bengali digits (type=decimal inputs send raw strings). */
@@ -26,15 +39,18 @@ function num(v: FormDataEntryValue | null): number {
 }
 
 /**
- * Failure -> `?err=` code. Every code here has a message on the packaging
- * page; an unmapped code would render nothing (silent failure), so anything
- * unknown is rethrown rather than guessed at.
+ * Failure -> `?err=` code. Every code here has a message on the Packaging
+ * agents page (this register renders as its `?tab=entries` panel); an
+ * unmapped code would render nothing (silent failure), so anything unknown
+ * is rethrown rather than guessed at.
  */
 function mapCreateError(e: unknown): string {
   if (e instanceof PackagingError) {
     switch (e.code) {
       case "bad_date":
         return "date";
+      case "missing":
+        return "not_found";
       default:
         return "qty";
     }
@@ -47,6 +63,7 @@ export async function createPackagingAction(formData: FormData): Promise<void> {
   if (!session?.user?.id) redirect("/login");
   await requirePermission(session.user.id, "packaging.entry");
   const locale = await getLocale();
+  const base = backTo(formData, locale);
 
   try {
     await createPackagingEntry({
@@ -66,9 +83,9 @@ export async function createPackagingAction(formData: FormData): Promise<void> {
       actorId: session.user.id,
     });
   } catch (e) {
-    redirect(back(locale, { err: mapCreateError(e) }));
+    redirect(withParams(base, { err: mapCreateError(e) }));
   }
-  redirect(back(locale, { msg: "created" }));
+  redirect(withParams(base, { msg: "created" }));
 }
 
 export async function correctPackagingAction(formData: FormData): Promise<void> {
@@ -77,9 +94,13 @@ export async function correctPackagingAction(formData: FormData): Promise<void> 
   // Corrections are admin-only (PLAN M10): data.correct is seeded admin-only.
   await requirePermission(session.user.id, "data.correct");
   const locale = await getLocale();
+  const base = backTo(formData, locale);
 
   const id = String(formData.get("id") ?? "");
-  if (!id) redirect(back(locale, { err: "qty" }));
+  // A failed correction stays IN edit mode (the id rides on the error
+  // redirect); a successful one lands on `returnTo`, which never carries it.
+  const editParam: Record<string, string> = id ? { edit: id } : {};
+  if (!id) redirect(withParams(base, { err: "qty" }));
 
   try {
     await correctPackagingEntry(
@@ -100,9 +121,14 @@ export async function correctPackagingAction(formData: FormData): Promise<void> 
     );
   } catch (e) {
     if (e instanceof PackagingError) {
-      redirect(back(locale, { err: e.code === "bad_date" ? "date" : "qty" }));
+      redirect(
+        withParams(base, {
+          err: e.code === "bad_date" ? "date" : e.code === "missing" ? "not_found" : "qty",
+          ...editParam,
+        }),
+      );
     }
     throw e;
   }
-  redirect(back(locale, { msg: "corrected" }));
+  redirect(withParams(base, { msg: "corrected" }));
 }

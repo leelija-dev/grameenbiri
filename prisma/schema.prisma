@@ -419,7 +419,7 @@ model ProductionBatchItem {
 //
 // Client decision (2026-12-19): weeks NEVER freeze. There is no final-save,
 // no close, no reopen - staff can correct any day of any week at any time,
-// and every derived number (জের carry-forward, DUE, settlement) is computed
+// and every derived number (জের carry-forward, DUE) is computed
 // LIVE from the previous week's current data at read time (see
 // `liveFootersForAgent` in src/server/registers/records.ts).
 // ---------------------------------------------------------------------------
@@ -528,7 +528,6 @@ model Agent {
 
   materials     AgentMaterial[]
   weeklyRecords WeeklyRecord[]
-  settlements   AgentSettlement[]
 }
 
 model AgentMaterial {
@@ -540,32 +539,6 @@ model AgentMaterial {
   createdAt   DateTime   @default(now())
 
   @@id([agentId, stockItemId])
-}
-
-model AgentSettlement {
-  id           String    @id @default(cuid())
-  agentId      String
-  agent        Agent     @relation(fields: [agentId], references: [id])
-  periodStart  DateTime  @db.Date
-  periodEnd    DateTime  @db.Date
-  sentQty      Decimal   @db.Decimal(18, 3) // Σ material provided (grams, all materials)
-  returnedQty  Decimal   @db.Decimal(18, 3) // Σ standard biri produced (net)
-  lossQty      Decimal   @db.Decimal(18, 3) // shortfall biri this week (after carry-in)
-  rate         Decimal   @db.Decimal(18, 4) // snapshot of agent.pay_per_biri
-  amount       Decimal   @db.Decimal(18, 2) // হপ্তা = actual × rate
-  dues         Decimal   @db.Decimal(18, 2) // register DUE for the week (cumulative)
-  // Weekly target reconciliation (client rules, 2026-12-04):
-  expectedBiri      Decimal @db.Decimal(18, 3) // limiting(provided / consumptionPerPic)
-  actualBiri        Decimal @db.Decimal(18, 3) // = returnedQty (standard only)
-  scrapBiri         Decimal @db.Decimal(18, 3) // non-standard, pay 0
-  carryInShortfall  Decimal @db.Decimal(18, 3) // uncovered biri owed from earlier weeks
-  carryOutShortfall Decimal @db.Decimal(18, 3) // owed into next week
-  excessBiri        Decimal @db.Decimal(18, 3) // over target -> admin owes material
-  snapshot      Json?     // per-material provided/rate/expected detail
-  settledAt     DateTime  @default(now())
-  note          String?   @db.VarChar(511)
-
-  @@index([agentId, periodStart])
 }
 
 // ---------------------------------------------------------------------------

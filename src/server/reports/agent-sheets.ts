@@ -2,7 +2,8 @@ import { prisma } from "@/lib/db";
 import type { FooterResult } from "@/server/registers/formulas";
 import { liveFootersForAgent } from "@/server/registers/records";
 
-import type { Cell, ReportSheet } from "./index";
+import type { Cell, ReportRow, ReportSheet, RowStyle } from "./sheet";
+import { PALETTE } from "./sheet";
 
 /**
  * Agent sheet report (PLAN M9 add-on): ONE block per weekly record of ONE
@@ -19,9 +20,9 @@ import type { Cell, ReportSheet } from "./index";
  *     carry, from the footer chain) plus anything dated outside the visible
  *     days, so it reflects what was carried into the filtered range
  *   - the footer (ইজলা / ছাঁটি% / খরচ / জের / DUE) is the week's LIVE footer
- *     from `liveFootersForAgent` - the exact numbers the entry page and
- *     settlement read - so over clipped weeks the `partial` badge explains
- *     any difference against the visible days
+ *     from `liveFootersForAgent` - the exact numbers the entry page reads -
+ *     so over clipped weeks the `partial` badge explains any difference
+ *     against the visible days
  */
 
 export class AgentReportError extends Error {
@@ -373,6 +374,9 @@ function join(...parts: (string | null | undefined)[]): string {
 
 const nz = (v: number | null): number | "" => (v === null || v === 0 ? "" : v);
 
+/** Latin-grouped, matching formatNum("en") on the page: 18320 -> 18,320. */
+const fmt = (n: number): string => n.toLocaleString("en-US", { maximumFractionDigits: 10 });
+
 export function agentSheetsToSheet(report: AgentReport): ReportSheet {
   const materialIds = new Set(report.materials.map((m) => m.stockItemId));
   const columns = [
@@ -386,39 +390,71 @@ export function agentSheetsToSheet(report: AgentReport): ReportSheet {
     "মন্তব্য",
   ];
 
+  // The page's two-row header (sheet-block.tsx): the agent's name spans the
+  // date/net/scrap/total columns, material names sit above their columns,
+  // and the labels row below carries Date/Net/Scrap/Total.
+  const headerRows: ReportRow[] = [
+    [
+      "",
+      { v: `Name: ${report.agent.name}`, span: 3 },
+      "",
+      ...report.materials.map((m) => `${m.nameBn} (${m.uomCode})`),
+      "টাকা",
+      "মন্তব্য",
+    ],
+    ["তারিখ", "নিট", "ছাঁট", "যোগ্য", "", ...report.materials.map(() => ""), "", ""],
+  ];
+
+  // Relative widths echoing the page's auto layout: narrow labels, wide
+  // remarks (the last column carries notes and stray movements).
+  const columnWidths = [
+    1.05, 0.95, 0.95, 1.05, 0.7,
+    ...report.materials.map(() => 1.45),
+    1.6,
+    2.4,
+  ];
+
   const sections = report.blocks.map((b) => {
-    const rows: Cell[][] = [];
+    const rows: ReportRow[] = [];
+    const rowStyles: (RowStyle | undefined)[] = [];
+    const push = (cells: Cell[], style?: RowStyle) => {
+      rows.push(cells);
+      rowStyles.push(style);
+    };
 
     // Opening row: carry-forward (plus anything dated outside the range).
-    rows.push([
-      "",
-      "",
-      "",
-      "",
-      "Opening",
-      ...report.materials.map((m) => cellSum(b.openingMovements, m.stockItemId)),
-      b.openingPayments.map((p) => `${PAY_SHORT[p.kind]} ${p.amount}`).join(" · "),
-      join(
-        // "carry-forward" is the automatic note on every carried opening -
-        // noise on a report that already shows the opening source.
-        ...b.openingMovements.map((mv) =>
-          mv.note && mv.note !== "carry-forward" ? mv.note : null,
+    push(
+      [
+        "",
+        "",
+        "",
+        "",
+        "Opening",
+        ...report.materials.map((m) => cellSum(b.openingMovements, m.stockItemId)),
+        b.openingPayments.map((p) => `${PAY_SHORT[p.kind]} ${fmt(p.amount)}`).join(" · "),
+        join(
+          // "carry-forward" is the automatic note on every carried opening -
+          // noise on a report that already shows the opening source.
+          ...b.openingMovements.map((mv) =>
+            mv.note && mv.note !== "carry-forward" ? mv.note : null,
+          ),
+          ...b.openingPayments.map((p) => p.note),
+          orphanText(b.openingMovements, materialIds),
         ),
-        ...b.openingPayments.map((p) => p.note),
-        orphanText(b.openingMovements, materialIds),
-      ),
-    ]);
+      ],
+      { bg: PALETTE.muted50 },
+    );
 
     // Visible days.
     for (const d of b.days) {
-      rows.push([
+      push([
         d.label,
         nz(d.net),
         nz(d.scrap),
         nz(d.total),
         "",
         ...report.materials.map((m) => cellSum(d.movements, m.stockItemId)),
-        d.payments.map((p) => `${PAY_SHORT[p.kind]} ${p.amount}`).join(" · "),
+        d.payments.map((p) => `${PAY_SHORT[p.kind]} ${fmt(p.amount)}`).join(" · "),
         join(
           d.note,
           ...d.movements.map((mv) => mv.note),
@@ -430,58 +466,77 @@ export function agentSheetsToSheet(report: AgentReport): ReportSheet {
 
     // Payments dated after the range (Excel shows them with their date).
     for (const p of b.trailingPayments) {
-      rows.push([
+      push([
         p.label,
         "",
         "",
         "",
         "",
         ...report.materials.map(() => ""),
-        `${PAY_SHORT[p.kind]} ${p.amount}`,
+        `${PAY_SHORT[p.kind]} ${fmt(p.amount)}`,
         p.note ?? "",
       ]);
     }
 
     // মোট row - visible sums, register-provided material totals, Total Pay.
-    rows.push([
-      "মোট",
-      b.totals.net,
-      b.totals.scrap,
-      b.totals.total,
-      "×",
-      ...b.footer.materials.map((f) => f.provided),
-      `Total Pay ${b.footer.totalPay}`,
-      "",
-    ]);
+    push(
+      [
+        "মোট",
+        b.totals.net,
+        b.totals.scrap,
+        b.totals.total,
+        "×",
+        ...b.footer.materials.map((f) => f.provided),
+        `Total Pay ${fmt(b.footer.totalPay)}`,
+        "",
+      ],
+      { bg: PALETTE.muted, bold: true },
+    );
 
-    // Footer: ইজলা / ছাঁটি% / খরচ / DUE-OR-ADV, then জের.
-    rows.push([
-      "ইজলা",
-      b.footer.hapta,
-      "ছাঁটি %",
-      `${b.footer.scrapPct}%`,
-      "খরচ",
-      ...b.footer.materials.map((f) => f.expense),
-      b.footer.due < 0 ? `DUE: ${b.footer.due}` : `ADV.: ${b.footer.due}`,
-      "",
-    ]);
-    rows.push([
-      "",
-      "",
-      "",
-      "",
-      "জের",
-      ...b.footer.materials.map((f) => f.balance),
-      "",
-      "",
-    ]);
+    // Footer: ইজলা / ছাঁটি% / খরচ / DUE-OR-ADV, then জের. The money cell is
+    // tinted green (ADV) or red (DUE) like the page's badge.
+    const dueNegative = b.footer.due < 0;
+    push(
+      [
+        { v: "ইজলা", bold: true },
+        { v: b.footer.hapta, bold: true },
+        "ছাঁটি %",
+        `${b.footer.scrapPct}%`,
+        "খরচ",
+        ...b.footer.materials.map((f) => f.expense),
+        {
+          v: dueNegative ? `DUE: ${fmt(b.footer.due)}` : `ADV.: ${fmt(b.footer.due)}`,
+          bg: dueNegative ? PALETTE.destructiveTint : PALETTE.successTint,
+          color: dueNegative ? PALETTE.destructive : PALETTE.success,
+          bold: true,
+        },
+        "",
+      ],
+      { bg: PALETTE.primaryTint },
+    );
+    push(
+      [
+        "",
+        "",
+        "",
+        "",
+        "জের",
+        ...b.footer.materials.map((f) => f.balance),
+        "",
+        "",
+      ],
+      { bg: PALETTE.primaryTint },
+    );
 
     return {
       heading: `Sl. ${b.recordCode} — ${report.agent.name} (${b.weekStart} → ${b.weekEnd})${
         b.partial ? " · partial" : ""
       }`,
       columns,
+      headerRows,
+      columnWidths,
       rows,
+      rowStyles,
     };
   });
 

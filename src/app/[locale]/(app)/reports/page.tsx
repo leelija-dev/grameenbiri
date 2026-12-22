@@ -96,7 +96,6 @@ export default async function ReportsPage({
             to: t("paramTo"),
             record: t("paramRecord"),
             agent: t("paramAgent"),
-            week: t("paramWeek"),
             generate: t("generate"),
             select: t("selectOption"),
           }}

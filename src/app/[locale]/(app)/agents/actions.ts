@@ -7,7 +7,6 @@ import { getLocale } from "next-intl/server";
 import { auth } from "@/lib/auth";
 import { requirePermission } from "@/lib/permissions";
 import { localizeHref } from "@/i18n/routing";
-import { SettlementError, settleAgent } from "@/server/agents/settlement";
 import { StockError } from "@/server/stock/movements";
 import { AgentError, createAgent, updateAgent } from "@/server/agents";
 import {
@@ -34,9 +33,6 @@ function mapErr(e: unknown): string {
   // The stock layer's own errors: an insufficient balance trips the atomic
   // oversell guard, and a bad qty/no conversion path fails validation.
   if (e instanceof StockError) return e.code === "insufficient" ? "insufficient" : "bad_qty";
-  if (e instanceof SettlementError) {
-    return e.code === "exists" ? "errSettleExists" : "errAgentMissing";
-  }
   // The week's own errors (rehomed from registers/actions.ts).
   if (e instanceof RecordError) {
     const map: Record<string, string> = {
@@ -77,26 +73,6 @@ function returnPath(formData: FormData, fallback: string): string {
   const raw = String(formData.get("returnTo") ?? "");
   if (raw.startsWith("/") && !raw.startsWith("//") && !raw.includes("\\")) return raw;
   return fallback;
-}
-
-export async function settleAction(formData: FormData): Promise<void> {
-  const actorId = await requireCtx("agent.settlement_write");
-  const locale = await getLocale();
-  const agentId = String(formData.get("agentId") ?? "");
-  const weekStart = String(formData.get("weekStart") ?? "");
-  // The settle button lives on the agent report now: land back on the same
-  // filtered view (the block that posted it), with the outcome banner.
-  const from = String(formData.get("from") ?? "") || weekStart;
-  const to = String(formData.get("to") ?? "") || weekStart;
-  const base = new URLSearchParams({ agentId, from, to });
-  const back = localizeHref("/agent-report", locale);
-
-  try {
-    await settleAgent(agentId, weekStart, actorId);
-  } catch (e) {
-    redirect(`${back}?${base.toString()}&err=${mapErr(e)}`);
-  }
-  redirect(`${back}?${base.toString()}&msg=settled`);
 }
 
 // ---------------------------------------------------------------------------

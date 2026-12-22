@@ -26,7 +26,9 @@ export const PERMISSIONS: PermissionDef[] = [
   // a packaging agent.
   { code: "stock.purchase", nameEn: "Record raw material purchases", nameBn: "কাঁচা মাল ক্রয় লিখুন" },
   { code: "stock.assign", nameEn: "Receive/assign agent biri", nameBn: "এজেন্টের বিডি গ্রহণ/হস্তান্তর" },
-  { code: "stock.receive", nameEn: "Receive packaged batches", nameBn: "প্যাকেজড ব্যাচ গ্রহণ করুন" },
+  // `stock.receive` ("receive packaged batches") was removed 2026-12-21 with
+  // the Packaged Product batch-receipt tab: nothing posts from_packaging any
+  // more, so the permission had no guard left to back it.
   { code: "production.batch_write", nameEn: "Run production batches", nameBn: "প্রোডাকশন ব্যাচ চালান" },
   { code: "warehouse.manage", nameEn: "Manage warehouses", nameBn: "গুদাম ব্যবস্থাপনা" },
   { code: "recipe.read", nameEn: "View recipes", nameBn: "রেসিপি দেখুন" },
@@ -37,7 +39,6 @@ export const PERMISSIONS: PermissionDef[] = [
 
   { code: "agent.read", nameEn: "View agents", nameBn: "এজেন্ট দেখুন" },
   { code: "agent.manage", nameEn: "Manage agents", nameBn: "এজেন্ট ব্যবস্থাপনা" },
-  { code: "agent.settlement_write", nameEn: "Record agent settlements", nameBn: "এজেন্ট হিসাব লিখুন" },
 
   { code: "packaging.read", nameEn: "View packaging", nameBn: "প্যাকেজিং দেখুন" },
   { code: "packaging.entry", nameEn: "Enter packaging data", nameBn: "প্যাকেজিং ডেটা লিখুন" },
@@ -66,12 +67,10 @@ export const ROLE_MATRIX: Record<string, string[]> = {
     "stock.write",
     "stock.purchase",
     "stock.assign",
-    "stock.receive",
     "production.batch_write",
     "recipe.read",
     "agent.read",
     "agent.manage",
-    "agent.settlement_write",
     "packaging.read",
     "payment.read",
     "payment.write",
@@ -80,7 +79,6 @@ export const ROLE_MATRIX: Record<string, string[]> = {
   ],
   packaging: [
     "stock.read",
-    "stock.receive",
     "recipe.read",
     "register.read",
     "agent.read",

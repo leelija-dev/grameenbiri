@@ -1,9 +1,9 @@
 import { prisma } from "@/lib/db";
 import { listBalances } from "@/server/stock/movements";
 import { listBatches } from "@/server/stock/recipes";
-import { computeSettlement } from "@/server/agents/settlement";
 import { liveFootersForAgent } from "@/server/registers/records";
 import { agentSheetsToSheet, buildAgentReport } from "./agent-sheets";
+import type { ReportSheet } from "./sheet";
 
 /**
  * Report definitions (PLAN §5.7 / M9). Every report fetches data into a
@@ -15,15 +15,19 @@ import { agentSheetsToSheet, buildAgentReport } from "./agent-sheets";
  * whatever is still pending.
  */
 
-export type Cell = string | number;
-export type ReportSection = { heading?: string; columns: string[]; rows: Cell[][] };
-export type ReportSheet = {
-  title: string;
-  meta: string[];
-  sections: ReportSection[];
-  totals?: string[];
-  generatedAt: Date;
-};
+// The sheet shape (and its optional PDF styling fields) lives in ./sheet so
+// the writers can import it without dragging Prisma along.
+export type {
+  Cell,
+  CellAlign,
+  CellValue,
+  ReportRow,
+  ReportSection,
+  ReportSheet,
+  RowStyle,
+  StyledCell,
+} from "./sheet";
+export { cellOf, cellValue, PALETTE, rowStyleAt } from "./sheet";
 
 export type ReportParams = Record<string, string>;
 
@@ -184,39 +188,6 @@ async function scrapAnalysis(params: ReportParams): Promise<ReportSheet> {
   };
 }
 
-async function agentStatement(params: ReportParams): Promise<ReportSheet> {
-  const settlement = await computeSettlement(params.agentId ?? "", params.weekStart ?? "");
-  const agent = await prisma.agent.findUniqueOrThrow({
-    where: { id: params.agentId ?? "" },
-    select: { name: true, code: true },
-  });
-  return {
-    title: `Agent statement — ${agent.name} (${agent.code})`,
-    meta: [
-      `Week: ${settlement.weekStart} → ${settlement.weekEnd}`,
-      `Pay per biri: ${settlement.rate}`,
-    ],
-    sections: [
-      {
-        heading: "Estimate (limiting material)",
-        columns: ["Material", "Provided", "Rate/biri", "Estimate"],
-        rows: settlement.materials.map((m) => [
-          m.code,
-          m.provided,
-          m.rate,
-          m.provided > 0 ? m.expected : "",
-        ]),
-      },
-    ],
-    totals: [
-      `Expected: ${settlement.expectedBiri}  Actual (standard): ${settlement.actualBiri}  Scrap: ${settlement.scrapBiri}`,
-      `Carried shortfall: ${settlement.carryInShortfall}  Shortfall: ${settlement.shortfall}  Excess: ${settlement.excessBiri}`,
-      `হপ্তা: ${settlement.hapta}  Register DUE: ${settlement.dues}`,
-    ],
-    generatedAt: new Date(),
-  };
-}
-
 async function packagingSummary(params: ReportParams): Promise<ReportSheet> {
   const { from, to } = dateRange(params);
   const entries = await prisma.packagingEntry.findMany({
@@ -361,7 +332,7 @@ export type ReportDef = {
   labelEn: string;
   labelBn: string;
   /** Extra params beyond from/to (selects resolved by the page). */
-  needs: ("recordId" | "agentId" | "weekStart")[];
+  needs: ("recordId" | "agentId")[];
   fetch: (params: ReportParams) => Promise<ReportSheet>;
 };
 
@@ -370,7 +341,6 @@ export const REPORTS: ReportDef[] = [
   { key: "stock_balances", labelEn: "Stock balances", labelBn: "স্টক ব্যালান্স", needs: [], fetch: stockBalances },
   { key: "weekly_register", labelEn: "Weekly register", labelBn: "সাপ্তাহিক রেজিস্টার", needs: ["recordId"], fetch: weeklyRegister },
   { key: "scrap_analysis", labelEn: "Scrap % analysis", labelBn: "ছাট % বিশ্লেষণ", needs: [], fetch: scrapAnalysis },
-  { key: "agent_statement", labelEn: "Agent statement", labelBn: "এজেন্ট হিসাব", needs: ["agentId", "weekStart"], fetch: agentStatement },
   { key: "packaging_summary", labelEn: "Packaging summary", labelBn: "প্যাকেজিং সারসংক্ষেপ", needs: [], fetch: packagingSummary },
   { key: "payment_ledger", labelEn: "Payment ledger", labelBn: "পেমেন্ট লেজার", needs: [], fetch: paymentLedger },
   { key: "production_batches", labelEn: "Production batches", labelBn: "প্রোডাকশন ব্যাচ", needs: [], fetch: productionBatches },

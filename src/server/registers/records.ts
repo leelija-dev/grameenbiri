@@ -12,8 +12,7 @@ import { computeFooter, recordCodeFor, weekBounds, type FooterResult, type Mater
  * Weeks NEVER freeze (client decision 2026-12-19): no final-save, no close,
  * no reopen. Any week stays editable forever, and everything derived from a
  * week is computed live - `liveFootersForAgent` below is the single source
- * of the footer (জের / DUE / হপ্তা) for the agent page, the agent report and
- * settlement.
+ * of the footer (জের / DUE / হপ্তা) for the agent page and the agent report.
  *
  * Sheet rows move REAL warehouse stock (client decision 2026-12-18):
  *   - a `given` movement posts an atomic `to_agent` outflow in the SAME
@@ -928,8 +927,8 @@ export type AgentFooterChain = {
  *
  * walked oldest -> newest over ONE query of the agent's whole history.
  * Editing an earlier week therefore changes every later week's numbers on
- * the next read - the agent page, the agent report and settlement all
- * consume THIS shape, so they can never disagree with each other.
+ * the next read - the agent page and the agent report consume THIS shape,
+ * so they can never disagree with each other.
  */
 export async function liveFootersForAgent(agentId: string): Promise<AgentFooterChain> {
   const agent = await prisma.agent.findFirst({

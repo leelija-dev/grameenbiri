@@ -25,8 +25,9 @@ const DIRECTION: Record<StockMovementKind, "in" | "out" | "signed"> = {
   // Finished biri handed back by a field agent (Stock → Agent Biri menu).
   biri_received: "in",
   return: "in",
-  // Packaged product added back by a batch receipt - the mirror of
-  // to_packaging, posted by the Batch receipt flow and never by hand.
+  // Packaged product coming back - the mirror of to_packaging. The batch
+  // receipt that posted it is gone (2026-12-21); historical rows remain and
+  // nothing new writes this kind, so it is never offered by hand either.
   from_packaging: "in",
   mix_out: "out",
   to_agent: "out",
@@ -371,6 +372,8 @@ export type MovementFilters = {
   from?: Date;
   /** occurredAt <= to (inclusive, end of day when given a date). */
   to?: Date;
+  /** Free text over the note OR the item (code and both names). */
+  q?: string;
   take?: number;
   skip?: number;
 };
@@ -391,6 +394,22 @@ function whereFor(filters: MovementFilters) {
             ...(filters.from ? { gte: filters.from } : {}),
             ...(filters.to ? { lte: filters.to } : {}),
           },
+        }
+      : {}),
+    ...(filters.q
+      ? {
+          OR: [
+            { note: { contains: filters.q } },
+            {
+              stockItem: {
+                OR: [
+                  { code: { contains: filters.q } },
+                  { nameEn: { contains: filters.q } },
+                  { nameBn: { contains: filters.q } },
+                ],
+              },
+            },
+          ],
         }
       : {}),
   };

@@ -1,5 +1,4 @@
 import { prisma } from "@/lib/db";
-import { limitingExpected } from "@/server/agents/settlement";
 
 /**
  * CUMULATIVE "expected biri" for the agent list (client decision 2026-12-21):
@@ -12,18 +11,32 @@ import { limitingExpected } from "@/server/agents/settlement";
  *                 definition the register footer uses, so the two can never
  *                 disagree;
  *   received    = Σ daily-entry netQty (standard biri only; scrap pays 0 and
- *                 is not delivered - same rule as settlement's `actual`).
+ *                 is not delivered, so it never counts as delivered biri).
  *
- * Unlike the settlement estimate this is NOT week-scoped: it walks every
- * record/movement/entry the agent has, keyed on nothing but the rows
- * themselves, so the date-wise entry work (another session) slots straight
- * in without changing this function. A negative result means more biri came
- * back than the material handed out can account for - shown in red.
+ * NOT week-scoped: it walks every record/movement/entry the agent has, keyed
+ * on nothing but the rows themselves, so the date-wise entry work (another
+ * session) slots straight in without changing this function. A negative
+ * result means more biri came back than the material handed out can account
+ * for - shown in red.
  */
 
 const QTY = (v: number) => Math.round(v * 1000) / 1000;
 
 export type ExpectedRow = { stockItemId: string; provided: number; rate: number };
+
+/**
+ * LIMITING material: min(provided_m ÷ consumptionPerPic_m) over the materials
+ * actually provided (>0) - the material that runs out first sets the estimate.
+ * Pure, so both the cumulative column above and any per-week read share the
+ * one rule and can never disagree.
+ */
+export function limitingExpected(rows: { provided: number; rate: number }[]): number {
+  const candidates = rows
+    .filter((r) => r.provided > 0 && r.rate > 0)
+    .map((r) => r.provided / r.rate);
+  if (candidates.length === 0) return 0;
+  return QTY(Math.min(...candidates));
+}
 
 /**
  * Pure core: `null` when the agent has no data at all (nothing given, nothing

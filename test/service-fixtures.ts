@@ -215,8 +215,8 @@ export async function seedFixtures(): Promise<void> {
 
   // Stray test items from EARLIER runs (or from a suite that has not run its
   // own afterAll yet) must not leak into this suite: footerMaterials treats
-  // every active raw with a rate as a settlement material, so one leftover
-  // item silently changes another suite's material count.
+  // every active raw with a rate as a footer material, so one leftover item
+  // silently changes another suite's material count.
   const strays = await prisma.stockItem.findMany({
     where: { code: { startsWith: "SVC-" }, id: { notIn: [FIX.itemId, FIX.itemId2] } },
     select: { id: true },

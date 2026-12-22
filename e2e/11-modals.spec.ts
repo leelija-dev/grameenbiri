@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { ADMIN, IDS, goto, login, weekIso } from "./helpers";
+import { ADMIN, goto, login } from "./helpers";
 
 /**
  * Modal viewport guard: every dialog, drawer and popover must fit the screen
@@ -91,6 +91,19 @@ const MODALS: Modal[] = [
     path: "/stock/agent-biri",
     open: (p) => button(p, "নতুন প্যাকেজিং এজেন্ট"),
   },
+  {
+    // ...and its own management page (client request 2026-12-21): the same
+    // dialog in the header, plus one per row for editing.
+    name: "packaging-agents/create",
+    path: "/packaging-agents",
+    open: (p) => button(p, "নতুন প্যাকেজিং এজেন্ট"),
+  },
+  {
+    name: "packaging-agents/edit",
+    path: "/packaging-agents",
+    open: (p) => button(p, "সংশোধন"),
+    // Needs a row: the E2E seed's packer is always on the list.
+  },
 
   // --- raw material tabs (forms became dialogs 2026-12-18) -----------------
   {
@@ -124,11 +137,6 @@ const MODALS: Modal[] = [
     path: "/payments",
     open: (p) => button(p, "বিবিধ পেমেন্ট লিখুন"),
   },
-  {
-    name: "packaging/new",
-    path: "/packaging",
-    open: (p) => button(p, "নতুন প্যাকেজিং এন্ট্রি"),
-  },
 
   // --- admin ---------------------------------------------------------------
   {
@@ -152,17 +160,6 @@ const MODALS: Modal[] = [
     name: "agents/create",
     path: "/agents",
     open: (p) => button(p, /এজেন্ট\s*\+/),
-  },
-
-  // --- agents --------------------------------------------------------------
-  {
-    // The settle dialog lives on the report now (client request 2026-12-19:
-    // the entry page is raw data only). 02-register opens AG-1's current
-    // week, so its block - and this button - exist by the time we run.
-    name: "agents/settle",
-    path: `/agent-report?agentId=${IDS.ag1}&from=${weekIso(0)}&to=${weekIso(0)}`,
-    open: (p) => button(p, "হিসাব বন্ধ"),
-    optional: true, // only when that week has an unsettled record
   },
 
   // --- chrome --------------------------------------------------------------

@@ -8,7 +8,7 @@
  *   - a viewer account               -> the read-only / redirect journey
  *   - warehouse + 3 items + balances -> recipes, dispatches, register footer
  *   - 3 agents                        -> agent journeys
- *   - ONE seeded week (last week)     -> settlement + week-2 carry-forward
+ *   - ONE seeded week (last week)     -> week-2 carry-forward + the report
  *
  * Everything is synthetic (PLAN §9: "Data: synthetic fixtures only").
  * IDs are FIXED strings so tests can navigate/select by value instead of
@@ -216,8 +216,8 @@ async function main() {
   // 6. Agents.
   //    AG-1 / AG-3 have no records -> their first week starts at opening 0.
   //    AG-2 gets a seeded record in LAST week further down -> this week's
-  //    opening carries its জের forward LIVE, and the settlement journey
-  //    prices that week without any close (weeks never freeze).
+  //    opening carries its জের forward LIVE, and the report reads that week
+  //    without any close (weeks never freeze).
   const agents = [
     { id: AG1, code: "E2E-AG-1", name: "E2E Agent One", payPerBiri: 0.21, address: "হাট রোড, বাড়ি ১২" },
     { id: AG2, code: "E2E-AG-2", name: "E2E Agent Two", payPerBiri: 0.18, address: "চৌমাথা, গলি ৪" },
@@ -254,7 +254,7 @@ async function main() {
   // 7. One seeded week for AG-2, LAST week (Monday of last week).
   //    Kept out of the weeks the week journeys write to, so their
   //    "Sl. 01" assertions stay stable. Nothing is closed: the carry and
-  //    the settlement read it live.
+  //    the report read it live.
   const existingRecord = await prisma.weeklyRecord.findFirst({
     where: { agentId: AG2 },
   });

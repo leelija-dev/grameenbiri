@@ -15,6 +15,7 @@ export type LedgerFilters = {
   fkind: string;
   ffrom: string;
   fto: string;
+  q: string;
 };
 
 /** The kinds this menu posts - the Ledger tab's scope (the stock split). */
@@ -99,6 +100,17 @@ export async function LedgerPanel({
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="ld-to">{t("filterTo")}</Label>
           <Input id="ld-to" name="fto" type="date" defaultValue={filters.fto} />
+        </div>
+
+        <div className="flex min-w-52 flex-col gap-1.5">
+          <Label htmlFor="ld-q">{t("filterSearch")}</Label>
+          <Input
+            id="ld-q"
+            name="q"
+            defaultValue={filters.q}
+            placeholder={t("searchPlaceholder")}
+            autoComplete="off"
+          />
         </div>
 
         <div className="flex items-center gap-2">

@@ -49,8 +49,9 @@ responsive, installable PWA.
 | Timeline | Dev as fast as possible → **client demo** → live-user testing (UAT) → parallel-run week → launch. **≈ 4–5 weeks** |
 | Testing | Vitest (≥85% business-logic coverage) + Playwright locally, **synthetic data only** (privacy), UAT script + parallel-run sign-off |
 | Docs | All planning material in `planning/`; development-status tracking in `planning/tracking/` |
-| Entry vs visuals | **Client decision 2026-12-19:** `/agents/[id]` is RAW DATA ENTRY only — three URL tabs (Daily entries · Raw material given · Payments), no derived numbers. Every visual (sheet footer, জের, DUE, settlement, history) lives on `/agent-report` in the spreadsheet's layout |
-| Lifecycle | **Client decision 2026-12-19:** weeks NEVER freeze — no final-save, no close, no reopen. জের carry-forward, DUE and settlement are computed **live** from the previous week's current data on every read (`liveFootersForAgent`); `WeeklyClosing`/`RecordMaterial` tables and the `register.close` permission are dropped |
+| Entry vs visuals | **Client decision 2026-12-19:** `/agents/[id]` is RAW DATA ENTRY only — three URL tabs (Daily entries · Raw material given · Payments), no derived numbers. Every visual (sheet footer, জের, DUE) lives on `/agent-report` in the spreadsheet's layout |
+| Lifecycle | **Client decision 2026-12-19:** weeks NEVER freeze — no final-save, no close, no reopen. জের carry-forward and DUE are computed **live** from the previous week's current data on every read (`liveFootersForAgent`); `WeeklyClosing`/`RecordMaterial` tables and the `register.close` permission are dropped |
+| Settlement | **Removed 2026-12-21:** the whole settlement feature (Weekly statement block, Settle action, settlement history, `agent_statement` report, `AgentSettlement` table, `agent.settlement_write` permission) is gone |
 
 ## 3. Stack & constraints
 
@@ -148,8 +149,8 @@ Every mutable table: `created_at / updated_at / deleted_at` (soft delete).
   week 1 starts at 0 (a manual first-ever opening has no entry UI yet — see open questions)
 - DUE carries the same way: week N's `prevDue` = week N−1's **live** DUE
 - Any week stays editable forever; corrections are ordinary edits (stock posts compensating rows)
-- Derived numbers (footer, settlement) are computed from `liveFootersForAgent()` — the agent page,
-  the agent report and settlement all consume that one chain, so they can never disagree
+- Derived numbers (footer) are computed from `liveFootersForAgent()` — the agent page
+  and the agent report both consume that one chain, so they can never disagree
 
 ### 5.4 Agents (external)
 | Table | Key fields |
@@ -158,7 +159,6 @@ Every mutable table: `created_at / updated_at / deleted_at` (soft delete).
 | `agent_materials` | agent_id, stock_item_id, is_active — material footer list (varies by agent) |
 | `agent_dispatches` | id, agent_id, status (`open`,`partial`,`closed`), dispatched_at |
 | `agent_dispatch_items` | dispatch_id, stock_item_id, qty_sent, qty_returned, return_date |
-| `agent_settlements` | id, agent_id, period, sent_qty, returned_qty, loss_qty, rate, amount, dues, settled_at |
 
 **DUE** = paid + advance − earned (হপ্তা), cumulative, carried across weeks; negative shown red.
 
@@ -195,7 +195,7 @@ Roles (seeded): `admin`, `agent_handler`, `packaging`, `register_entry`, `viewer
 | `warehouse.manage` `recipe.manage` | ✅ | – | – | – | – |
 | `recipe.read` | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `register.entry` | ✅ | – | – | ✅ | – |
-| `agent.manage` `agent.settlement_write` | ✅ | ✅ | – | – | – |
+| `agent.manage` | ✅ | ✅ | – | – | – |
 | `agent.read` `packaging.read` `payment.read` | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `packaging.entry` | ✅ | – | ✅ | – | – |
 | `payment.write` | ✅ | ✅ | ✅ | ✅ | – |
@@ -223,12 +223,12 @@ time; movements correct via compensating stock rows and every write is audited. 
 - **M4 Recipes** — ratio editor with live sum badge (must = 100), versioning; batch screen: required-vs-available → single transaction (consume raws, create blend, record loss, yield).
 - **M5 Registers** — the agent page is RAW ENTRY in three URL tabs (daily rows in pic, raw material
   given — with its hand-over date — and payments); no lifecycle and no derived numbers live there.
-  Every visual (footer জের/খরচ/হপ্তা/DUE, settlement statement + Settle action, history) is on
+  Every visual (footer জের/খরচ/হপ্তা/DUE) is on
   `/agent-report`, laid out like the spreadsheet.
-- **M6 Agents** — CRUD (+pay_per_biri, material list), dispatch/return (mixed UoM), settlements, statement report.
+- **M6 Agents** — CRUD (+pay_per_biri, material list), dispatch/return (mixed UoM).
 - **M7 Packaging** — grid = Date | Bindu | Gram | Filter | Other | Total Pic (auto) | Bag | Work | Pay Dt. | Pay | Balance | Remarks; brands from stock items; final-save rule.
 - **M8 Payments** — manual records per party, running balances, DUE ledger.
-- **M9 Reports** — DB queue + cron; PDF/Excel (exceljs / pdf libs) stored in DB with expiry; set: stock ledger, weekly register (sheet format), scrap% analysis, agent statement, packaging summary, payment/dues, batches, audit; filters; export permission.
+- **M9 Reports** — DB queue + cron; PDF/Excel (exceljs / pdf libs) stored in DB with expiry; set: stock ledger, weekly register (sheet format), scrap% analysis, packaging summary, payment/dues, batches, audit, agent sheet; filters; export permission.
 - **M10 Admin** — users/roles/permission toggles, book assignment, corrections surface, audit viewer, settings (week start, locale, password policy, session lifetime).
 - **M11 PWA + i18n** — manifest, install banner, bn/en toggle, locale digits, NetworkOnly service worker, dark mode (light default).
 
@@ -236,7 +236,7 @@ time; movements correct via compensating stock rows and every write is audited. 
 
 - **Auth:** Auth.js v5, argon2/bcrypt hashes, DB sessions (revocable), admin-configurable lifetime, lockout, rate limits (DB-backed, trusted-proxy aware)
 - **AuthZ:** three layers (§6); row-scoping in repositories
-- **Integrity:** all balance ops in one transaction + `FOR UPDATE`; append-only ledgers & audit (UPDATE/DELETE rejected at service + DB level); `DECIMAL` everywhere; constraints (`total=net+scrap`, ratio=100, unique week code, unique record+date); server-side LIVE computation of carry-forward/DUE (`liveFootersForAgent` — one chain feeds page, report and settlement)
+- **Integrity:** all balance ops in one transaction + `FOR UPDATE`; append-only ledgers & audit (UPDATE/DELETE rejected at service + DB level); `DECIMAL` everywhere; constraints (`total=net+scrap`, ratio=100, unique week code, unique record+date); server-side LIVE computation of carry-forward/DUE (`liveFootersForAgent` — one chain feeds page and report)
 - **API:** strict validation on every input, CSRF (Auth.js + SameSite), same-origin only, security headers once in `lib/security-headers` (CSP, HSTS, X-Frame-Options DENY, nosniff), generic error messages (details to logs), secret-protected `/api/cron/*`
 - **Ops:** secrets only in hPanel env vars (never in git/images), auto-SSL, private repo, dependency audits in CI (`pnpm audit`), non-negotiable `.gitignore`
 - **Audit:** every mutation → `audit_logs`; login/permission events always; viewer in admin

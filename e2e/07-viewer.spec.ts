@@ -15,7 +15,7 @@ test("viewer can read agents but is bounced off admin pages", async ({ page }) =
 
   // Read pages are allowed.
   await goto(page, "/agents");
-  await expect(page.getByRole("heading", { name: "এজেন্ট" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "প্রোডাক্ট এজেন্ট", exact: true })).toBeVisible();
   await goto(page, "/stock");
   // /stock redirects to the Raw Material menu (stock split 2026-12-17).
   // `exact`: the balances h2 ("Raw material balances") contains the h1's text.

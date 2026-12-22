@@ -1,10 +1,13 @@
 import ExcelJS from "exceljs";
 
-import type { ReportSheet } from "./index";
+import { cellValue } from "./sheet";
+import type { ReportSheet } from "./sheet";
 
 /**
  * ReportSheet -> .xlsx buffer (ExcelJS). Unicode-safe: Bengali headings
  * render natively (the reason Excel is the primary format).
+ * Presentation fields (headerRows / columnWidths / rowStyles / StyledCell)
+ * are PDF-only - here every cell collapses to its plain value.
  */
 export async function renderExcel(sheet: ReportSheet): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
@@ -52,7 +55,7 @@ export async function renderExcel(sheet: ReportSheet): Promise<Buffer> {
     for (const dataRow of section.rows) {
       const r = ws.getRow(row);
       dataRow.forEach((cell, i) => {
-        r.getCell(i + 1).value = cell;
+        r.getCell(i + 1).value = cellValue(cell);
       });
       r.commit();
       row += 1;

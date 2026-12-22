@@ -110,7 +110,7 @@ describe("createPackagingAction", () => {
   it("stores the entry and redirects to the list with msg=created", async () => {
     await createPackagingAction(form(base)).catch(() => undefined);
 
-    expect(lastRedirect()).toBe("/packaging?msg=created");
+    expect(lastRedirect()).toBe("/packaging-agents?tab=entries&msg=created");
     const rows = await prisma.packagingEntry.findMany();
     expect(rows).toHaveLength(1);
     // The dialog no longer posts brand counts or bags - the register columns
@@ -134,7 +134,7 @@ describe("createPackagingAction", () => {
       }),
     ).catch(() => undefined);
 
-    expect(lastRedirect()).toBe("/packaging?msg=created");
+    expect(lastRedirect()).toBe("/packaging-agents?tab=entries&msg=created");
     const rows = await prisma.packagingEntry.findMany();
     expect(Number(rows[0].totalPic)).toBe(175); // 100+50+25+0
     expect(Number(rows[0].work)).toBe(500);
@@ -145,13 +145,13 @@ describe("createPackagingAction", () => {
     await createPackagingAction(form({ ...base, entryDate: "not-a-date" })).catch(
       () => undefined,
     );
-    expect(lastRedirect()).toBe("/packaging?err=date");
+    expect(lastRedirect()).toBe("/packaging-agents?tab=entries&err=date");
     expect(await prisma.packagingEntry.count()).toBe(0);
   });
 
   it("rejects a negative quantity with err=qty", async () => {
     await createPackagingAction(form({ ...base, work: "-10" })).catch(() => undefined);
-    expect(lastRedirect()).toBe("/packaging?err=qty");
+    expect(lastRedirect()).toBe("/packaging-agents?tab=entries&err=qty");
     expect(await prisma.packagingEntry.count()).toBe(0);
   });
 
@@ -159,7 +159,7 @@ describe("createPackagingAction", () => {
     await createPackagingAction(form(base)).catch(() => undefined);
     await createPackagingAction(form({ ...base, work: "999" })).catch(() => undefined);
 
-    expect(lastRedirect()).toBe("/packaging?err=date");
+    expect(lastRedirect()).toBe("/packaging-agents?tab=entries&err=date");
     expect(await prisma.packagingEntry.count()).toBe(1); // first one survived
   });
 });
@@ -174,7 +174,7 @@ describe("createPackagingAction never moves stock", () => {
 
     await createPackagingAction(form(base)).catch(() => undefined);
 
-    expect(lastRedirect()).toBe("/packaging?msg=created");
+    expect(lastRedirect()).toBe("/packaging-agents?tab=entries&msg=created");
     const entry = await prisma.packagingEntry.findFirstOrThrow({});
     expect(Number(entry.rateBindu)).toBe(2); // snapshot, not the current rate
 
@@ -202,7 +202,7 @@ describe("createPackagingAction never moves stock", () => {
       }),
     ).catch(() => undefined);
 
-    expect(lastRedirect()).toBe("/packaging?msg=created");
+    expect(lastRedirect()).toBe("/packaging-agents?tab=entries&msg=created");
     expect(await prisma.packagingEntry.count()).toBe(1);
     // Scoped to THIS entry: stock_movements is append-only, so earlier runs'
     // packaging_entry rows are still in the table.
@@ -231,7 +231,7 @@ describe("correctPackagingAction", () => {
 
   it("rejects an empty id with err=qty", async () => {
     await correctPackagingAction(form({ ...withCounts, id: "" })).catch(() => undefined);
-    expect(lastRedirect()).toBe("/packaging?err=qty");
+    expect(lastRedirect()).toBe("/packaging-agents?tab=entries&err=qty");
   });
 
   it("applies the correction and redirects with msg=corrected", async () => {
@@ -242,7 +242,7 @@ describe("correctPackagingAction", () => {
       form({ id: entry.id, ...withCounts, bindu: "200", work: "700" }),
     ).catch(() => undefined);
 
-    expect(lastRedirect()).toBe("/packaging?msg=corrected");
+    expect(lastRedirect()).toBe("/packaging-agents?tab=entries&msg=corrected");
     const after = await prisma.packagingEntry.findFirstOrThrow({ where: { id: entry.id } });
     expect(Number(after.bindu)).toBe(200);
     expect(Number(after.totalPic)).toBe(280); // 200+50+25+5 recomputed
@@ -255,7 +255,7 @@ describe("correctPackagingAction", () => {
     expect(audit).not.toBeNull();
   });
 
-  it("maps a bad date to err=date", async () => {
+  it("maps a bad date to err=date, staying IN edit mode", async () => {
     await createPackagingAction(form(withCounts)).catch(() => undefined);
     const entry = await prisma.packagingEntry.findFirstOrThrow({});
 
@@ -263,6 +263,8 @@ describe("correctPackagingAction", () => {
       form({ id: entry.id, ...withCounts, entryDate: "nonsense" }),
     ).catch(() => undefined);
 
-    expect(lastRedirect()).toBe("/packaging?err=date");
+    // The id rides on the error redirect so a failed correction keeps the
+    // form prefilled; a success lands on returnTo, which never carries it.
+    expect(lastRedirect()).toBe(`/packaging-agents?tab=entries&err=date&edit=${entry.id}`);
   });
 });

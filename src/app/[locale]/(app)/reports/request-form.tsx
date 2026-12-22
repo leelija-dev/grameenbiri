@@ -10,8 +10,8 @@ type NamedOpt = { id: string; label: string };
 
 /**
  * Report request form: report picker drives which params show (from/to for
- * time ranges, record/agent/week for the pointed reports). Server
- * re-validates every required param again.
+ * time ranges, record/agent for the pointed reports). Server re-validates
+ * every required param again.
  */
 export function ReportRequestForm({
   reports,
@@ -31,7 +31,6 @@ export function ReportRequestForm({
     to: string;
     record: string;
     agent: string;
-    week: string;
     generate: string;
     select: string;
   };
@@ -117,29 +116,23 @@ export function ReportRequestForm({
         ) : null}
 
         {needs.includes("agentId") ? (
-          <>
-            <div className="flex min-w-0 flex-col gap-1.5">
-              <Label htmlFor="rp-agent">{labels.agent}</Label>
-              <select
-                id="rp-agent"
-                name="agentId"
-                required
-                defaultValue=""
-                className="h-10 w-full min-w-0 max-w-full rounded-md border border-input bg-background px-2 text-sm"
-              >
-                <option value="">{labels.select}</option>
-                {agents.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="flex min-w-0 flex-col gap-1.5">
-              <Label htmlFor="rp-week">{labels.week}</Label>
-              <Input id="rp-week" name="weekStart" type="date" required />
-            </div>
-          </>
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <Label htmlFor="rp-agent">{labels.agent}</Label>
+            <select
+              id="rp-agent"
+              name="agentId"
+              required
+              defaultValue=""
+              className="h-10 w-full min-w-0 max-w-full rounded-md border border-input bg-background px-2 text-sm"
+            >
+              <option value="">{labels.select}</option>
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.label}
+                </option>
+              ))}
+            </select>
+          </div>
         ) : null}
       </div>
 

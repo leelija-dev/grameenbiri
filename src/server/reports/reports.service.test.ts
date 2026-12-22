@@ -1,11 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { prisma } from "@/lib/db";
-import {
-  addRecordMovement,
-  openWeekForAgent,
-  saveDailyEntries,
-} from "@/server/registers/records";
+import { saveDailyEntries } from "@/server/registers/records";
 import { REPORTS, getReport } from "@/server/reports";
 
 import {
@@ -15,7 +11,6 @@ import {
   cleanPayments,
   resetRecords,
   seedFixtures,
-  setBalance,
 } from "../../../test/service-fixtures";
 
 /**
@@ -26,17 +21,14 @@ import {
  * spreadsheet export.
  *
  * Data is created directly (prisma) where the row is plain bookkeeping, or
- * through the real services where the row must be consistent (closings,
- * settlements). Append-only tables (stock_movement, weekly_closing,
- * audit_log) are never cleaned - assertions find rows by unique markers
- * instead of counting.
+ * through the real services where the row must be consistent (closings).
+ * Append-only tables (stock_movement, weekly_closing, audit_log) are never
+ * cleaned - assertions find rows by unique markers instead of counting.
  */
 
 const admin = { userId: FIX.userId, canAssign: true };
 /** Unique per run: append-only rows from an earlier run must not match. */
 const RUN = Date.now().toString(36);
-/** A fresh week for agent 2 (no earlier records -> no carry chain). */
-const W4 = { start: "2026-12-21", end: "2026-12-27" };
 /** Today, for windows over append-only rows that accumulate per run. */
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -70,8 +62,9 @@ function report(key: string) {
 
 describe("registry", () => {
   it("exposes every report with unique keys and both labels", () => {
-    // 9 originals + agent_sheets (the /agent-report page's export).
-    expect(REPORTS).toHaveLength(10);
+    // 8 originals (agent_statement removed 2026-12-21) + agent_sheets
+    // (the /agent-report page's export).
+    expect(REPORTS).toHaveLength(9);
     const keys = REPORTS.map((r) => r.key);
     expect(new Set(keys).size).toBe(keys.length);
     for (const r of REPORTS) {
@@ -281,50 +274,6 @@ describe("scrap_analysis", () => {
     const empty = sheet.sections[0].rows.find((r) => r[1] === FIX.week2Start);
     expect(empty).toBeDefined();
     expect(empty!.slice(2)).toEqual([0, 0, "—"]); // total == 0 branch
-  });
-});
-
-describe("agent_statement", () => {
-  it("combines the settlement estimate with the provided-material ledger", async () => {
-    const record = await openWeekForAgent(
-      { agentId: FIX.agentId2, weekStartIso: W4.start },
-      admin,
-    );
-    await saveDailyEntries(record.id, [{ dateIso: W4.start, net: 1000, scrap: 100 }], admin);
-    // 2000 g provided at 0.44 g/biri -> expected 4545.455 biri.
-    await setBalance(5000, FIX.itemId, FIX.warehouseId);
-    await addRecordMovement(
-      record.id,
-      { kind: "given", stockItemId: FIX.itemId, qty: 2000 },
-      admin,
-    );
-
-    const sheet = await report("agent_statement").fetch({
-      agentId: FIX.agentId2,
-      weekStart: W4.start,
-    });
-
-    expect(sheet.title).toContain("Agent statement");
-    expect(sheet.title).toContain("Service Agent 2");
-    expect(sheet.meta[0]).toBe(`Week: ${W4.start} → ${W4.end}`);
-    expect(sheet.meta[1]).toBe("Pay per biri: 0.18");
-
-    const estimate = sheet.sections.find((s) => s.heading === "Estimate (limiting material)")!;
-    expect(estimate.columns).toEqual(["Material", "Provided", "Rate/biri", "Estimate"]);
-    expect(estimate.rows).toHaveLength(1);
-    expect(estimate.rows[0][0]).toBe(FIX.itemCode);
-    expect(estimate.rows[0][1]).toBe(2000);
-    expect(estimate.rows[0][2]).toBe(0.44);
-    expect(Number(estimate.rows[0][3])).toBeCloseTo(4545.455, 2);
-
-    expect(sheet.sections.find((s) => s.heading === "Dispatches")).toBeUndefined();
-
-    expect(sheet.totals![0]).toContain("Actual (standard): 1000");
-    expect(sheet.totals![1]).toContain("Carried shortfall: 0"); // agent 2 has no earlier week
-    expect(sheet.totals![1]).toContain("Shortfall:");
-    expect(sheet.totals![1]).toContain("Excess:");
-    expect(sheet.totals![2]).toContain("হপ্তা:");
-    expect(sheet.totals![2]).toContain("Register DUE:");
   });
 });
 

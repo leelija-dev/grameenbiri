@@ -2,9 +2,9 @@ import { prisma } from "@/lib/db";
 import { recordAudit } from "@/lib/audit";
 
 /**
- * Agents (external parties, no login): catalog + CRUD. The flows that act on
- * an agent live beside it - settlement.ts (হিসাব / DUE). Material out/in is
- * posted by the agent page's Movements section (register record movements).
+ * Agents (external parties, no login): catalog + CRUD. Material out/in is
+ * posted by the agent page's Movements section (register record movements),
+ * and the cumulative "expected biri" column is computed in expected.ts.
  *
  * Rehomed from `server/registers/agents.ts`: the agent list is no longer a
  * register concern, it is the app's primary workspace.

@@ -1,24 +1,23 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { prisma } from "@/lib/db";
-import {
-  createBiriAssignment,
-  listAssignments,
-  listOpenAssignments,
-  receiveBiriFromAgent,
-} from "@/server/stock/assignments";
-import { createBatchReceipt, listBatchReceipts } from "@/server/stock/batch-receipts";
+import { createBiriAssignment, listAssignments } from "@/server/stock/assignments";
 import { createPackagingAgent, PackagingAgentError } from "@/server/packaging-agents";
+import { createMovement } from "@/server/stock/movements";
 
-import { FIX, resetBalances, seedFixtures } from "../../../test/service-fixtures";
+import { FIX, UOM, resetBalances, seedFixtures } from "../../../test/service-fixtures";
 
 /**
- * Agent Biri + Packaged Product pipeline tests (stock split 2026-12-17).
+ * Agent Biri pipeline tests (stock split 2026-12-17).
  *
- * The three steps each own one movement:
- *   receive  -> biri_received   IN
- *   assign   -> to_packaging     OUT  (atomic oversell guard)
- *   receipt  -> from_packaging   IN   (+ fulfils the assignment)
+ * Two steps own a movement:
+ *   daily entries -> biri_received   IN   (the agent statement's sheet posts
+ *                                          them; tests seed the inflow)
+ *   assign        -> to_packaging     OUT  (atomic oversell guard)
+ *
+ * The third step of the old pipeline (batch receipt -> from_packaging IN)
+ * is GONE with the Packaged Product receipt tab (client request 2026-12-21),
+ * so nothing here completes an assignment any more.
  *
  * StockMovement is append-only, so every assertion is scoped to the row the
  * call RETURNED or to refType/refId, never to a global count.
@@ -30,11 +29,21 @@ beforeAll(seedFixtures);
 
 beforeEach(async () => {
   await resetBalances();
-  // Assignments/receipts are plain rows; movements are append-only and stay.
-  await prisma.packagingBatchReceipt.deleteMany({});
+  // Assignments are plain rows; movements are append-only and stay.
   await prisma.biriAssignment.deleteMany({});
   await prisma.packagingAgent.deleteMany({ where: { code: { startsWith: "SVC-" } } });
 });
+
+/** Put finished biri in the fixture warehouse (what daily entries do in prod). */
+async function seedBiri(qty: number): Promise<void> {
+  await createMovement({
+    kind: "biri_received",
+    stockItemId: FIX.itemId,
+    warehouseId: FIX.warehouseId,
+    lines: [{ uomId: UOM.gram, qty }],
+    enteredById: FIX.userId,
+  });
+}
 
 async function packagingAgent(): Promise<string> {
   const a = await createPackagingAgent({ code: AGENT_CODE, name: "Pack One", actorId: FIX.userId });
@@ -48,54 +57,9 @@ async function balance(): Promise<number> {
   return row ? Number(row.quantity) : Number.NaN;
 }
 
-describe("receiveBiriFromAgent", () => {
-  it("posts a biri_received IN movement", async () => {
-    const { movementId } = await receiveBiriFromAgent({
-      stockItemId: FIX.itemId,
-      warehouseId: FIX.warehouseId,
-      qty: 120,
-      agentName: "AG-01",
-      enteredById: FIX.userId,
-    });
-
-    const row = await prisma.stockMovement.findUniqueOrThrow({ where: { id: movementId } });
-    expect(row.kind).toBe("biri_received");
-    expect(Number(row.quantity)).toBe(120);
-    expect(row.note).toContain("AG-01");
-    expect(await balance()).toBe(120);
-  });
-
-  it("rejects a non-positive qty", async () => {
-    await expect(
-      receiveBiriFromAgent({
-        stockItemId: FIX.itemId,
-        warehouseId: FIX.warehouseId,
-        qty: 0,
-        enteredById: FIX.userId,
-      }),
-    ).rejects.toMatchObject({ code: "bad_qty" });
-  });
-
-  it("maps an unknown item to bad_item, not a 500", async () => {
-    await expect(
-      receiveBiriFromAgent({
-        stockItemId: "ghost",
-        warehouseId: FIX.warehouseId,
-        qty: 5,
-        enteredById: FIX.userId,
-      }),
-    ).rejects.toMatchObject({ code: "bad_item" });
-  });
-});
-
 describe("createBiriAssignment", () => {
   it("posts the OUT movement and stamps it with the assignment id", async () => {
-    await receiveBiriFromAgent({
-      stockItemId: FIX.itemId,
-      warehouseId: FIX.warehouseId,
-      qty: 500,
-      enteredById: FIX.userId,
-    });
+    await seedBiri(500);
 
     const agentId = await packagingAgent();
     const { assignmentId, movementId } = await createBiriAssignment({
@@ -151,12 +115,7 @@ describe("createBiriAssignment", () => {
 
   it("lists open assignments only", async () => {
     const agentId = await packagingAgent();
-    await receiveBiriFromAgent({
-      stockItemId: FIX.itemId,
-      warehouseId: FIX.warehouseId,
-      qty: 10,
-      enteredById: FIX.userId,
-    });
+    await seedBiri(10);
     const { assignmentId } = await createBiriAssignment({
       packagingAgentId: agentId,
       stockItemId: FIX.itemId,
@@ -165,150 +124,15 @@ describe("createBiriAssignment", () => {
       enteredById: FIX.userId,
     });
 
-    expect(await listOpenAssignments()).toHaveLength(1);
+    expect(await listAssignments(50, 0, { status: "open" })).toHaveLength(1);
     expect(await listAssignments()).toHaveLength(1);
 
     await prisma.biriAssignment.update({
       where: { id: assignmentId },
       data: { status: "completed", completedAt: new Date() },
     });
-    expect(await listOpenAssignments()).toHaveLength(0);
+    expect(await listAssignments(50, 0, { status: "open" })).toHaveLength(0);
     expect(await listAssignments()).toHaveLength(1);
-  });
-});
-
-describe("createBatchReceipt", () => {
-  it("posts the IN movement and fulfils the linked assignment", async () => {
-    const agentId = await packagingAgent();
-    await receiveBiriFromAgent({
-      stockItemId: FIX.itemId,
-      warehouseId: FIX.warehouseId,
-      qty: 100,
-      enteredById: FIX.userId,
-    });
-    const { assignmentId } = await createBiriAssignment({
-      packagingAgentId: agentId,
-      stockItemId: FIX.itemId,
-      warehouseId: FIX.warehouseId,
-      qty: 100,
-      enteredById: FIX.userId,
-    });
-
-    const { receiptId, movementId } = await createBatchReceipt({
-      entryDateIso: "2026-12-03",
-      batchNo: "B-2026-12-03-001",
-      assignmentId,
-      stockItemId: FIX.itemId,
-      warehouseId: FIX.warehouseId,
-      qty: 80,
-      enteredById: FIX.userId,
-    });
-
-    const movement = await prisma.stockMovement.findUniqueOrThrow({ where: { id: movementId } });
-    expect(movement.kind).toBe("from_packaging");
-    expect(movement.refType).toBe("packaging_batch_receipt");
-    expect(movement.refId).toBe(receiptId);
-
-    const assignment = await prisma.biriAssignment.findUniqueOrThrow({
-      where: { id: assignmentId },
-    });
-    expect(assignment.status).toBe("completed");
-    expect(assignment.completedAt).not.toBeNull();
-
-    expect(await listBatchReceipts()).toHaveLength(1);
-    expect(await balance()).toBe(80); // 100 out to the agent, 80 packaged back
-  });
-
-  it("refuses to fulfil an assignment twice", async () => {
-    const agentId = await packagingAgent();
-    await receiveBiriFromAgent({
-      stockItemId: FIX.itemId,
-      warehouseId: FIX.warehouseId,
-      qty: 10,
-      enteredById: FIX.userId,
-    });
-    const { assignmentId } = await createBiriAssignment({
-      packagingAgentId: agentId,
-      stockItemId: FIX.itemId,
-      warehouseId: FIX.warehouseId,
-      qty: 10,
-      enteredById: FIX.userId,
-    });
-
-    await createBatchReceipt({
-      entryDateIso: "2026-12-03",
-      assignmentId,
-      stockItemId: FIX.itemId,
-      warehouseId: FIX.warehouseId,
-      qty: 10,
-      enteredById: FIX.userId,
-    });
-
-    await expect(
-      createBatchReceipt({
-        entryDateIso: "2026-12-04",
-        assignmentId,
-        stockItemId: FIX.itemId,
-        warehouseId: FIX.warehouseId,
-        qty: 10,
-        enteredById: FIX.userId,
-      }),
-    ).rejects.toMatchObject({ code: "not_open" });
-  });
-
-  it("accepts a standalone receipt (no assignment)", async () => {
-    const agentId = await packagingAgent();
-    const { receiptId } = await createBatchReceipt({
-      entryDateIso: "2026-12-03",
-      packagingAgentId: agentId,
-      stockItemId: FIX.itemId,
-      warehouseId: FIX.warehouseId,
-      qty: 30,
-      enteredById: FIX.userId,
-    });
-    const row = await prisma.packagingBatchReceipt.findUniqueOrThrow({
-      where: { id: receiptId },
-    });
-    expect(row.assignmentId).toBeNull();
-    expect(row.packagingAgentId).toBe(agentId);
-    expect(await balance()).toBe(30);
-  });
-
-  it("rejects a bad date and a bad qty", async () => {
-    await expect(
-      createBatchReceipt({
-        entryDateIso: "nope",
-        stockItemId: FIX.itemId,
-        warehouseId: FIX.warehouseId,
-        qty: 1,
-        enteredById: FIX.userId,
-      }),
-    ).rejects.toMatchObject({ code: "bad_date" });
-
-    await expect(
-      createBatchReceipt({
-        entryDateIso: "2026-12-03",
-        stockItemId: FIX.itemId,
-        warehouseId: FIX.warehouseId,
-        qty: -1,
-        enteredById: FIX.userId,
-      }),
-    ).rejects.toMatchObject({ code: "bad_qty" });
-  });
-
-  it("writes an audit row", async () => {
-    const { receiptId } = await createBatchReceipt({
-      entryDateIso: "2026-12-03",
-      batchNo: "B-1",
-      stockItemId: FIX.itemId,
-      warehouseId: FIX.warehouseId,
-      qty: 5,
-      enteredById: FIX.userId,
-    });
-    const audit = await prisma.auditLog.findFirst({
-      where: { action: "packaging_batch_received", entityId: receiptId },
-    });
-    expect(audit?.after).toMatchObject({ batchNo: "B-1" });
   });
 });
 

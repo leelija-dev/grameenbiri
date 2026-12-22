@@ -296,7 +296,7 @@ async function fetchPackagingPayments(ctx: SourceCtx): Promise<PaymentHistoryRow
     method: null,
     kind: null,
     note: e.remarks,
-    href: "/packaging",
+    href: "/packaging-agents?tab=entries",
   }));
 }
 

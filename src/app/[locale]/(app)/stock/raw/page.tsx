@@ -63,6 +63,7 @@ type Sp = {
   fkind?: string;
   ffrom?: string;
   fto?: string;
+  q?: string;
 };
 
 /** Single value out of a search param (Next may hand back an array). */
@@ -266,6 +267,7 @@ export default async function RawMaterialPage({
       fkind: fkindRaw,
       ffrom: str(sp.ffrom),
       fto: str(sp.fto),
+      q: str(sp.q).trim(),
     };
     const where = {
       ...(fkind ? { kind: fkind } : { kinds: [...LEDGER_KINDS] as StockMovementKind[] }),
@@ -273,6 +275,7 @@ export default async function RawMaterialPage({
       ...(filters.fwh ? { warehouseId: filters.fwh } : {}),
       ...(parseDay(filters.ffrom, false) ? { from: parseDay(filters.ffrom, false) } : {}),
       ...(parseDay(filters.fto, true) ? { to: parseDay(filters.fto, true) } : {}),
+      ...(filters.q ? { q: filters.q } : {}),
     };
     const [items, warehouses, movements, total] = await Promise.all([
       prisma.stockItem.findMany(ITEM_ORDER),

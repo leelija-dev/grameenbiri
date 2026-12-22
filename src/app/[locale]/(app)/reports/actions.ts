@@ -22,7 +22,7 @@ export async function requestReportAction(formData: FormData): Promise<void> {
   if (!def) redirect(`${localizeHref("/reports", locale)}?err=unknown`);
 
   const params: Record<string, string> = {};
-  for (const key of ["from", "to", "recordId", "agentId", "weekStart"]) {
+  for (const key of ["from", "to", "recordId", "agentId"]) {
     const v = String(formData.get(key) ?? "").trim();
     if (v) params[key] = v;
   }

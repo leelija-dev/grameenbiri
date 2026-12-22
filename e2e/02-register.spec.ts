@@ -82,8 +82,9 @@ test("the next week's opening carries last week's জের live (no close)", as
   await expect(page.locator("body")).toContainText("১,৫১৬");
   // The second block is badge-marked as carried; the first is the first week.
   await expect(page.getByText("আগের সপ্তাহ থেকে বহন")).toBeVisible();
-  // The settlement estimate names the material by its code.
-  await expect(page.locator("body")).toContainText("E2E-TOBACCO");
+  // The sheet's material column is named after the item (the settlement
+  // estimate, which used to spell out the item CODE, is gone).
+  await expect(page.locator("body")).toContainText("তামাক");
 });
 
 test("a saved day edits from its history row and survives a date filter", async ({ page }) => {

@@ -7,19 +7,22 @@ import { applyMovement, prepareMovement, StockError, type PreparedMovement } fro
  *
  * The pipeline each menu owns:
  *
- *   receiveBiriFromAgent  → biri_received   IN   (biri lands in the warehouse)
- *   createBiriAssignment  → to_packaging    OUT  (biri leaves for the packaging agent)
- *   PackagingBatchReceipt → from_packaging  IN   (packaged product comes back)
+ *   daily entries        → biri_received   IN   (the agent statement's sheet
+ *                                                posts them - registers/records)
+ *   createBiriAssignment → to_packaging    OUT  (biri leaves for the packaging
+ *                                                agent)
  *
- * The assignment is the record of WHO has the biri: status open → completed
- * when a batch receipt references it. The OUT movement is stamped
+ * The assignment is the record of WHO has the biri. It was opened by
+ * `to_packaging` and closed by the Packaged Product menu's batch receipt -
+ * but that receipt tab is GONE (client request 2026-12-21), so a row now
+ * stays `open` and simply records the hand-over. The OUT movement is stamped
  * refType="biri_assignment" / refId=<assignment id> at INSERT time
  * (StockMovement is append-only - the refId is set before applyMovement).
  */
 
 export class AssignmentError extends Error {
   constructor(
-    public code: "bad_qty" | "missing" | "bad_item" | "not_open" | "bad_date",
+    public code: "bad_qty" | "missing" | "bad_item" | "not_open",
     message?: string,
   ) {
     super(message ?? code);
@@ -38,48 +41,8 @@ async function uomOf(stockItemId: string): Promise<string> {
   return item.uomId;
 }
 
-/** Menu 2 step 1: finished biri handed back by a field agent → warehouse IN. */
-export async function receiveBiriFromAgent(input: {
-  stockItemId: string;
-  warehouseId: string;
-  qty: number;
-  agentName?: string | null;
-  note?: string | null;
-  occurredAtIso?: string | null;
-  enteredById: string;
-}): Promise<{ movementId: string }> {
-  if (!Number.isFinite(input.qty) || input.qty <= 0) throw new AssignmentError("bad_qty");
-  const occurredAt = input.occurredAtIso ? new Date(input.occurredAtIso) : new Date();
-  if (Number.isNaN(occurredAt.getTime())) throw new AssignmentError("bad_date");
-
-  const note = [input.agentName ? `agent: ${input.agentName}` : null, input.note ?? null]
-    .filter(Boolean)
-    .join(" · ");
-
-  const prepared = await prepareMovement({
-    kind: "biri_received",
-    stockItemId: input.stockItemId,
-    warehouseId: input.warehouseId,
-    lines: [{ uomId: await uomOf(input.stockItemId), qty: input.qty }],
-    note: note || null,
-    occurredAt,
-    enteredById: input.enteredById,
-  });
-
-  const result = await prisma.$transaction((tx) => applyMovement(tx, prepared));
-
-  await recordAudit({
-    accountId: input.enteredById,
-    action: "biri_received",
-    entity: "stock_movement",
-    entityId: result.movementId,
-    after: { item: prepared.itemCode, qty: input.qty, agent: input.agentName ?? null },
-  });
-  return { movementId: result.movementId };
-}
-
 /**
- * Menu 2 step 2: hand received biri to a packaging agent → warehouse OUT.
+ * Menu 2: hand received biri to a packaging agent → warehouse OUT.
  * The assignment row is created FIRST (inside the transaction) so the
  * movement can carry refId at INSERT time.
  */
@@ -142,16 +105,6 @@ export async function createBiriAssignment(input: {
   return result;
 }
 
-/** Mark an assignment completed (called by a batch receipt that fulfils it). */
-export async function completeAssignment(tx: PrismaTx, assignmentId: string): Promise<void> {
-  await tx.biriAssignment.updateMany({
-    where: { id: assignmentId, status: "open" },
-    data: { status: "completed", completedAt: new Date() },
-  });
-}
-
-export type PrismaTx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
-
 export type AssignmentRow = {
   id: string;
   quantity: number;
@@ -165,8 +118,52 @@ export type AssignmentRow = {
   enteredBy: { name: string } | null;
 };
 
-export async function listAssignments(take = 50, skip = 0) {
+export type AssignmentFilters = {
+  /** assignedAt >= from (inclusive). */
+  from?: Date;
+  /** assignedAt <= to (inclusive; end of day when the caller extends it). */
+  to?: Date;
+  packagingAgentId?: string;
+  status?: "open" | "completed";
+  /** Free text over the note, the item, or the packaging agent. */
+  q?: string;
+};
+
+function whereFor(f: AssignmentFilters) {
+  return {
+    ...(f.packagingAgentId ? { packagingAgentId: f.packagingAgentId } : {}),
+    ...(f.status ? { status: f.status } : {}),
+    ...(f.from || f.to
+      ? {
+          assignedAt: {
+            ...(f.from ? { gte: f.from } : {}),
+            ...(f.to ? { lte: f.to } : {}),
+          },
+        }
+      : {}),
+    ...(f.q
+      ? {
+          OR: [
+            { note: { contains: f.q } },
+            {
+              stockItem: {
+                OR: [{ code: { contains: f.q } }, { nameEn: { contains: f.q } }],
+              },
+            },
+            {
+              packagingAgent: {
+                OR: [{ code: { contains: f.q } }, { name: { contains: f.q } }],
+              },
+            },
+          ],
+        }
+      : {}),
+  };
+}
+
+export async function listAssignments(take = 50, skip = 0, filters: AssignmentFilters = {}) {
   return prisma.biriAssignment.findMany({
+    where: whereFor(filters),
     orderBy: { assignedAt: "desc" },
     take,
     skip,
@@ -179,24 +176,9 @@ export async function listAssignments(take = 50, skip = 0) {
   });
 }
 
-export async function countAssignments(): Promise<number> {
-  return prisma.biriAssignment.count();
-}
-
-/** Open assignments of one item in one warehouse (what may still be handed over). */
-export async function listOpenAssignments(packagingAgentId?: string) {
-  return prisma.biriAssignment.findMany({
-    where: {
-      status: "open",
-      ...(packagingAgentId ? { packagingAgentId } : {}),
-    },
-    orderBy: { assignedAt: "asc" },
-    include: {
-      packagingAgent: { select: { code: true, name: true } },
-      stockItem: { select: { code: true, nameEn: true, uom: { select: { code: true } } } },
-      warehouse: { select: { code: true } },
-    },
-  });
+/** Row count matching listAssignments' filters (pagination). */
+export async function countAssignments(filters: AssignmentFilters = {}): Promise<number> {
+  return prisma.biriAssignment.count({ where: whereFor(filters) });
 }
 
 export async function listPackagingAgents() {

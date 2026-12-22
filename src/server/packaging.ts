@@ -12,8 +12,10 @@ import { recordAudit } from "@/lib/audit";
  * movements it used to post are now owned by the menus that cause them -
  *
  *   biri handed to the packaging agent -> to_packaging   OUT (Agent Biri menu)
- *   packaged product received back     -> from_packaging IN  (Packaged Product
- *                                         menu, one batch receipt per batch)
+ *   packaged product received back     -> from_packaging IN  (was the Packaged
+ *                                         Product batch receipt; that tab is
+ *                                         gone 2026-12-21, so only historical
+ *                                         rows remain)
  *
  * so an entry never moves stock and never needs a warehouse or source lines.
  * Counts are immutable once posted (the sheet is day-wise and other money
@@ -155,13 +157,46 @@ export async function createPackagingEntry(input: PackagingInput) {
   return entry;
 }
 
-export async function listPackagingEntries(take = 60, skip = 0) {
+export type PackagingEntryFilters = {
+  /** entryDate >= from (inclusive). */
+  from?: Date;
+  /** entryDate <= to (inclusive; end of day when the caller extends it). */
+  to?: Date;
+  /** Free text over the remarks. */
+  q?: string;
+};
+
+function entryWhere(f: PackagingEntryFilters) {
+  return {
+    ...(f.from || f.to
+      ? {
+          entryDate: {
+            ...(f.from ? { gte: f.from } : {}),
+            ...(f.to ? { lte: f.to } : {}),
+          },
+        }
+      : {}),
+    ...(f.q ? { remarks: { contains: f.q } } : {}),
+  };
+}
+
+export async function listPackagingEntries(
+  take = 60,
+  skip = 0,
+  filters: PackagingEntryFilters = {},
+) {
   return prisma.packagingEntry.findMany({
+    where: entryWhere(filters),
     orderBy: { entryDate: "desc" },
     take,
     skip,
     include: { enteredBy: { select: { name: true } } },
   });
+}
+
+/** Row count matching listPackagingEntries' filters (pagination). */
+export async function countPackagingEntries(filters: PackagingEntryFilters = {}): Promise<number> {
+  return prisma.packagingEntry.count({ where: entryWhere(filters) });
 }
 
 /** Admin-only correction (data.correct): recompute totals, audit before/after. */

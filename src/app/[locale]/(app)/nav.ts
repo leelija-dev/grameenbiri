@@ -4,10 +4,8 @@ import {
   BanknoteIcon,
   BarChart3Icon,
   BoxesIcon,
-  FileTextIcon,
   HandshakeIcon,
   LayoutDashboardIcon,
-  PackageIcon,
   SettingsIcon,
 } from "@/icons";
 import type { SidebarNavItem } from "@/components";
@@ -47,12 +45,27 @@ export const APP_NAV: NavItem[] = [
       { href: "/stock/warehouses", labelKey: "navWarehouses", seePermission: "stock.read" },
     ],
   },
-  { href: "/agents", labelKey: "navAgents", icon: HandshakeIcon, seePermission: "agent.read" },
-  { href: "/packaging", labelKey: "navPackaging", icon: PackageIcon, seePermission: "packaging.read" },
+  // ONE Agents group (client request 2026-12-21): the field-agent module
+  // (renamed "Product agents") and the packaging module share one sidebar
+  // disclosure - each row still opens its own statement at /agents/[id] or
+  // /packaging-agents/[id]. The parent href is inert: the group renders as a
+  // toggle (expanded), a flyout (collapsed rail) and behind "More" on phones.
+  {
+    href: "/agents",
+    labelKey: "navAgentsGroup",
+    icon: HandshakeIcon,
+    seePermission: "agent.read",
+    children: [
+      { href: "/agents", labelKey: "navAgents", seePermission: "agent.read" },
+      // The old `/packaging` register is the "Daily entries" tab of this page.
+      { href: "/packaging-agents", labelKey: "navPackagingAgents", seePermission: "packaging.read" },
+    ],
+  },
   { href: "/payments", labelKey: "navPayments", icon: BanknoteIcon, seePermission: "payment.read" },
   // Client request 2026-12-17: per-agent sheet report with PDF/Excel export.
   { href: "/agent-report", labelKey: "navAgentReport", icon: BarChart3Icon, seePermission: "report.read" },
-  { href: "/reports", labelKey: "navReports", icon: FileTextIcon, seePermission: "report.read" },
+  // Reports hidden temporarily (client request 2026-12-21); re-enable later.
+  // { href: "/reports", labelKey: "navReports", icon: FileTextIcon, seePermission: "report.read" },
   {
     href: "/admin",
     labelKey: "navAdmin",

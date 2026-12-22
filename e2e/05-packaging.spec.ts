@@ -1,21 +1,25 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { ADMIN, IDS, goto, login } from "./helpers";
+import { ADMIN, IDS, goto, login, saveEntry, weekIso } from "./helpers";
 
-// Journey 7: the stock split (2026-12-17).
+// Journey 7: the stock split (2026-12-17), reworked 2026-12-21.
 //
-//   Packaging entry  = MONEY + COUNTS ONLY (it never moves stock)
-//   Agent Biri       = biri_received IN  -> assign to_packaging OUT
-//   Packaged Product = from_packaging IN (and the assignment flips to done)
+//   Packaging entry  = MONEY + COUNTS ONLY (it never moves stock). The modal
+//                      is gone: ONE inline form sits above the history.
+//   Agent Biri       = balance | assign | ledger  (URL-synced tabs; NO receive
+//                      tab - the agent statement's daily entries post the
+//                      biri_received inflows, client request 2026-12-21)
+//   Packaged Product = balance | ledger  (URL-synced tabs; NO receipt tab -
+//                      client request 2026-12-21: the batch-receipt form is
+//                      gone, so this menu only reads what is there)
 //
 // The three steps are three journeys' worth of assertions in one file,
 // because the pipeline only means something end to end.
 
 /** Bengali-digit quantity out of a stock row ("...E2E-WH ৯,৯৪০ gram..."). */
 async function balanceOf(page: Page, itemCode: string): Promise<number> {
-  // `.first()`: each stock menu renders its balances section BEFORE its
-  // movement ledger, and both name the same items - so the first match is
-  // the balance row.
+  // Balances live on each menu's DEFAULT tab - read them there, never on a
+  // form tab (whose tables name the same items with movement quantities).
   const row = page.locator("tr:visible, li:visible").filter({ hasText: itemCode }).first();
   const text = await row.innerText();
   const match = text.match(/([০-৯,]+)\s*gram/);
@@ -31,19 +35,18 @@ test("a packaging entry is money and counts only - it never moves stock", async 
   await goto(page, "/stock/raw");
   const tobaccoBefore = await balanceOf(page, "E2E-TOBACCO");
 
-  await goto(page, "/packaging");
-  await page.getByRole("button", { name: "নতুন প্যাকেজিং এন্ট্রি" }).first().click();
-  const dialog = page.getByRole("dialog");
-  await dialog.locator("#pk-date").fill("2026-11-01");
-  await dialog.locator("#pk-work").fill("500");
-  await dialog.locator("#pk-pay").fill("200");
+  await goto(page, "/packaging-agents?tab=entries"); // the register lives here now
+  // No modal: the one entry form sits inline above the history.
+  await page.locator("#pk-date").fill("2026-11-01");
+  await page.locator("#pk-work").fill("500");
+  await page.locator("#pk-pay").fill("200");
 
   // The source-biri lines and the output warehouse are GONE: the OUT lives
-  // on an assignment and the IN on a batch receipt now.
-  await expect(dialog.locator('select[name="src_item_0"]')).toHaveCount(0);
-  await expect(dialog.locator("#pk-out-wh")).toHaveCount(0);
+  // on an assignment now (and the IN went away with the receipt tab).
+  await expect(page.locator('select[name="src_item_0"]')).toHaveCount(0);
+  await expect(page.locator("#pk-out-wh")).toHaveCount(0);
 
-  await dialog.getByRole("button", { name: "নতুন প্যাকেজিং এন্ট্রি" }).click();
+  await page.locator('form:has(#pk-date) button[type="submit"]').click();
   await expect(page.getByText("এন্ট্রি সেভ হয়েছে।")).toBeVisible();
 
   // Below md the row renders as a card, so assert on the values as text
@@ -65,33 +68,38 @@ test("a packaging entry is money and counts only - it never moves stock", async 
   expect(await balanceOf(page, "E2E-TOBACCO")).toBe(tobaccoBefore);
 });
 
-test("biri is received, assigned to a packer, then the batch comes back", async ({ page }) => {
+test("biri arrives via daily entries and is handed to a packer", async ({ page }) => {
   await login(page, ADMIN.email, ADMIN.password);
 
-  // --- 1. Agent Biri: receive finished biri from a field agent ------------
+  // --- 1. the agent statement's daily entries fill Agent Biri -------------
   await goto(page, "/stock/agent-biri");
-  const biriBefore = await balanceOf(page, "E2E-BIRI");
+  const biriBefore = await balanceOf(page, "E2E-BIRI"); // default tab = balances
 
-  await page.locator('form:has(#ab-recv-qty) select[name="stockItemId"]').selectOption(IDS.biri);
-  await page.locator('form:has(#ab-recv-qty) select[name="warehouseId"]').selectOption(IDS.wh);
-  await page.locator("#ab-recv-qty").fill("90");
-  await page.locator("#ab-recv-agent").fill("E2E-AG-1");
-  await page.locator('form:has(#ab-recv-qty) button[type="submit"]').click();
-  await expect(page.getByText("বিডি গ্রহণ করা হয়েছে।")).toBeVisible();
+  // There is no receive form any more (client request 2026-12-21): the sheet
+  // is what fills this menu. AG-3's next week is written by no other journey,
+  // so the entry posts a clean +90 (a re-save on an existing day would
+  // delta-adjust instead).
+  await goto(page, `/agents/${IDS.ag3}`);
+  await saveEntry(page, weekIso(1), 90, 0);
 
+  await goto(page, "/stock/agent-biri"); // read the balances on their tab
   expect(await balanceOf(page, "E2E-BIRI")).toBe(biriBefore + 90);
 
   // --- 2. ...and hand it to the packaging agent (leaves the warehouse) ----
+  await goto(page, "/stock/agent-biri?tab=assign");
   await page.locator('form:has(#ab-as-qty) select[name="packagingAgentId"]').selectOption(IDS.packager);
   await page.locator('form:has(#ab-as-qty) select[name="stockItemId"]').selectOption(IDS.biri);
   await page.locator('form:has(#ab-as-qty) select[name="warehouseId"]').selectOption(IDS.wh);
   await page.locator("#ab-as-qty").fill("90");
   await page.locator('form:has(#ab-as-qty) button[type="submit"]').click();
   await expect(page.getByText("বিডি প্যাকেজিং এজেন্টকে দেওয়া হয়েছে।")).toBeVisible();
+  await expect(page).toHaveURL(/tab=assign/);
 
+  await goto(page, "/stock/agent-biri");
   expect(await balanceOf(page, "E2E-BIRI")).toBe(biriBefore);
 
-  // The assignment is on the page and OPEN, and it names the packer.
+  // The assignment is on ITS tab and OPEN, and it names the packer.
+  await goto(page, "/stock/agent-biri?tab=assign");
   const assignment = page
     .locator("tbody tr:visible, li:visible")
     .filter({ hasText: "E2E-PK-1" })
@@ -100,39 +108,18 @@ test("biri is received, assigned to a packer, then the batch comes back", async 
   await expect(assignment).toContainText("E2E-BIRI");
   await expect(assignment).toContainText("খোলা");
 
-  // --- 3. Packaged Product: the batch comes back from the packer ----------
+  // --- 3. Packaged Product: no batch-receipt form any more -----------------
+  // The receipt tab was removed (client request 2026-12-21): an unknown
+  // `?tab=` value renders the DEFAULT panel, and the form is simply gone.
+  await goto(page, "/stock/packaged?tab=receipt");
+  await expect(page.getByRole("tab", { name: "ব্যালেন্স" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(page.locator("#bp-qty")).toHaveCount(0);
+
   await goto(page, "/stock/packaged");
-  const packetBefore = await balanceOf(page, "E2E-PACKET");
-
-  await page.locator('form:has(#bp-qty) input[name="entryDate"]').fill("2026-11-02");
-  await page.locator('form:has(#bp-qty) input[name="batchNo"]').fill("B-E2E-001");
-  await page.locator('form:has(#bp-qty) select[name="stockItemId"]').selectOption(IDS.packet);
-  await page.locator('form:has(#bp-qty) select[name="warehouseId"]').selectOption(IDS.wh);
-  await page.locator("#bp-qty").fill("90");
-  await page.locator('form:has(#bp-qty) select[name="packagingAgentId"]').selectOption(IDS.packager);
-  // Fulfil the open assignment in the same transaction.
-  const against = page.locator('form:has(#bp-qty) select[name="assignmentId"]');
-  await expect(against.locator("option")).not.toHaveCount(1); // the placeholder + ≥1 open
-  await against.selectOption({ index: 1 });
-  await page.locator('form:has(#bp-qty) button[type="submit"]').click();
-  await expect(page.getByText("ব্যাচ গ্রহণ করা হয়েছে।")).toBeVisible();
-
-  expect(await balanceOf(page, "E2E-PACKET")).toBe(packetBefore + 90);
-
-  // The receipt row shows what it moved: +90 E2E-PACKET.
-  const receipt = page
-    .locator("tbody tr:visible, li:visible")
-    .filter({ hasText: "B-E2E-001" })
-    .first();
-  await expect(receipt).toBeVisible();
-  await expect(receipt).toContainText("E2E-PACKET");
-  await expect(receipt).toContainText("৯০");
-
-  // ...and the assignment it fulfils is no longer open.
-  await goto(page, "/stock/agent-biri");
-  const done = page
-    .locator("tbody tr:visible, li:visible")
-    .filter({ hasText: "E2E-PK-1" })
-    .first();
-  await expect(done).toContainText("সম্পন্ন");
+  const tabs = page.getByRole("tablist").getByRole("tab");
+  await expect(tabs).toHaveCount(2); // balance | ledger
+  await expect(page.locator("#bp-qty")).toHaveCount(0);
 });

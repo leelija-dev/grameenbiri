@@ -18,11 +18,11 @@ type WhOpt = { id: string; code: string };
 
 /**
  * Manual movement kinds. `from_packaging` is deliberately absent: that
- * movement is posted by a batch receipt (Stock → Packaged Product) and
- * letting one be typed here would double-count the same packaged stock.
- * `biri_received` and `to_packaging` are absent too - they belong to the
- * Agent Biri menu's own forms. Callers pass an explicit `kinds` list, so a
- * menu can only ever post the movements it owns.
+ * movement was posted by the Packaged Product batch receipt, which is gone
+ * (2026-12-21) - letting one be typed here would double-count packaged
+ * stock. `biri_received` and `to_packaging` are absent too - they belong to
+ * the Agent Biri menu's own forms. Callers pass an explicit `kinds` list, so
+ * a menu can only ever post the movements it owns.
  */
 const ALL_KINDS = [
   "opening",

@@ -22,11 +22,14 @@ export function AssignBiriForm({
   warehouses,
   agents,
   received,
+  returnTo,
 }: {
   items: ItemOpt[];
   warehouses: WhOpt[];
   agents: AgentOpt[];
   received: ReceivedOpt[];
+  /** Where to land after saving: this tab + its filters (the page builds it). */
+  returnTo: string;
 }) {
   const t = useTranslations("Stock");
   const [itemId, setItemId] = useState(items[0]?.id ?? "");
@@ -41,6 +44,7 @@ export function AssignBiriForm({
       action={assignBiriAction}
       className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-5"
     >
+      <input type="hidden" name="returnTo" value={returnTo} />
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="ab-as-agent">{t("fieldPackagingAgent")}</Label>

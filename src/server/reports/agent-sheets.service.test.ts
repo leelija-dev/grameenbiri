@@ -10,6 +10,13 @@ import {
 import { FIX, cleanFixtures, resetRecords, seedFixtures } from "../../../test/service-fixtures";
 
 import { AgentReportError, agentSheetsToSheet, buildAgentReport } from "./agent-sheets";
+import { cellOf, cellValue, PALETTE } from "./sheet";
+
+/** The display value of a cell (footer rows carry styled cells). */
+const val = (cell: unknown) => cellValue(cell as Parameters<typeof cellValue>[0]);
+const rowVal = (row: unknown[], i: number) => val(row[i]);
+const findRow = (rows: unknown[][], label: string, i = 0) =>
+  rows.find((r) => val(r[i]) === label);
 
 /**
  * Agent sheet report service tests: the /agent-report page and the Excel/PDF
@@ -298,7 +305,7 @@ describe("agentSheetsToSheet (Excel/PDF export)", () => {
     ]);
 
     // মোট row: visible sums, provided per material, Total Pay.
-    const total = rows.find((r) => r[0] === "মোট");
+    const total = findRow(rows, "মোট");
     expect(total).toEqual([
       "মোট",
       1800,
@@ -307,13 +314,13 @@ describe("agentSheetsToSheet (Excel/PDF export)", () => {
       "×",
       9000,
       700,
-      "Total Pay 1000",
+      "Total Pay 1,000", // grouped like the page's Num
       "",
     ]);
 
     // Footer: ইজলা / ছাঁটি% / খরচ / money, then জের.
-    const ijla = rows.find((r) => r[0] === "ইজলা");
-    expect(ijla?.[1]).toBe(378);
+    const ijla = findRow(rows, "ইজলা");
+    expect(rowVal(ijla ?? [], 1)).toBe(378);
     expect(ijla?.[3]).toBe("7.6923%");
     expect(ijla?.[4]).toBe("খরচ");
     expect(ijla?.slice(5, 7)).toEqual([858, 0]);
@@ -335,8 +342,10 @@ describe("agentSheetsToSheet (Excel/PDF export)", () => {
       to: "2026-12-20",
     });
     const sheet = agentSheetsToSheet(report);
-    const money = (i: number) =>
-      String(sheet.sections[i].rows.find((r) => r[0] === "ইজলা")?.[7]);
+    const money = (i: number) => {
+      const ijla = sheet.sections[i].rows.find((r) => val(r[0]) === "ইজলা");
+      return String(rowVal(ijla ?? [], 7));
+    };
 
     // Week 1: 1000 paid - 378 earned = +622 -> ADV.
     expect(money(0)).toBe("ADV.: 622");
@@ -345,6 +354,12 @@ describe("agentSheetsToSheet (Excel/PDF export)", () => {
     expect(money(1)).toBe("ADV.: 328.21");
     // Week 3: carries +328.21 but earns 5000 x 0.21 = 1050 -> DUE, red.
     expect(money(2)).toMatch(/^DUE: -/);
+    const badge = (i: number) => {
+      const ijla = sheet.sections[i].rows.find((r) => val(r[0]) === "ইজলা");
+      return cellOf((ijla ?? [])[7] ?? "");
+    };
+    expect(badge(0).color).toBe(PALETTE.success); // green ADV.
+    expect(badge(2).color).toBe(PALETTE.destructive); // red DUE
   });
 
   it("marks a clipped week's heading partial", async () => {
@@ -353,5 +368,40 @@ describe("agentSheetsToSheet (Excel/PDF export)", () => {
 
     expect(sheet.sections[0].heading).toContain("partial");
     expect(sheet.meta.some((line) => line.startsWith("Partial week:"))).toBe(true);
+  });
+
+  it("adds the page's PDF styling: two-row header, tinted rows, widths", async () => {
+    const report = await buildAgentReport(FULL);
+    const sheet = agentSheetsToSheet(report);
+    const s = sheet.sections[0];
+    const cols = 5 + report.materials.length + 2;
+
+    // Two header rows covering the body width: the agent's name merges
+    // across net/scrap/total (one cell spans 3), labels sit in row 2.
+    expect(s.headerRows).toHaveLength(2);
+    expect(s.headerRows?.[0]).toHaveLength(cols - 2); // +2 columns from the span
+    const name = s.headerRows?.[0]?.[1];
+    expect(cellValue(name ?? "")).toBe("Name: Service Agent");
+    expect(cellOf(name ?? "").span).toBe(3);
+    expect(s.headerRows?.[1]?.slice(0, 4)).toEqual(["তারিখ", "নিট", "ছাঁট", "যোগ্য"]);
+    expect(s.columnWidths).toHaveLength(cols);
+
+    // Row styles: muted opening, bold মোট, primary-tinted footer rows.
+    expect(s.rowStyles).toHaveLength(s.rows.length);
+    expect(s.rowStyles?.[0]).toEqual({ bg: PALETTE.muted50 });
+    const totalIdx = s.rows.findIndex((r) => val(r[0]) === "মোট");
+    expect(s.rowStyles?.[totalIdx]).toEqual({ bg: PALETTE.muted, bold: true });
+    const ijlaIdx = s.rows.findIndex((r) => val(r[0]) === "ইজলা");
+    expect(s.rowStyles?.[ijlaIdx]).toEqual({ bg: PALETTE.primaryTint });
+    expect(s.rowStyles?.[ijlaIdx + 1]).toEqual({ bg: PALETTE.primaryTint }); // জের
+
+    // The money badge: green ADV. tint for this fixture week (+622).
+    const badge = cellOf(s.rows[ijlaIdx][7] ?? "");
+    expect(badge).toMatchObject({
+      bg: PALETTE.successTint,
+      color: PALETTE.success,
+      bold: true,
+    });
+    expect(badge.v).toBe("ADV.: 622");
   });
 });

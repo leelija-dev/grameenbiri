@@ -17,11 +17,15 @@ import { PERMISSIONS, PERMISSION_CODES, ROLE_MATRIX, ROLE_NAMES } from "./rbac-c
 const WRITEISH = [".write", ".entry", ".manage", ".correct", "_write"];
 
 describe("permission catalog", () => {
-  it("has 25 unique codes (PLAN §6 + stock split 2026-12-17; dispatch_write removed 2026-12-18; register.close removed 2026-12-19)", () => {
-    expect(PERMISSIONS).toHaveLength(25);
+  it("has 23 unique codes (PLAN §6 + stock split 2026-12-17; dispatch_write removed 2026-12-18; register.close removed 2026-12-19; stock.receive removed 2026-12-21; agent.settlement_write removed 2026-12-21)", () => {
+    expect(PERMISSIONS).toHaveLength(23);
     expect(new Set(PERMISSION_CODES).size).toBe(PERMISSIONS.length);
     expect(PERMISSION_CODES).not.toContain("agent.dispatch_write");
     expect(PERMISSION_CODES).not.toContain("register.close");
+    // Its guard lived on the Packaged Product batch-receipt action.
+    expect(PERMISSION_CODES).not.toContain("stock.receive");
+    // Its guard was the Settle action on /agent-report (settlement removed).
+    expect(PERMISSION_CODES).not.toContain("agent.settlement_write");
   });
 
   it("every permission has bn + en labels", () => {
@@ -84,7 +88,7 @@ describe("role matrix vs PLAN §6", () => {
   it("the three data-entry roles can write their own area and nothing admin", () => {
     expect(ROLE_MATRIX.register_entry).toContain("register.entry");
     expect(ROLE_MATRIX.packaging).toContain("packaging.entry");
-    expect(ROLE_MATRIX.agent_handler).toContain("agent.settlement_write");
+    expect(ROLE_MATRIX.agent_handler).toContain("agent.manage");
 
     // register_entry must not touch stock or agent stock.
     expect(ROLE_MATRIX.register_entry).not.toContain("stock.write");
@@ -92,10 +96,10 @@ describe("role matrix vs PLAN §6", () => {
     expect(ROLE_MATRIX.packaging).not.toContain("register.entry");
   });
 
-  it("counts match PLAN §6 (stock split adds 3 codes; register.close dropped 2026-12-19)", () => {
-    expect(ROLE_MATRIX.admin).toHaveLength(25);
-    expect(ROLE_MATRIX.agent_handler).toHaveLength(14);
-    expect(ROLE_MATRIX.packaging).toHaveLength(10);
+  it("counts match PLAN §6 (stock split adds 3 codes; register.close dropped 2026-12-19; stock.receive dropped 2026-12-21; agent.settlement_write dropped 2026-12-21)", () => {
+    expect(ROLE_MATRIX.admin).toHaveLength(23);
+    expect(ROLE_MATRIX.agent_handler).toHaveLength(12);
+    expect(ROLE_MATRIX.packaging).toHaveLength(9);
     expect(ROLE_MATRIX.register_entry).toHaveLength(9);
     expect(ROLE_MATRIX.viewer).toHaveLength(7);
   });

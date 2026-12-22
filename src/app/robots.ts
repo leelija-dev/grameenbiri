@@ -17,6 +17,7 @@ export default function robots(): MetadataRoute.Robots {
     "/stock",
     "/agents",
     "/packaging",
+    "/packaging-agents",
     "/reports",
     "/registers",
     "/payments",
