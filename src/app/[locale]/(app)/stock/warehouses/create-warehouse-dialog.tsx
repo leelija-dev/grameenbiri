@@ -26,9 +26,11 @@ type WarehouseOpt = {
 /**
  * Create/edit warehouse. One component so the two forms cannot drift.
  *
- * `code` is the natural key (unique, referenced by display everywhere), so in
- * edit mode it is rendered read-only and `updateWarehouseAction` ignores it
- * outright - only the names and the address are mutable.
+ * `code` is the natural key (unique, referenced by display everywhere): it is
+ * MINTED by createWarehouseAction as the next free `WH-###` (client request
+ * 2026-12-22 - every code column is auto-generated), so create mode only
+ * collects the names and the address, and edit mode renders the code
+ * read-only while `updateWarehouseAction` ignores it outright.
  */
 export function CreateWarehouseDialog({ warehouse }: { warehouse?: WarehouseOpt }) {
   const t = useTranslations("Stock");
@@ -54,9 +56,9 @@ export function CreateWarehouseDialog({ warehouse }: { warehouse?: WarehouseOpt 
           {editing ? <input type="hidden" name="id" value={warehouse.id} /> : null}
 
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="wh-code">{t("fieldWCode")}</Label>
             {editing ? (
               <>
+                <Label htmlFor="wh-code">{t("fieldWCode")}</Label>
                 <Input
                   id="wh-code"
                   name="code"
@@ -68,7 +70,15 @@ export function CreateWarehouseDialog({ warehouse }: { warehouse?: WarehouseOpt 
                 <p className="text-xs text-muted-foreground">{t("codeImmutable")}</p>
               </>
             ) : (
-              <Input id="wh-code" name="code" required autoComplete="off" />
+              // No field to fill in: createWarehouseAction mints the next free
+              // WH-### (client request 2026-12-22 - every code column is
+              // generated), so only the names and the address are collected.
+              <>
+                <span className="flex select-none items-center gap-2 text-sm leading-none font-medium">
+                  {t("fieldWCode")}
+                </span>
+                <p className="text-xs text-muted-foreground">{t("codeAuto", { pattern: "WH-001" })}</p>
+              </>
             )}
           </div>
 

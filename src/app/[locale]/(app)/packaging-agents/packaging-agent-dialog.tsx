@@ -27,9 +27,11 @@ type Agent = { id: string; code: string; name: string; phone: string | null };
  * buttons on the two stock menus are gone. `returnTo` says which page to land
  * back on, and the action whitelists it.
  *
- * The code is the immutable handle: edit mode shows it read-only with the
- * "cannot be changed" note, and the update action ignores whatever comes
- * back.
+ * The code is the immutable handle: it is MINTED by createPackagingAgent as
+ * the next free `PA-###` (client request 2026-12-22 - every code column is
+ * auto-generated), so create mode only collects the name and the phone, edit
+ * mode shows the code read-only with the "cannot be changed" note, and the
+ * update action ignores whatever comes back.
  *
  * `max-w-md` matters: `DialogContent` only sets a viewport-margin width, so
  * without a cap this dialog stretched nearly edge to edge (client request
@@ -74,21 +76,30 @@ export function PackagingAgentDialog({
           <input type="hidden" name="returnTo" value={returnTo} />
 
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="pa-code">{s("fieldCode")}</Label>
-            <Input
-              id="pa-code"
-              name="code"
-              required
-              readOnly={editing}
-              defaultValue={agent?.code ?? ""}
-              autoComplete="off"
-              autoFocus={!editing}
-              placeholder="PA-01"
-              className={editing ? "font-mono opacity-70" : "font-mono"}
-            />
-            <p className="text-xs text-muted-foreground">
-              {editing ? s("codeImmutable") : t("codeHint")}
-            </p>
+            {editing ? (
+              <>
+                <Label htmlFor="pa-code">{s("fieldCode")}</Label>
+                <Input
+                  id="pa-code"
+                  name="code"
+                  readOnly
+                  defaultValue={agent.code}
+                  autoComplete="off"
+                  className="font-mono opacity-70"
+                />
+                <p className="text-xs text-muted-foreground">{s("codeImmutable")}</p>
+              </>
+            ) : (
+              // No field to fill in: createPackagingAgent mints the next free
+              // PA-### (client request 2026-12-22 - every code column is
+              // generated), so only the name and the phone are collected.
+              <>
+                <span className="flex select-none items-center gap-2 text-sm leading-none font-medium">
+                  {s("fieldCode")}
+                </span>
+                <p className="text-xs text-muted-foreground">{s("codeAuto", { pattern: "PA-001" })}</p>
+              </>
+            )}
           </div>
 
           <div className="flex flex-col gap-1.5">
@@ -99,6 +110,7 @@ export function PackagingAgentDialog({
               required
               defaultValue={agent?.name ?? ""}
               autoComplete="off"
+              autoFocus={!editing}
             />
           </div>
 

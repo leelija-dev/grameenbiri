@@ -2,6 +2,7 @@ import type { StockItemKind } from "@/generated/prisma/client";
 
 import { prisma } from "@/lib/db";
 import { recordAudit } from "@/lib/audit";
+import { isUniqueViolation, nextSequentialCode } from "@/server/codes";
 
 /**
  * Stock item service (PLAN §5.2 / M3).
@@ -23,7 +24,11 @@ export class ItemError extends Error {
 }
 
 export type CreateItemInput = {
-  code: string;
+  /**
+   * Omitted by the app (the dialog no longer collects it): the handle is
+   * generated as the next free `ITM-###`. Tests/seeds may still pass one.
+   */
+  code?: string;
   nameBn: string;
   nameEn: string;
   uomId: string;
@@ -61,8 +66,15 @@ async function resolveRecipe(
 }
 
 export async function createItem(input: CreateItemInput) {
-  const existing = await prisma.stockItem.findUnique({ where: { code: input.code } });
-  if (existing) throw new ItemError("duplicate");
+  const explicit = input.code?.trim() || null;
+  // An explicit code keeps the old contract - checked up front, unique
+  // violation = duplicate. A generated one is derived from the CURRENT max,
+  // so two concurrent creates can pick the same one: recompute and retry
+  // (the same loop createAgent uses).
+  if (explicit) {
+    const existing = await prisma.stockItem.findUnique({ where: { code: explicit } });
+    if (existing) throw new ItemError("duplicate");
+  }
 
   const uom = await prisma.uom.findUnique({ where: { id: input.uomId } });
   if (!uom) throw new ItemError("bad_uom");
@@ -78,39 +90,57 @@ export async function createItem(input: CreateItemInput) {
   }
   if (input.consumptionPerPic != null && input.consumptionPerPic < 0) throw new ItemError("bad_rate");
 
-  const item = await prisma.$transaction(async (tx) => {
-    const created = await tx.stockItem.create({
-      data: {
-        code: input.code,
-        nameBn: input.nameBn,
-        nameEn: input.nameEn,
-        uomId: input.uomId,
-        kind: input.kind,
-        recipeId: recipe?.id ?? null,
-        reorderLevel: input.reorderLevel ?? null,
-        consumptionPerPic: input.consumptionPerPic ?? null,
-      },
-    });
-    if (input.consumptionPerPic != null) {
-      await tx.stockItemRate.create({
-        data: {
-          stockItemId: created.id,
-          consumptionPerPic: input.consumptionPerPic,
-          createdById: input.actorId ?? null,
-        },
-      });
-    }
-    return created;
-  });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    // Every code, soft-deleted rows included: they keep their unique code
+    // forever, so skipping them would mint a code the index rejects.
+    const code =
+      explicit ??
+      nextSequentialCode(
+        (await prisma.stockItem.findMany({ select: { code: true } })).map((i) => i.code),
+        "ITM",
+      );
 
-  await recordAudit({
-    accountId: input.actorId ?? null,
-    action: "stock_item_created",
-    entity: "stock_item",
-    entityId: item.id,
-    after: { code: input.code, kind: input.kind, uomId: input.uomId, recipeId: item.recipeId },
-  });
-  return item;
+    try {
+      const item = await prisma.$transaction(async (tx) => {
+        const created = await tx.stockItem.create({
+          data: {
+            code,
+            nameBn: input.nameBn,
+            nameEn: input.nameEn,
+            uomId: input.uomId,
+            kind: input.kind,
+            recipeId: recipe?.id ?? null,
+            reorderLevel: input.reorderLevel ?? null,
+            consumptionPerPic: input.consumptionPerPic ?? null,
+          },
+        });
+        if (input.consumptionPerPic != null) {
+          await tx.stockItemRate.create({
+            data: {
+              stockItemId: created.id,
+              consumptionPerPic: input.consumptionPerPic,
+              createdById: input.actorId ?? null,
+            },
+          });
+        }
+        return created;
+      });
+
+      await recordAudit({
+        accountId: input.actorId ?? null,
+        action: "stock_item_created",
+        entity: "stock_item",
+        entityId: item.id,
+        after: { code, kind: input.kind, uomId: input.uomId, recipeId: item.recipeId },
+      });
+      return item;
+    } catch (e) {
+      if (!isUniqueViolation(e)) throw e;
+      if (explicit) throw new ItemError("duplicate");
+      // Lost the race for the generated code - loop for the next free one.
+    }
+  }
+  throw new ItemError("duplicate");
 }
 
 export type UpdateItemInput = {

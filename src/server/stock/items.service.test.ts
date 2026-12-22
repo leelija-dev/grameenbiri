@@ -23,6 +23,8 @@ import { FIX, UOM, seedFixtures } from "../../../test/service-fixtures";
  */
 
 const PREFIX = "SVC-IT-";
+/** Codes createItem mints when the caller (the app) omits one. */
+const MINTED = "ITM-";
 
 beforeAll(seedFixtures);
 beforeEach(async () => {
@@ -33,6 +35,8 @@ beforeEach(async () => {
   // movement would be append-only and leave the item undeletable).
   await prisma.stockBalance.deleteMany({ where: { stockItem: { code: { startsWith: PREFIX } } } });
   await prisma.stockItem.deleteMany({ where: { code: { startsWith: PREFIX } } });
+  await prisma.stockBalance.deleteMany({ where: { stockItem: { code: { startsWith: MINTED } } } });
+  await prisma.stockItem.deleteMany({ where: { code: { startsWith: MINTED } } });
 });
 
 // Also after the last test: a leftover raw with a rate is picked up by
@@ -40,6 +44,8 @@ beforeEach(async () => {
 afterAll(async () => {
   await prisma.stockBalance.deleteMany({ where: { stockItem: { code: { startsWith: PREFIX } } } });
   await prisma.stockItem.deleteMany({ where: { code: { startsWith: PREFIX } } });
+  await prisma.stockBalance.deleteMany({ where: { stockItem: { code: { startsWith: MINTED } } } });
+  await prisma.stockItem.deleteMany({ where: { code: { startsWith: MINTED } } });
 });
 
 let seq = 0;
@@ -75,6 +81,19 @@ describe("createItem", () => {
     const created = await createItem(item());
     expect(created.consumptionPerPic).toBeNull();
     expect(await getRateHistory(created.id)).toHaveLength(0);
+  });
+
+  it("mints the next free ITM-### when no code is given", async () => {
+    // The dialog no longer collects a code (client request 2026-12-22), so
+    // this is the path every real create takes.
+    const a = await createItem(item({ code: undefined }));
+    const b = await createItem(item({ code: undefined }));
+
+    expect(a.code).toMatch(/^ITM-\d{3,}$/);
+    expect(b.code).toMatch(/^ITM-\d{3,}$/);
+    // Consecutive, not merely different: it is max + 1, never a count.
+    const n = (code: string) => Number(code.slice("ITM-".length));
+    expect(n(b.code)).toBe(n(a.code) + 1);
   });
 
   it("rejects a duplicate code", async () => {

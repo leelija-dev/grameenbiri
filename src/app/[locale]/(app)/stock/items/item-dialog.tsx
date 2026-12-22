@@ -86,10 +86,21 @@ export function ItemDialog({
           {editing ? <input type="hidden" name="id" value={item.id} /> : null}
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="it-code">{t("fieldCode")}</Label>
-              <Input id="it-code" name="code" required defaultValue={item?.code} disabled={editing} autoComplete="off" />
-            </div>
+            {editing ? (
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="it-code">{t("fieldCode")}</Label>
+                <Input id="it-code" name="code" defaultValue={item.code} disabled autoComplete="off" />
+              </div>
+            ) : (
+              // No field to fill in: createItem mints the next free ITM-###
+              // (client request 2026-12-22 - every code column is generated).
+              <div className="flex flex-col gap-1.5">
+                <span className="flex select-none items-center gap-2 text-sm leading-none font-medium">
+                  {t("fieldCode")}
+                </span>
+                <p className="text-xs text-muted-foreground">{t("codeAuto", { pattern: "ITM-001" })}</p>
+              </div>
+            )}
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="it-kind">{t("fieldKind")}</Label>
               <select

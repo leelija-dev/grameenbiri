@@ -32,7 +32,8 @@ export async function createItemAction(formData: FormData): Promise<void> {
   await requirePermission(session.user.id, "warehouse.manage");
   const locale = await getLocale();
 
-  const code = String(formData.get("code") ?? "").trim();
+  // `code` is deliberately NOT read: it is minted by createItem as the next
+  // free ITM-### (client request 2026-12-22 - every code column is generated).
   const nameBn = String(formData.get("nameBn") ?? "").trim();
   const nameEn = String(formData.get("nameEn") ?? "").trim();
   const uomId = String(formData.get("uomId") ?? "");
@@ -41,11 +42,10 @@ export async function createItemAction(formData: FormData): Promise<void> {
   const reorderRaw = String(formData.get("reorderLevel") ?? "").trim();
   const rateRaw = String(formData.get("consumptionPerPic") ?? "").trim();
 
-  if (!code || !nameBn || !nameEn || !uomId) redirect(back(locale, { err: "code" }));
+  if (!nameBn || !nameEn || !uomId) redirect(back(locale, { err: "code" }));
 
   try {
     await createItem({
-      code,
       nameBn,
       nameEn,
       uomId,

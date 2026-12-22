@@ -65,7 +65,9 @@ export async function createPackagingAgentAction(formData: FormData): Promise<vo
 
   try {
     await createPackagingAgent({
-      code: String(formData.get("code") ?? ""),
+      // `code` is deliberately NOT read from the form: it is minted as the
+      // next free PA-### (client request 2026-12-22 - every code column is
+      // generated), so a crafted POST cannot pick one either.
       name: String(formData.get("name") ?? ""),
       phone: String(formData.get("phone") ?? "") || null,
       actorId: session.user.id,

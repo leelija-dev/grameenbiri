@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import { recordAudit } from "@/lib/audit";
+import { isUniqueViolation, nextSequentialCode } from "@/server/codes";
 
 /**
  * Packaging agents (stock split 2026-12-17): the people finished biri is
@@ -18,34 +19,60 @@ export class PackagingAgentError extends Error {
 }
 
 export async function createPackagingAgent(input: {
-  code: string;
+  /**
+   * Omitted by the app (the dialog no longer collects it): the handle is
+   * generated as the next free `PA-###`. Tests/seeds may still pass one.
+   */
+  code?: string;
   name: string;
   phone?: string | null;
   actorId: string;
 }): Promise<{ id: string }> {
-  const code = input.code.trim();
   const name = input.name.trim();
-  if (!code || !name) throw new PackagingAgentError("bad_input");
+  if (!name) throw new PackagingAgentError("bad_input");
+  const explicit = input.code?.trim() || null;
 
-  const existing = await prisma.packagingAgent.findFirst({
-    where: { code, deletedAt: null },
-    select: { id: true },
-  });
-  if (existing) throw new PackagingAgentError("dup");
+  // An explicit code keeps the old contract - checked up front, unique
+  // violation = dup. A generated one is derived from the CURRENT max, so two
+  // concurrent creates can pick the same one: recompute and retry (the same
+  // loop createAgent uses). Both scans read EVERY row: soft-deleted agents
+  // keep their unique code forever.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (explicit) {
+      const existing = await prisma.packagingAgent.findFirst({
+        where: { code: explicit },
+        select: { id: true },
+      });
+      if (existing) throw new PackagingAgentError("dup");
+    }
+    const code =
+      explicit ??
+      nextSequentialCode(
+        (await prisma.packagingAgent.findMany({ select: { code: true } })).map((a) => a.code),
+        "PA",
+      );
 
-  const agent = await prisma.packagingAgent.create({
-    data: { code, name, phone: input.phone?.trim() || null },
-    select: { id: true },
-  });
+    try {
+      const agent = await prisma.packagingAgent.create({
+        data: { code, name, phone: input.phone?.trim() || null },
+        select: { id: true },
+      });
 
-  await recordAudit({
-    accountId: input.actorId,
-    action: "packaging_agent_created",
-    entity: "packaging_agent",
-    entityId: agent.id,
-    after: { code, name },
-  });
-  return { id: agent.id };
+      await recordAudit({
+        accountId: input.actorId,
+        action: "packaging_agent_created",
+        entity: "packaging_agent",
+        entityId: agent.id,
+        after: { code, name },
+      });
+      return { id: agent.id };
+    } catch (e) {
+      if (!isUniqueViolation(e)) throw e;
+      if (explicit) throw new PackagingAgentError("dup");
+      // Lost the race for the generated code - loop for the next free one.
+    }
+  }
+  throw new PackagingAgentError("dup");
 }
 
 export type PackagingAgentAdminRow = {

@@ -91,19 +91,21 @@ test("packaging agents are managed under the Agents group", async ({ page }) => 
   const rows = page.locator("tbody tr:visible, li:visible");
   await expect(rows.filter({ hasText: "E2E-PK-1" })).toBeVisible();
 
-  // Create through the header dialog.
+  // Create through the header dialog. There is no code field: the server
+  // mints the next free PA-### (client request 2026-12-22), so the row is
+  // tracked by name until the edit dialog reveals its code.
   await page.getByRole("button", { name: "নতুন প্যাকেজিং এজেন্ট" }).first().click();
   const create = page.getByRole("dialog");
-  await create.locator("#pa-code").fill("E2E-PK-NEW");
   await create.locator("#pa-name").fill("E2E New Packer");
   await create.getByRole("button", { name: "তৈরি করুন" }).click();
   await expect(page.getByText("প্যাকেজিং এজেন্ট সেভ হয়েছে।")).toBeVisible();
-  await expect(rows.filter({ hasText: "E2E-PK-NEW" })).toBeVisible();
+  await expect(rows.filter({ hasText: "E2E New Packer" })).toBeVisible();
 
-  // Edit it through the row's dialog: the code is the locked handle.
-  await rows.filter({ hasText: "E2E-PK-NEW" }).getByRole("button", { name: "সংশোধন" }).click();
+  // Edit it through the row's dialog: the generated code is the locked handle.
+  await rows.filter({ hasText: "E2E New Packer" }).getByRole("button", { name: "সংশোধন" }).click();
   const edit = page.getByRole("dialog");
-  await expect(edit.locator("#pa-code")).toHaveValue("E2E-PK-NEW");
+  const newCode = await edit.locator("#pa-code").inputValue();
+  expect(newCode).toMatch(/^PA-\d{3,}$/);
   await edit.locator("#pa-name").fill("E2E Packer Renamed");
   await edit.getByRole("button", { name: "সংশোধন" }).click();
   await expect(page.getByText("প্যাকেজিং এজেন্ট আপডেট হয়েছে।")).toBeVisible();
@@ -111,18 +113,18 @@ test("packaging agents are managed under the Agents group", async ({ page }) => 
 
   // Deactivate, then read the inactive badge off the row.
   await rows
-    .filter({ hasText: "E2E-PK-NEW" })
+    .filter({ hasText: newCode })
     .getByRole("button", { name: "নিষ্ক্রিয় করুন" })
     .click();
   await expect(page.getByText("প্যাকেজিং এজেন্ট নিষ্ক্রিয় হয়েছে।")).toBeVisible();
   await expect(
-    rows.filter({ hasText: "E2E-PK-NEW" }).getByText("নিষ্ক্রিয়", { exact: true }),
+    rows.filter({ hasText: newCode }).getByText("নিষ্ক্রিয়", { exact: true }),
   ).toBeVisible();
 
   // Search narrows the list (URL-synced, so it survives a refresh) ...
-  await page.locator("#fb-q").fill("E2E-PK-NEW");
+  await page.locator("#fb-q").fill(newCode);
   await page.getByRole("button", { name: "প্রয়োগ" }).click();
-  await expect(page).toHaveURL(/q=E2E-PK-NEW/);
+  await expect(page).toHaveURL(new RegExp(`q=${newCode}`));
   await expect(rows).toHaveCount(1);
 
   // ...and Clear drops back to the whole list.

@@ -12,29 +12,38 @@ import { createWarehouseAction, updateWarehouseAction } from "./actions";
  * in register footers and report labels.
  *
  * Permission is `warehouse.manage`, shared with the stock items page.
+ *
+ * Since client request 2026-12-22 the create form carries no `code`: the
+ * action mints the next free `WH-###` and ignores anything posted. Rows this
+ * suite creates are therefore found and torn down by the GENERATED prefix
+ * (the action returns only a redirect).
  */
 
-const PREFIX = "SVC-ACT-WH-";
+const MINTED = "WH-"; // codes createWarehouseAction generates
 
 beforeAll(seedFixtures);
 
 beforeEach(async () => {
   resetActionContext();
-  await prisma.warehouse.deleteMany({ where: { code: { startsWith: PREFIX } } });
+  await prisma.warehouse.deleteMany({ where: { code: { startsWith: MINTED } } });
 });
 
 // Teardown matters: without it the last test's warehouse survives into later
 // suites (seedFixtures deliberately never deletes warehouses).
 afterAll(async () => {
-  await prisma.warehouse.deleteMany({ where: { code: { startsWith: PREFIX } } });
+  await prisma.warehouse.deleteMany({ where: { code: { startsWith: MINTED } } });
 });
 
 const base = {
-  code: `${PREFIX}1`,
   nameBn: "ডেমো গুদাম",
   nameEn: "Act Warehouse",
   address: "12 GT Road, Kolkata",
 };
+
+/** The one warehouse this suite has created (cleared before every test). */
+const onlyMinted = () =>
+  prisma.warehouse.findFirstOrThrow({ where: { code: { startsWith: MINTED } } });
+const mintedCount = () => prisma.warehouse.count({ where: { code: { startsWith: MINTED } } });
 
 describe("createWarehouseAction", () => {
   it("sends a signed-out user to /login", async () => {
@@ -48,7 +57,7 @@ describe("createWarehouseAction", () => {
     await expect(createWarehouseAction(form(base))).rejects.toMatchObject({
       name: "PermissionDenied",
     });
-    expect(await prisma.warehouse.count({ where: { code: { startsWith: PREFIX } } })).toBe(0);
+    expect(await mintedCount()).toBe(0);
   });
 
   it("rejects a missing field with err=code", async () => {
@@ -56,17 +65,32 @@ describe("createWarehouseAction", () => {
     expect(lastRedirect()).toBe("/stock/warehouses?err=code");
   });
 
-  it("rejects a duplicate code with err=dup", async () => {
+  it("mints a WH-### code - the form cannot supply one", async () => {
+    // Two creates in a row: each gets the next free handle, and a `code`
+    // posted by a crafted request is ignored rather than honoured.
     await createWarehouseAction(form(base)).catch(() => undefined);
-    await createWarehouseAction(form(base)).catch(() => undefined);
-    expect(lastRedirect()).toBe("/stock/warehouses?err=dup");
+    await createWarehouseAction(form({ ...base, nameEn: "Act Warehouse Two", code: "HIJACKED" })).catch(
+      () => undefined,
+    );
+
+    expect(lastRedirect()).toBe("/stock/warehouses?msg=created");
+    const rows = await prisma.warehouse.findMany({
+      where: { code: { startsWith: MINTED } },
+      orderBy: { code: "asc" },
+    });
+    expect(rows).toHaveLength(2);
+    expect(rows.map((w) => w.code)).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^WH-\d{3,}$/)]),
+    );
+    expect(new Set(rows.map((w) => w.code)).size).toBe(2);
+    expect(rows.some((w) => w.code === "HIJACKED")).toBe(false);
   });
 
   it("creates the warehouse with its address and audits it", async () => {
     await createWarehouseAction(form(base)).catch(() => undefined);
     expect(lastRedirect()).toBe("/stock/warehouses?msg=created");
 
-    const wh = await prisma.warehouse.findFirstOrThrow({ where: { code: `${PREFIX}1` } });
+    const wh = await onlyMinted();
     expect(wh.address).toBe(base.address);
 
     const audit = await prisma.auditLog.findFirst({
@@ -84,7 +108,7 @@ describe("updateWarehouseAction", () => {
 
   it("updates the names and the address", async () => {
     await createWarehouseAction(form(base)).catch(() => undefined);
-    const wh = await prisma.warehouse.findFirstOrThrow({ where: { code: `${PREFIX}1` } });
+    const wh = await onlyMinted();
 
     await updateWarehouseAction(
       form({
@@ -107,7 +131,7 @@ describe("updateWarehouseAction", () => {
     // `code` is the natural key - quoted in register footers and report
     // labels - so update must never change it.
     await createWarehouseAction(form(base)).catch(() => undefined);
-    const wh = await prisma.warehouse.findFirstOrThrow({ where: { code: `${PREFIX}1` } });
+    const wh = await onlyMinted();
 
     await updateWarehouseAction(
       form({ id: wh.id, code: "SVC-ACT-WH-HIJACK", nameBn: base.nameBn, nameEn: base.nameEn }),
@@ -115,12 +139,12 @@ describe("updateWarehouseAction", () => {
 
     expect(lastRedirect()).toBe("/stock/warehouses?msg=updated");
     const after = await prisma.warehouse.findFirstOrThrow({ where: { id: wh.id } });
-    expect(after.code).toBe(`${PREFIX}1`);
+    expect(after.code).toBe(wh.code); // the handle is immutable
   });
 
   it("clears the address when the field is posted empty", async () => {
     await createWarehouseAction(form(base)).catch(() => undefined);
-    const wh = await prisma.warehouse.findFirstOrThrow({ where: { code: `${PREFIX}1` } });
+    const wh = await onlyMinted();
 
     await updateWarehouseAction(
       form({ id: wh.id, code: wh.code, nameBn: base.nameBn, nameEn: base.nameEn, address: "" }),
@@ -132,7 +156,7 @@ describe("updateWarehouseAction", () => {
 
   it("writes a warehouse_updated audit row", async () => {
     await createWarehouseAction(form(base)).catch(() => undefined);
-    const wh = await prisma.warehouse.findFirstOrThrow({ where: { code: `${PREFIX}1` } });
+    const wh = await onlyMinted();
 
     await updateWarehouseAction(
       form({

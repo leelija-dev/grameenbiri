@@ -12,7 +12,8 @@ test("create and activate a recipe, run a batch, block an oversized one", async 
   // --- create -------------------------------------------------------------
   await page.getByRole("button", { name: "রেসিপি তৈরি" }).click();
   const create = page.getByRole("dialog");
-  await create.locator("#rc-code").fill("E2E-RC1");
+  // No code field: the dialog collects names only and the server mints the
+  // next free RCP-### (client request 2026-12-22).
   await create.locator("#rc-name-en").fill("E2E Mix");
   await create.locator("#rc-name-bn").fill("ইউটিএস মিশ্রণ");
   await create.locator("#rc-output").selectOption(IDS.blend);
@@ -47,7 +48,9 @@ test("create and activate a recipe, run a batch, block an oversized one", async 
   await goto(page, "/stock/raw?tab=blend");
   await page.getByRole("button", { name: "ব্যাচ চালান" }).first().click();
   const batch = page.getByRole("dialog");
-  await expect(batch).toContainText("ব্যাচ চালান — E2E-RC1");
+  // The recipe's code is generated (RCP-###), so match the shape instead of
+  // a chosen string - this dialog titles itself with the recipe's code.
+  await expect(batch).toContainText(/ব্যাচ চালান — RCP-\d{3,}/);
   await batch.locator('select[name="warehouseId"]').selectOption(IDS.wh);
   await batch.locator('input[name="outputQty"]').fill("100");
   await batch.locator('input[name="lossQty"]').fill("0");

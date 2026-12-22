@@ -2,6 +2,7 @@ import type { RecipeStatus } from "@/generated/prisma/client";
 
 import { prisma } from "@/lib/db";
 import { recordAudit } from "@/lib/audit";
+import { isUniqueViolation, nextSequentialCode } from "@/server/codes";
 import { applyMovement, StockError } from "./movements";
 import { roundQty } from "./uom";
 
@@ -81,7 +82,11 @@ export async function listRecipes(take?: number, skip = 0) {
 }
 
 export type CreateRecipeInput = {
-  code: string;
+  /**
+   * Omitted by the app (the dialog no longer collects it): the handle is
+   * generated as the next free `RCP-###`. Tests/seeds may still pass one.
+   */
+  code?: string;
   nameBn: string;
   nameEn: string;
   outputStockItemId: string;
@@ -108,28 +113,52 @@ export async function createRecipe(input: CreateRecipeInput) {
   });
   if (!output) throw new RecipeError("bad_item");
 
-  const existing = await prisma.recipe.findFirst({ where: { code: input.code, deletedAt: null } });
-  if (existing) throw new RecipeError("duplicate");
+  const explicit = input.code?.trim() || null;
+  if (explicit) {
+    const existing = await prisma.recipe.findFirst({ where: { code: explicit, deletedAt: null } });
+    if (existing) throw new RecipeError("duplicate");
+  }
 
-  const recipe = await prisma.recipe.create({
-    data: {
-      code: input.code,
-      nameBn: input.nameBn,
-      nameEn: input.nameEn,
-      outputStockItemId: input.outputStockItemId,
-      expectedYieldPct: input.expectedYieldPct ?? null,
-      items: { create: input.items.map((i) => ({ stockItemId: i.stockItemId, ratio: i.ratio })) },
-    },
-  });
+  // Uniqueness is [code, version] and soft-deleted rows keep both, so the
+  // sequence reads EVERY recipe - never just the live ones. A generated code
+  // is derived from the current max, hence the retry on a lost race (same
+  // loop createAgent uses); an explicit code maps a unique violation to the
+  // duplicate error it always meant.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const code =
+      explicit ??
+      nextSequentialCode(
+        (await prisma.recipe.findMany({ select: { code: true } })).map((r) => r.code),
+        "RCP",
+      );
 
-  await recordAudit({
-    accountId: input.actorId ?? null,
-    action: "recipe_created",
-    entity: "recipe",
-    entityId: recipe.id,
-    after: { code: input.code, items: input.items, output: input.outputStockItemId },
-  });
-  return recipe;
+    try {
+      const recipe = await prisma.recipe.create({
+        data: {
+          code,
+          nameBn: input.nameBn,
+          nameEn: input.nameEn,
+          outputStockItemId: input.outputStockItemId,
+          expectedYieldPct: input.expectedYieldPct ?? null,
+          items: { create: input.items.map((i) => ({ stockItemId: i.stockItemId, ratio: i.ratio })) },
+        },
+      });
+
+      await recordAudit({
+        accountId: input.actorId ?? null,
+        action: "recipe_created",
+        entity: "recipe",
+        entityId: recipe.id,
+        after: { code, items: input.items, output: input.outputStockItemId },
+      });
+      return recipe;
+    } catch (e) {
+      if (!isUniqueViolation(e)) throw e;
+      if (explicit) throw new RecipeError("duplicate");
+      // Lost the race for the generated code - loop for the next free one.
+    }
+  }
+  throw new RecipeError("duplicate");
 }
 
 export async function setRecipeStatus(id: string, status: RecipeStatus, actorId?: string | null) {

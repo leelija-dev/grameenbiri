@@ -46,8 +46,13 @@ export function CreateRecipeDialog({ items }: { items: ItemOpt[] }) {
         <form action={createRecipeAction} className="flex flex-col gap-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="rc-code">{t("fieldRecipeCode")}</Label>
-              <Input id="rc-code" name="code" required autoComplete="off" />
+              {/* No field to fill in: createRecipe mints the next free RCP-###
+                  (client request 2026-12-22 - every code column is
+                  generated), so only the yield is collected alongside. */}
+              <span className="flex select-none items-center gap-2 text-sm leading-none font-medium">
+                {t("fieldRecipeCode")}
+              </span>
+              <p className="text-xs text-muted-foreground">{t("codeAuto", { pattern: "RCP-001" })}</p>
             </div>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="rc-yield">{t("fieldYield")}</Label>

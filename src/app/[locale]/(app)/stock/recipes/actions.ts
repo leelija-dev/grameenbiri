@@ -31,7 +31,9 @@ export async function createRecipeAction(formData: FormData): Promise<void> {
   await requirePermission(session.user.id, "recipe.manage");
   const locale = await getLocale();
 
-  const code = String(formData.get("code") ?? "").trim();
+  // `code` is deliberately NOT read from the form: it is minted by
+  // createRecipe as the next free RCP-### (client request 2026-12-22 - every
+  // code column is generated), so the action can no longer fail on it.
   const nameBn = String(formData.get("nameBn") ?? "").trim();
   const nameEn = String(formData.get("nameEn") ?? "").trim();
   const outputStockItemId = String(formData.get("outputStockItemId") ?? "");
@@ -39,11 +41,10 @@ export async function createRecipeAction(formData: FormData): Promise<void> {
   const itemIds = formData.getAll("rawItem").map(String);
   const ratios = formData.getAll("ratio").map((v) => parseNum(String(v)));
 
-  if (!code || !nameBn || !nameEn || !outputStockItemId) redirect(back(locale, { err: "item" }));
+  if (!nameBn || !nameEn || !outputStockItemId) redirect(back(locale, { err: "item" }));
 
   try {
     await createRecipe({
-      code,
       nameBn,
       nameEn,
       outputStockItemId,

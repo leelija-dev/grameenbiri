@@ -7,6 +7,7 @@ import { prisma } from "@/lib/db";
 import { auth } from "@/lib/auth";
 import { recordAudit } from "@/lib/audit";
 import { requirePermission } from "@/lib/permissions";
+import { isUniqueViolation, nextSequentialCode } from "@/server/codes";
 import { localizeHref } from "@/i18n/routing";
 
 function back(locale: string, params: Record<string, string>): string {
@@ -20,24 +21,42 @@ export async function createWarehouseAction(formData: FormData): Promise<void> {
   await requirePermission(session.user.id, "warehouse.manage");
 
   const locale = await getLocale();
-  const code = String(formData.get("code") ?? "").trim();
+  // `code` is deliberately NOT read from the form: it is minted below as the
+  // next free WH-### (client request 2026-12-22 - every code column is
+  // generated), so a crafted POST cannot pick one either.
   const nameBn = String(formData.get("nameBn") ?? "").trim();
   const nameEn = String(formData.get("nameEn") ?? "").trim();
   const address = String(formData.get("address") ?? "").trim();
-  if (!code || !nameBn || !nameEn) redirect(back(locale, { err: "code" }));
+  if (!nameBn || !nameEn) redirect(back(locale, { err: "code" }));
 
-  const existing = await prisma.warehouse.findUnique({ where: { code } });
-  if (existing) redirect(back(locale, { err: "dup" }));
+  // Generated from the CURRENT max, so two concurrent creates can pick the
+  // same one: recompute and retry (the same loop createAgent uses). Every
+  // warehouse counts, soft-deleted ones included - they keep their unique
+  // code forever. Only a lost race reaches `dup`; nothing validates a posted
+  // code any more, because nothing posts one.
+  let created: { id: string; code: string } | null = null;
+  for (let attempt = 0; attempt < 3 && !created; attempt++) {
+    const code = nextSequentialCode(
+      (await prisma.warehouse.findMany({ select: { code: true } })).map((w) => w.code),
+      "WH",
+    );
+    try {
+      const wh = await prisma.warehouse.create({
+        data: { code, nameBn, nameEn, address: address || null },
+      });
+      created = { id: wh.id, code };
+    } catch (e) {
+      if (!isUniqueViolation(e)) throw e;
+    }
+  }
+  if (!created) redirect(back(locale, { err: "dup" }));
 
-  const wh = await prisma.warehouse.create({
-    data: { code, nameBn, nameEn, address: address || null },
-  });
   await recordAudit({
     accountId: session.user.id,
     action: "warehouse_created",
     entity: "warehouse",
-    entityId: wh.id,
-    after: { code, nameBn, nameEn, address: address || null },
+    entityId: created.id,
+    after: { code: created.code, nameBn, nameEn, address: address || null },
   });
   redirect(back(locale, { msg: "created" }));
 }

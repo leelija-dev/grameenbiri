@@ -11,9 +11,14 @@ import { createRecipeAction, setRecipeStatusAction } from "./actions";
  *
  * run-batch moved to Stock → Raw Material → Blend (2026-12-18); its action
  * tests live with runMixAction in stock/raw/actions.service.test.ts.
+ *
+ * Since client request 2026-12-22 the create form carries no `code`: the
+ * action mints the next free `RCP-###` and ignores anything posted. Rows this
+ * suite creates are therefore found and torn down by the GENERATED prefix
+ * (the action returns only a redirect).
  */
 
-const PREFIX = "SVC-ACT-RCP-";
+const MINTED = "RCP-"; // codes createRecipeAction generates
 
 beforeAll(seedFixtures);
 
@@ -21,7 +26,7 @@ beforeEach(async () => {
   resetActionContext();
   await resetBalances();
   const recipes = await prisma.recipe.findMany({
-    where: { code: { startsWith: PREFIX } },
+    where: { code: { startsWith: MINTED } },
     select: { id: true },
   });
   const ids = recipes.map((r) => r.id);
@@ -30,12 +35,15 @@ beforeEach(async () => {
   }
 });
 
+/** The one recipe this suite has created (cleared before every test). */
+const onlyMinted = () => prisma.recipe.findFirstOrThrow({ where: { code: { startsWith: MINTED } } });
+const mintedCount = () => prisma.recipe.count({ where: { code: { startsWith: MINTED } } });
+
 function recipeForm(
   overrides: Record<string, string> = {},
   items: Array<{ id: string; ratio: string }> = [{ id: FIX.itemId, ratio: "100" }],
 ): FormData {
   const fd = form({
-    code: `${PREFIX}1`,
     nameBn: "রেসিপি",
     nameEn: "Act Recipe",
     outputStockItemId: FIX.itemId2,
@@ -61,11 +69,11 @@ describe("createRecipeAction", () => {
     await expect(createRecipeAction(recipeForm())).rejects.toMatchObject({
       name: "PermissionDenied",
     });
-    expect(await prisma.recipe.count({ where: { code: { startsWith: PREFIX } } })).toBe(0);
+    expect(await mintedCount()).toBe(0);
   });
 
   it("rejects a missing field with err=item", async () => {
-    await createRecipeAction(recipeForm({ code: "" })).catch(() => undefined);
+    await createRecipeAction(recipeForm({ nameEn: "" })).catch(() => undefined);
     expect(lastRedirect()).toBe("/stock/recipes?err=item");
   });
 
@@ -76,10 +84,25 @@ describe("createRecipeAction", () => {
     expect(lastRedirect()).toBe("/stock/recipes?err=ratio");
   });
 
-  it("rejects a duplicate code with err=dup", async () => {
+  it("mints an RCP-### code - the form cannot supply one", async () => {
+    // Two creates in a row: each gets the next free handle, and a `code`
+    // posted by a crafted request is ignored rather than honoured.
     await createRecipeAction(recipeForm()).catch(() => undefined);
-    await createRecipeAction(recipeForm()).catch(() => undefined);
-    expect(lastRedirect()).toBe("/stock/recipes?err=dup");
+    await createRecipeAction(recipeForm({ nameEn: "Act Recipe Two", code: "HIJACKED" })).catch(
+      () => undefined,
+    );
+
+    expect(lastRedirect()).toBe("/stock/recipes?msg=created");
+    const rows = await prisma.recipe.findMany({
+      where: { code: { startsWith: MINTED } },
+      orderBy: { code: "asc" },
+    });
+    expect(rows).toHaveLength(2);
+    expect(rows.map((r) => r.code)).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^RCP-\d{3,}$/)]),
+    );
+    expect(new Set(rows.map((r) => r.code)).size).toBe(2);
+    expect(rows.some((r) => r.code === "HIJACKED")).toBe(false);
   });
 
   it("creates a recipe with both raws and audits it", async () => {
@@ -94,7 +117,7 @@ describe("createRecipeAction", () => {
     ).catch(() => undefined);
 
     expect(lastRedirect()).toBe("/stock/recipes?msg=created");
-    const recipe = await prisma.recipe.findFirstOrThrow({ where: { code: `${PREFIX}1` } });
+    const recipe = await onlyMinted();
     expect(Number(recipe.expectedYieldPct)).toBe(92);
     expect(await prisma.recipeItem.count({ where: { recipeId: recipe.id } })).toBe(2);
 
@@ -118,7 +141,7 @@ describe("setRecipeStatusAction", () => {
 
   it("activates a recipe", async () => {
     await createRecipeAction(recipeForm()).catch(() => undefined);
-    const recipe = await prisma.recipe.findFirstOrThrow({ where: { code: `${PREFIX}1` } });
+    const recipe = await onlyMinted();
 
     await setRecipeStatusAction(form({ id: recipe.id, status: "active" })).catch(() => undefined);
 

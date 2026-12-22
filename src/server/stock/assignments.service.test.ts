@@ -2,7 +2,7 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { prisma } from "@/lib/db";
 import { createBiriAssignment, listAssignments } from "@/server/stock/assignments";
-import { createPackagingAgent, PackagingAgentError } from "@/server/packaging-agents";
+import { createPackagingAgent } from "@/server/packaging-agents";
 import { createMovement } from "@/server/stock/movements";
 
 import { FIX, UOM, resetBalances, seedFixtures } from "../../../test/service-fixtures";
@@ -32,11 +32,13 @@ beforeEach(async () => {
   // Assignments are plain rows; movements are append-only and stay.
   await prisma.biriAssignment.deleteMany({});
   // Entries reference agents ON DELETE RESTRICT (20261222 migration) - clear
-  // them first or the agent delete below is blocked by the FK.
-  await prisma.packagingEntry.deleteMany({
-    where: { packagingAgent: { code: { startsWith: "SVC-" } } },
-  });
-  await prisma.packagingAgent.deleteMany({ where: { code: { startsWith: "SVC-" } } });
+  // them first or the agent delete below is blocked by the FK. This suite's
+  // own rows carry the generated PA- prefix; fixtures carry SVC-.
+  const ours = {
+    OR: [{ code: { startsWith: "SVC-" } }, { code: { startsWith: "PA-" } }],
+  };
+  await prisma.packagingEntry.deleteMany({ where: { packagingAgent: ours } });
+  await prisma.packagingAgent.deleteMany({ where: ours });
 });
 
 /** Put finished biri in the fixture warehouse (what daily entries do in prod). */
@@ -154,13 +156,26 @@ describe("createPackagingAgent", () => {
     expect(audit?.after).toMatchObject({ code: "SVC-PK-2" });
   });
 
-  it("rejects a duplicate code and blank input", async () => {
+  it("rejects a duplicate code", async () => {
     await createPackagingAgent({ code: "SVC-PK-DUP", name: "X", actorId: FIX.userId });
     await expect(
       createPackagingAgent({ code: "SVC-PK-DUP", name: "Y", actorId: FIX.userId }),
     ).rejects.toMatchObject({ code: "dup" });
-    await expect(
-      createPackagingAgent({ code: "  ", name: "Y", actorId: FIX.userId }),
-    ).rejects.toBeInstanceOf(PackagingAgentError);
+  });
+
+  it("mints the next free PA-### when the app omits the code", async () => {
+    // The dialog no longer collects a code (client request 2026-12-22), so
+    // this is the path every real create takes.
+    const a = await createPackagingAgent({ name: "Minted One", actorId: FIX.userId });
+    const b = await createPackagingAgent({ name: "Minted Two", actorId: FIX.userId });
+
+    const rows = await prisma.packagingAgent.findMany({
+      where: { id: { in: [a.id, b.id] } },
+      select: { code: true },
+    });
+    expect(rows.map((r) => r.code)).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^PA-\d{3,}$/)]),
+    );
+    expect(new Set(rows.map((r) => r.code)).size).toBe(2);
   });
 });

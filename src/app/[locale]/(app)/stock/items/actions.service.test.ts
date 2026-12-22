@@ -14,15 +14,21 @@ import { createItemAction, setItemStockAction, updateItemAction } from "./action
  * deliberate pairing worth pinning down so a future re-shelving is a decision.
  * setItemStockAction is the exception: it is gated by `data.correct`, the
  * admin-only correction permission.
+ *
+ * Since client request 2026-12-22 the create form carries no `code`: the
+ * action mints the next free `ITM-###` and ignores anything posted. Rows this
+ * suite creates are therefore found and torn down by the GENERATED prefix,
+ * not by a test-chosen one (the action returns only a redirect).
  */
 
-const PREFIX = "SVC-ACT-IT-";
+const PREFIX = "SVC-ACT-IT-"; // codes this suite still chooses itself (recipes)
+const MINTED = "ITM-"; // codes createItemAction generates
 
 beforeAll(seedFixtures);
 
 beforeEach(async () => {
   resetActionContext();
-  await prisma.stockItem.deleteMany({ where: { code: { startsWith: PREFIX } } });
+  await prisma.stockItem.deleteMany({ where: { code: { startsWith: MINTED } } });
   await prisma.recipe.deleteMany({ where: { code: { startsWith: PREFIX } } });
 });
 
@@ -30,12 +36,11 @@ beforeEach(async () => {
 // suites, and footerMaterials' "every active raw with a rate" fallback picks
 // it up - which turned a 1-material assertion in the agent-sheet suite into 2.
 afterAll(async () => {
-  await prisma.stockItem.deleteMany({ where: { code: { startsWith: PREFIX } } });
+  await prisma.stockItem.deleteMany({ where: { code: { startsWith: MINTED } } });
   await prisma.recipe.deleteMany({ where: { code: { startsWith: PREFIX } } });
 });
 
 const base = {
-  code: `${PREFIX}1`,
   nameBn: "কাঁচা পাতা",
   nameEn: "Act Leaf",
   // Getter: UOM is only populated by seedFixtures() in beforeAll, so a plain
@@ -49,6 +54,10 @@ const base = {
   consumptionPerPic: "0.44",
 };
 
+/** The one item this suite has created (cleared before every test). */
+const onlyMinted = () => prisma.stockItem.findFirstOrThrow({ where: { code: { startsWith: MINTED } } });
+const mintedCount = () => prisma.stockItem.count({ where: { code: { startsWith: MINTED } } });
+
 describe("createItemAction", () => {
   it("sends a signed-out user to /login", async () => {
     actAs(null);
@@ -61,44 +70,59 @@ describe("createItemAction", () => {
     await expect(createItemAction(form(base))).rejects.toMatchObject({
       name: "PermissionDenied",
     });
-    expect(await prisma.stockItem.count({ where: { code: { startsWith: PREFIX } } })).toBe(0);
+    expect(await mintedCount()).toBe(0);
   });
 
   it("rejects a missing field with err=code", async () => {
-    await createItemAction(form({ ...base, code: "" })).catch(() => undefined);
+    await createItemAction(form({ ...base, nameEn: "" })).catch(() => undefined);
     expect(lastRedirect()).toBe("/stock/items?err=code");
   });
 
-  it("rejects a duplicate code with err=dup", async () => {
-    await createItemAction(form(base)).catch(() => undefined);
-    await createItemAction(form(base)).catch(() => undefined);
-    expect(lastRedirect()).toBe("/stock/items?err=dup");
+  it("mints an ITM-### code - the form cannot supply one", async () => {
+    // Two creates in a row: each gets the next free handle, and a `code`
+    // posted by a crafted request is ignored rather than honoured.
+    await createItemAction(form({ ...base, nameEn: "Act Leaf" })).catch(() => undefined);
+    await createItemAction(form({ ...base, nameEn: "Act Leaf Two", code: "HIJACKED" })).catch(
+      () => undefined,
+    );
+
+    expect(lastRedirect()).toBe("/stock/items?msg=created");
+    const items = await prisma.stockItem.findMany({
+      where: { code: { startsWith: MINTED } },
+      orderBy: { code: "asc" },
+    });
+    expect(items).toHaveLength(2);
+    expect(items.map((i) => i.code)).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^ITM-\d{3,}$/)]),
+    );
+    expect(new Set(items.map((i) => i.code)).size).toBe(2);
+    expect(items.some((i) => i.code === "HIJACKED")).toBe(false);
   });
 
   it("rejects a negative rate with err=rate", async () => {
     await createItemAction(form({ ...base, consumptionPerPic: "-1" })).catch(() => undefined);
     expect(lastRedirect()).toBe("/stock/items?err=rate");
-    expect(await prisma.stockItem.count({ where: { code: { startsWith: PREFIX } } })).toBe(0);
+    expect(await mintedCount()).toBe(0);
   });
 
   it("rejects a NON-NUMERIC rate with err=rate instead of a 500", async () => {
     // Number("abc") is NaN, which reached Prisma as an Invalid Decimal.
     await createItemAction(form({ ...base, consumptionPerPic: "abc" })).catch(() => undefined);
     expect(lastRedirect()).toBe("/stock/items?err=rate");
-    expect(await prisma.stockItem.count({ where: { code: { startsWith: PREFIX } } })).toBe(0);
+    expect(await mintedCount()).toBe(0);
   });
 
   it("rejects a NON-NUMERIC reorder level with err=rate", async () => {
     await createItemAction(form({ ...base, reorderLevel: "abc" })).catch(() => undefined);
     expect(lastRedirect()).toBe("/stock/items?err=rate");
-    expect(await prisma.stockItem.count({ where: { code: { startsWith: PREFIX } } })).toBe(0);
+    expect(await mintedCount()).toBe(0);
   });
 
   it("creates the item with a BENGALI rate and writes rate history", async () => {
     await createItemAction(form({ ...base, consumptionPerPic: "০.৪৪" })).catch(() => undefined);
 
     expect(lastRedirect()).toBe("/stock/items?msg=created");
-    const item = await prisma.stockItem.findFirstOrThrow({ where: { code: `${PREFIX}1` } });
+    const item = await onlyMinted();
     expect(Number(item.consumptionPerPic)).toBe(0.44);
     expect(Number(item.reorderLevel)).toBe(500);
 
@@ -115,7 +139,7 @@ describe("createItemAction", () => {
   it("allows an empty rate (history stays empty)", async () => {
     await createItemAction(form({ ...base, consumptionPerPic: "" })).catch(() => undefined);
     expect(lastRedirect()).toBe("/stock/items?msg=created");
-    const item = await prisma.stockItem.findFirstOrThrow({ where: { code: `${PREFIX}1` } });
+    const item = await onlyMinted();
     expect(item.consumptionPerPic).toBeNull();
     expect(await prisma.stockItemRate.count({ where: { stockItemId: item.id } })).toBe(0);
   });
@@ -126,7 +150,7 @@ describe("createItemAction", () => {
     await createItemAction(form({ ...base, kind: "blend" })).catch(() => undefined);
 
     expect(lastRedirect()).toBe("/stock/items?err=recipe");
-    expect(await prisma.stockItem.count({ where: { code: { startsWith: PREFIX } } })).toBe(0);
+    expect(await mintedCount()).toBe(0);
   });
 
   it("creates a blend item once a recipe is chosen", async () => {
@@ -144,7 +168,7 @@ describe("createItemAction", () => {
     );
 
     expect(lastRedirect()).toBe("/stock/items?msg=created");
-    const item = await prisma.stockItem.findFirstOrThrow({ where: { code: `${PREFIX}1` } });
+    const item = await onlyMinted();
     expect(item.kind).toBe("blend");
     expect(item.recipeId).toBe(recipe.id);
   });
@@ -158,7 +182,7 @@ describe("updateItemAction", () => {
 
   it("updates the name and deactivates the item", async () => {
     await createItemAction(form(base)).catch(() => undefined);
-    const item = await prisma.stockItem.findFirstOrThrow({ where: { code: `${PREFIX}1` } });
+    const item = await onlyMinted();
 
     await updateItemAction(
       form({
@@ -180,7 +204,7 @@ describe("updateItemAction", () => {
 
   it("appends a rate-history row when the rate changes", async () => {
     await createItemAction(form(base)).catch(() => undefined);
-    const item = await prisma.stockItem.findFirstOrThrow({ where: { code: `${PREFIX}1` } });
+    const item = await onlyMinted();
 
     await updateItemAction(
       form({
@@ -201,7 +225,7 @@ describe("updateItemAction", () => {
 
   it("rejects a negative rate with err=rate", async () => {
     await createItemAction(form(base)).catch(() => undefined);
-    const item = await prisma.stockItem.findFirstOrThrow({ where: { code: `${PREFIX}1` } });
+    const item = await onlyMinted();
 
     await updateItemAction(
       form({ id: item.id, nameBn: base.nameBn, nameEn: base.nameEn, consumptionPerPic: "-2" }),
@@ -224,7 +248,7 @@ describe("updateItemAction", () => {
     await createItemAction(form({ ...base, kind: "blend", recipeId: recipe.id })).catch(
       () => undefined,
     );
-    const item = await prisma.stockItem.findFirstOrThrow({ where: { code: `${PREFIX}1` } });
+    const item = await onlyMinted();
 
     // Empty select value: the dialog renders the field, so an empty string -
     // not an absent field - is what a cleared dropdown submits.
@@ -239,8 +263,8 @@ describe("updateItemAction", () => {
 });
 
 describe("setItemStockAction", () => {
-  // This action writes movements, and stock_movement is append-only: a
-  // PREFIX item could never be torn down again, so the block runs against
+  // This action writes movements, and stock_movement is append-only: an item
+  // with movements could never be torn down again, so the block runs against
   // the persistent fixture item and resets balances around itself.
   beforeEach(resetBalances);
   afterAll(resetBalances);

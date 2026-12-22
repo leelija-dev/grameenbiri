@@ -23,14 +23,18 @@ import { FIX, resetBalances, seedFixtures } from "../../../test/service-fixtures
  */
 
 const PREFIX = "SVC-RCP-";
+/** Codes createRecipe mints when the caller (the app) omits one. */
+const MINTED = "RCP-";
 
 beforeAll(seedFixtures);
 
 beforeEach(async () => {
   await resetBalances();
-  // Recipes own batches; clear both (neither is append-only).
+  // Recipes own batches; clear both (neither is append-only). Every recipe
+  // this file creates - chosen code or generated - goes, so a minted row
+  // cannot leak into a later suite.
   const recipes = await prisma.recipe.findMany({
-    where: { code: { startsWith: PREFIX } },
+    where: { OR: [{ code: { startsWith: PREFIX } }, { code: { startsWith: MINTED } }] },
     select: { id: true },
   });
   const ids = recipes.map((r) => r.id);
@@ -81,6 +85,26 @@ async function activeRecipe(code: string) {
 }
 
 describe("createRecipe", () => {
+  it("mints the next free RCP-### when no code is given", async () => {
+    // The dialog no longer collects a code (client request 2026-12-22), so
+    // this is the path every real create takes.
+    const input = {
+      nameBn: "রেসিপি",
+      nameEn: "Minted Recipe",
+      outputStockItemId: FIX.itemId2,
+      items: [{ stockItemId: FIX.itemId, ratio: 100 }],
+      actorId: FIX.userId,
+    };
+    const a = await createRecipe(input);
+    const b = await createRecipe(input);
+
+    expect(a.code).toMatch(/^RCP-\d{3,}$/);
+    expect(b.code).toMatch(/^RCP-\d{3,}$/);
+    // Consecutive, not merely different: it is max + 1, never a count.
+    const n = (code: string) => Number(code.slice("RCP-".length));
+    expect(n(b.code)).toBe(n(a.code) + 1);
+  });
+
   it("rejects an empty item list", async () => {
     await expect(
       createRecipe(recipeInput(`${PREFIX}1`, { items: [] })),

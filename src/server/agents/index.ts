@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import { recordAudit } from "@/lib/audit";
+import { isUniqueViolation, nextSequentialCode } from "@/server/codes";
 
 /**
  * Agents (external parties, no login): catalog + CRUD. Material out/in is
@@ -43,17 +44,7 @@ export async function getAgent(id: string) {
  * with a generated one. Pure, so tests pin it without a database.
  */
 export function nextAgentCode(existingCodes: readonly string[]): string {
-  let max = 0;
-  for (const code of existingCodes) {
-    const m = /^AG-(\d+)$/.exec(code);
-    if (m) max = Math.max(max, Number(m[1]));
-  }
-  return `AG-${String(max + 1).padStart(3, "0")}`;
-}
-
-/** Prisma's unique-constraint violation (the code column is `@unique`). */
-function isUniqueViolation(e: unknown): boolean {
-  return typeof e === "object" && e !== null && (e as { code?: unknown }).code === "P2002";
+  return nextSequentialCode(existingCodes, "AG");
 }
 
 export async function createAgent(
