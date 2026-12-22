@@ -3,8 +3,9 @@
  * singleton settings, and the first admin.
  *
  * Run: pnpm exec prisma db seed  (registered in prisma7.config.ts)
- * Idempotent: safe to re-run; existing rows are left untouched, the admin is
- * only created when NO user exists yet (or when ADMIN_EMAIL matches none).
+ * Idempotent: safe to re-run; existing rows are left untouched. The
+ * ADMIN_EMAIL user is created when missing, and its password is re-synced
+ * to ADMIN_PASSWORD on every run (env is the source of truth).
  */
 import "dotenv/config";
 import bcrypt from "bcryptjs";
@@ -79,13 +80,21 @@ async function main() {
   });
   console.log("app settings: singleton");
 
-  // 5. First admin (only when no users exist)
-  const userCount = await prisma.user.count();
-  if (userCount === 0) {
-    const email = process.env.ADMIN_EMAIL?.trim() || "admin@grameenbiri.local";
-    const password = process.env.ADMIN_PASSWORD?.trim() || "admin12345";
-    const hash = await bcrypt.hash(password, 12);
-    const adminRole = await prisma.role.findUniqueOrThrow({ where: { code: "admin" } });
+  // 5. Admin bootstrap - the prod env is the source of truth: the ADMIN_EMAIL
+  // user is created when missing, and its password is re-synced to
+  // ADMIN_PASSWORD on every run (so a changed env value takes effect on the
+  // next seed, and a missing env falls back to the dev default).
+  const email = process.env.ADMIN_EMAIL?.trim() || "admin@grameenbiri.local";
+  const password = process.env.ADMIN_PASSWORD?.trim() || "admin12345";
+  const hash = await bcrypt.hash(password, 12);
+  const adminRole = await prisma.role.findUniqueOrThrow({ where: { code: "admin" } });
+
+  const admin = await prisma.user.findFirst({
+    where: { email },
+    include: { roles: { select: { roleId: true } } },
+  });
+
+  if (!admin) {
     const user = await prisma.user.create({
       data: {
         email,
@@ -99,7 +108,18 @@ async function main() {
     console.log(`admin created: ${email} (password from ADMIN_PASSWORD env or default)`);
     console.log(`  -> change it before sharing: ${user.id}`);
   } else {
-    console.log(`users exist (${userCount}) - admin bootstrap skipped`);
+    await prisma.user.update({
+      where: { id: admin.id },
+      data: { passwordHash: hash },
+    });
+    // Make sure the admin role link exists (composite PK - upsert is a no-op
+    // when it is already there).
+    await prisma.userRole.upsert({
+      where: { userId_roleId: { userId: admin.id, roleId: adminRole.id } },
+      update: {},
+      create: { userId: admin.id, roleId: adminRole.id },
+    });
+    console.log(`admin password synced from env: ${email}`);
   }
 }
 
