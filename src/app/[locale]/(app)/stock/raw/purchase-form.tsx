@@ -97,6 +97,16 @@ export function PurchaseForm({
         <legend className="mb-1 text-sm font-medium">{t("fieldPurchaseLines")}</legend>
         {/* The action reads rows by index, so the count travels with them. */}
         <input type="hidden" name="line_count" value={rows.length} />
+        {/* Column labels share the rows' grid so each header sits above its
+            control. Hidden on mobile, where the grid stacks single-column. */}
+        <div className="hidden min-w-0 grid-cols-[1fr_1fr_6rem_7rem_6rem_auto] gap-2 sm:grid">
+          <span className="text-xs font-medium text-muted-foreground">{t("fieldItem")}</span>
+          <span className="text-xs font-medium text-muted-foreground">{t("fieldWarehouse")}</span>
+          <span className="text-xs font-medium text-muted-foreground">{t("colUom")}</span>
+          <span className="text-xs font-medium text-muted-foreground">{t("colQty")}</span>
+          <span className="text-xs font-medium text-muted-foreground">{t("fieldLineAmount")}</span>
+          <span aria-hidden="true" />
+        </div>
         {rows.map((row, i) => (
           <div key={row.key} className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_6rem_7rem_6rem_auto]">
             <select

@@ -26,7 +26,6 @@ export async function BalancePanel({ rows }: { rows: BalanceRow[] }) {
                 <th className="px-4 py-3">{t("colItem")}</th>
                 <th className="px-4 py-3">{t("colWarehouse")}</th>
                 <th className="px-4 py-3">{t("colQuantity")}</th>
-                <th className="px-4 py-3">{t("colKind")}</th>
               </tr>
             </thead>
             <tbody>
@@ -52,15 +51,6 @@ export async function BalancePanel({ rows }: { rows: BalanceRow[] }) {
                           {t("lowStock")}
                         </Badge>
                       ) : null}
-                    </td>
-                    <td className="px-4 py-2.5 text-muted-foreground">
-                      {t(
-                        (r.kind === "blend"
-                          ? "kindBlend"
-                          : r.kind === "packaging_material"
-                            ? "kindPackaging"
-                            : "kindRaw") as "kindRaw",
-                      )}
                     </td>
                   </tr>
                 );
