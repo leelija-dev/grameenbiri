@@ -1,4 +1,10 @@
+"use client";
+
+import { useState } from "react";
+
 import { deleteEntryAction, saveEntriesAction } from "@/app/[locale]/(app)/agents/actions";
+import { Num } from "@/components/num";
+import { parseNum } from "@/lib/format";
 import { Link } from "@/i18n/navigation";
 
 type PickerOpt = { id: string; code: string };
@@ -29,6 +35,14 @@ export type EditEntry = {
  *
  * Responsive rather than dual-rendered (same reasoning as the old grid): one
  * set of inputs, so no duplicate `name`/`id` and one submit target.
+ *
+ * The Net field drives a LIVE "Expected finished product" readout beside it
+ * (client request 2026-12-22): the page passes the cumulative baseline from
+ * `expected.ts` - the same source as the /agents column, and it already
+ * counts the saved net of the row being edited - so the readout is
+ * baseline + editNet − typedNet = exactly what that column will show AFTER
+ * this entry saves. Scrap never feeds it (it pays 0 and is never delivered)
+ * and the date does not move a cumulative figure, so neither is typed in.
  */
 export function DailyEntryForm({
   agentId,
@@ -37,6 +51,7 @@ export function DailyEntryForm({
   canEdit,
   warehouses,
   biriItems,
+  expected,
   labels,
 }: {
   agentId: string;
@@ -48,9 +63,16 @@ export function DailyEntryForm({
   /** Finished-biri landing spot; empty list = sheet-only saving. */
   warehouses: PickerOpt[];
   biriItems: PickerOpt[];
+  /**
+   * Cumulative expected finished product BEFORE this entry (nullable, same
+   * rule as the /agents column: no data at all -> null -> "—"). It already
+   * includes the saved net of `edit`, which the readout adds back.
+   */
+  expected: number | null;
   labels: {
     date: string;
     net: string;
+    expected: string;
     scrap: string;
     note: string;
     save: string;
@@ -65,6 +87,19 @@ export function DailyEntryForm({
   const postBiri = warehouses.length > 0 && biriItems.length > 0;
   const field = "h-10 rounded-md border border-input bg-background px-2 text-sm";
   const today = new Date().toISOString().slice(0, 10);
+
+  // Controlled only so the readout can follow typing; everything else stays
+  // uncontrolled. Remount (the page keys this form on the edit target) is
+  // what re-seeds both the value and this state when ?edit= changes.
+  const [net, setNet] = useState(edit ? String(edit.net) : "");
+  const typed = parseNum(net);
+  const typedNet = Number.isFinite(typed) ? typed : 0; // empty/junk = nothing typed
+  // 3-decimal rounding, exactly like expected.ts's QTY, so the preview and
+  // the saved figure can never disagree on the last digit.
+  const live = Math.round(((expected ?? 0) + (edit?.net ?? 0) - typedNet) * 1000) / 1000;
+  // "—" only when the agent has NO data and nothing is typed - the same
+  // null rule expectedBiriFromTotals applies after the save.
+  const noData = expected === null && typedNet <= 0;
 
   return (
     <div className="flex flex-col gap-3 px-5 py-4">
@@ -116,11 +151,36 @@ export function DailyEntryForm({
             inputMode="decimal"
             min={0}
             step="any"
-            defaultValue={edit ? String(edit.net) : ""}
+            value={net}
+            onChange={(e) => setNet(e.target.value)}
             disabled={!canEdit}
             aria-label={labels.net}
             className={`${field} w-32 font-mono`}
           />
+        </div>
+
+        {/* LIVE expected finished product (client request 2026-12-22): the
+            Net field above is the only input that moves it - scrap pays 0
+            and the date does not touch a cumulative figure. Read-only, so
+            it has no name and never posts; negative = this entry would put
+            the agent past what the material handed out can account for
+            (flagged red, like the /agents column). */}
+        <div className="flex flex-col gap-1.5">
+          <span className="text-xs font-medium text-muted-foreground">
+            {labels.expected}
+          </span>
+          <span
+            id="de-expected"
+            className={`${field} flex w-40 items-center font-mono ${
+              !noData && live < 0 ? "text-destructive" : ""
+            }`}
+          >
+            {noData ? (
+              <span className="text-muted-foreground">—</span>
+            ) : (
+              <Num value={live} />
+            )}
+          </span>
         </div>
 
         <div className="flex flex-col gap-1.5">

@@ -5,9 +5,11 @@ import { nextAgentCode } from "@/server/agents";
 import { expectedBiriFromTotals, limitingExpected } from "./expected";
 
 /**
- * Pure pieces of the agent list's numbers: the limiting-material estimator,
- * the cumulative "expected biri" formula and the sequential `AG-###` handle
- * generator. No database - the DB-shaped bulk fetch is expectedBiriForAgents.
+ * Pure pieces of the agents' numbers: the limiting-material estimator, the
+ * cumulative "expected finished product" formula (the /agents column AND the
+ * entry form's live readout both run on it) and the sequential `AG-###`
+ * handle generator. No database - the DB-shaped bulk fetch is
+ * expectedBiriForAgents.
  */
 
 describe("limitingExpected (estimate from materials provided)", () => {

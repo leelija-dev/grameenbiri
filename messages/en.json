@@ -626,7 +626,7 @@
     "payRate": "Pay per biri",
     "colAgent": "Agent",
     "colAddress": "Address",
-    "colExpectedBiri": "Expected biri",
+    "colExpectedFinished": "Expected finished product",
     "colDays": "Days",
     "colStatus": "Status",
     "colActivity": "Activity",

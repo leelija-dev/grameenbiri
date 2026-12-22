@@ -18,20 +18,21 @@ test("give material to an agent", async ({ page }) => {
   // The list is a "who needs work" board: address + this week at a glance.
   await expect(page.locator("body")).toContainText("হাট রোড, বাড়ি ১২");
   // Column set (client request 2026-12-21): Materials / Days / Status /
-  // Activity are gone; Phone, Address and the cumulative Expected biri are
-  // in - pinned as a set so a drift in either direction fails here.
+  // Activity are gone; Phone, Address and the cumulative Expected finished
+  // product are in - pinned as a set so a drift in either direction fails here.
   await expect(page.locator("th")).toHaveText([
     "এজেন্ট",
     "ফোন নম্বর",
     "ঠিকানা",
     "প্রতি বিড়ি মজুরি",
-    "প্রত্যাশিত বিড়ি",
+    "প্রত্যাশিত প্রস্তুত পণ্য",
     "নিট",
     "বাকি",
     "হিসাব",
   ]);
-  // Bengali digits throughout: the expected biri renders via <Num/>, never
-  // Latin numerals (the address above proves the same for typed text).
+  // Bengali digits throughout: the expected finished product renders via
+  // <Num/>, never Latin numerals (the address above proves the same for
+  // typed text).
   await expect(
     page.locator("tbody tr", { hasText: "E2E-AG-1" }).first(),
   ).toContainText(/[০-৯]/);

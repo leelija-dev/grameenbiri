@@ -8,6 +8,7 @@ import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { prisma } from "@/lib/db";
 import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
 import { entryStockTarget } from "@/server/registers/records";
+import { expectedBiriForAgents } from "@/server/agents/expected";
 import {
   listAgentEntries,
   listAgentMovements,
@@ -42,12 +43,15 @@ export const metadata = { robots: { index: false, follow: false } };
  * form posts a DATE, and the server resolves that date's week record
  * (creating it on first use) - so any day can be entered at any time, and
  * each history row still shows which sheet (Sl. No.) it sits on. Nothing is
- * computed here either: every visual lives on /agent-report.
+ * computed here either: every visual lives on /agent-report, except the
+ * LIVE "Expected finished product" readout beside the Net field - its
+ * baseline comes from `expected.ts`, the very source the /agents column
+ * uses, so the two can never disagree.
  *
  * Tabs, filters, pager and the edit target all live in the URL, so refresh,
  * back-button and shared links land on exactly the same view - server
- * rendered, no client JS. `register.read` sees it all; writes need
- * `register.entry` (the week's own gate, per PLAN §6).
+ * rendered; only the entry form hydrates, for that live readout. `register.read`
+ * sees it all; writes need `register.entry` (the week's own gate, per PLAN §6).
  *
  * Banners: messages come from two namespaces - this page's own actions
  * (Agents) and the entry actions (Registers) - so each is mapped with its
@@ -188,6 +192,7 @@ export default async function AgentDetailPage({
     warehouses,
     items,
     biriItems,
+    expectedNow,
   ] = await Promise.all([
     tab === "entries" && wantList
       ? listAgentEntries(id, { ...filters, ...pageArgs })
@@ -239,6 +244,13 @@ export default async function AgentDetailPage({
           select: { id: true, code: true },
         })
       : Promise.resolve([]),
+    // The entries form's LIVE "Expected finished product" readout: the same
+    // cumulative baseline the /agents column shows, for this one agent (the
+    // three bulk queries in expected.ts, scoped to [id]). Same gate as the
+    // form itself, which only exists for a sheet reader.
+    tab === "entries" && wantList
+      ? expectedBiriForAgents([id]).then((m) => m.get(id) ?? null)
+      : Promise.resolve(null),
   ]);
 
   // --- edit prefills ------------------------------------------------------
@@ -408,15 +420,22 @@ export default async function AgentDetailPage({
             <>
               <section className="rounded-2xl border border-border bg-card">
                 <DailyEntryForm
+                  // Client-side ?edit= swaps the prefilled row WITHOUT
+                  // remounting (same React rule the date input's key works
+                  // around); the key re-seeds the controlled Net field and
+                  // its live readout from the new edit target.
+                  key={editEntry ? `edit-${editEntry.entryId}` : "new"}
                   agentId={id}
                   returnTo={returnTo}
                   edit={editEntry}
                   canEdit={canEntry}
                   warehouses={warehouses}
                   biriItems={biriItems}
+                  expected={expectedNow}
                   labels={{
                     date: tr("colDate"),
                     net: tr("colNet"),
+                    expected: t("colExpectedFinished"),
                     scrap: tr("colScrap"),
                     note: tr("fieldNote"),
                     save: tr("save"),

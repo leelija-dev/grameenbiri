@@ -1,7 +1,8 @@
 import { prisma } from "@/lib/db";
 
 /**
- * CUMULATIVE "expected biri" for the agent list (client decision 2026-12-21):
+ * CUMULATIVE "expected finished product" for the agent list AND the daily
+ * entry form's live readout (client decisions 2026-12-21 / 2026-12-22):
  *
  *   expected = limiting(Σ provided_m ÷ consumptionPerPic_m) − Σ biri already received
  *
@@ -58,7 +59,7 @@ type AgentTotals = { provided: Map<string, number>; received: number };
  * One pass over the whole list page: rates (per-agent material lists, with
  * the same "no list configured yet -> every active raw with a rate" fallback
  * as `footerMaterials`) plus movements/daily entries, in three bulk queries.
- * Returns `agentId -> expected biri | null`.
+ * Returns `agentId -> expected finished product | null`.
  */
 export async function expectedBiriForAgents(
   agentIds: string[],

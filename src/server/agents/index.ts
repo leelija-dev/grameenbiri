@@ -4,7 +4,9 @@ import { recordAudit } from "@/lib/audit";
 /**
  * Agents (external parties, no login): catalog + CRUD. Material out/in is
  * posted by the agent page's Movements section (register record movements),
- * and the cumulative "expected biri" column is computed in expected.ts.
+ * and the cumulative "expected finished product" figure is computed in
+ * expected.ts (the /agents column and the entry form's live readout both
+ * read it).
  *
  * Rehomed from `server/registers/agents.ts`: the agent list is no longer a
  * register concern, it is the app's primary workspace.

@@ -34,8 +34,8 @@ const ERR: Record<string, { ns: Ns; key: string }> = {
 /**
  * Agent list - the app's front door after the register removal: not just a
  * directory, but a "who needs work" board. Every row carries the CURRENT
- * week at a glance (net, latest DUE) plus the CUMULATIVE expected biri
- * (material handed out ÷ consumptionPerPic, minus biri already back), so
+ * week at a glance (net, latest DUE) plus the CUMULATIVE expected finished
+ * product (material handed out ÷ consumptionPerPic, minus biri already back), so
  * nobody has to open an agent to find out where things stand.
  *
  * Two renderings of the SAME data (the repo-wide list pattern): a table from
@@ -158,7 +158,7 @@ export default async function AgentsPage({
                 <th className="px-4 py-3">{tr("fieldPhone")}</th>
                 <th className="px-4 py-3">{t("colAddress")}</th>
                 <th className="px-4 py-3">{t("payRate")}</th>
-                <th className="px-4 py-3">{t("colExpectedBiri")}</th>
+                <th className="px-4 py-3">{t("colExpectedFinished")}</th>
                 <th className="px-4 py-3">{tr("fNet")}</th>
                 <th className="px-4 py-3">{tr("fDue")}</th>
                 <th className="px-4 py-3 text-right">{t("openStatement")}</th>
@@ -251,7 +251,7 @@ export default async function AgentsPage({
                     value: <span className="font-mono">{Number(a.payPerBiri)}</span>,
                   },
                   {
-                    label: t("colExpectedBiri"),
+                    label: t("colExpectedFinished"),
                     value:
                       expected === null ? (
                         <span className="text-muted-foreground">—</span>
