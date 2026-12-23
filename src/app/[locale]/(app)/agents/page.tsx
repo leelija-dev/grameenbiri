@@ -35,7 +35,8 @@ const ERR: Record<string, { ns: Ns; key: string }> = {
  * Agent list - the app's front door after the register removal: not just a
  * directory, but a "who needs work" board. Every row carries the CURRENT
  * week at a glance (net, latest DUE) plus the CUMULATIVE expected finished
- * product (material handed out ÷ consumptionPerPic, minus biri already back), so
+ * product (material handed out ÷ consumptionPerPic, minus biri already back
+ * - net AND scrap, since both consumed material; scrap just pays 0), so
  * nobody has to open an agent to find out where things stand.
  *
  * Two renderings of the SAME data (the repo-wide list pattern): a table from

@@ -87,6 +87,20 @@ describe("expectedBiriFromTotals", () => {
     expect(expectedBiriFromTotals([{ ...tobacco, provided: 1000 }], 1500)).toBe(500);
   });
 
+  it("subtracts scrap with the same weight as net (received = net + scrap)", () => {
+    // 1000 g @ 0.5 -> 2000 biri of material headroom; the day came back as
+    // 1400 standard + 600 off-quality. Both are delivered product that ate
+    // material, so 1400 + 600 = 2000 -> exactly 0 left. (Scrap paying 0 is
+    // formulas.ts's hapta rule, not this column's business.)
+    expect(expectedBiriFromTotals([{ ...tobacco, provided: 1000 }], 1400 + 600)).toBe(0);
+  });
+
+  it("treats a scrap-only agent as data (negative), never as 'no data'", () => {
+    // Nothing standard came back, only 100 scrap against spent material:
+    // a real negative, not the "—" placeholder.
+    expect(expectedBiriFromTotals([{ ...tobacco, provided: 0 }], 100)).toBe(-100);
+  });
+
   it("goes negative (unclamped) when more biri came back than expected", () => {
     expect(expectedBiriFromTotals([{ ...tobacco, provided: 1000 }], 2500)).toBe(-500);
   });

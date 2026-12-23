@@ -44,8 +44,8 @@ export const metadata = { robots: { index: false, follow: false } };
  * (creating it on first use) - so any day can be entered at any time, and
  * each history row still shows which sheet (Sl. No.) it sits on. Nothing is
  * computed here either: every visual lives on /agent-report, except the
- * LIVE "Expected finished product" readout beside the Net field - its
- * baseline comes from `expected.ts`, the very source the /agents column
+ * LIVE "Expected finished product" readout beside the Net and Scrap fields -
+ * its baseline comes from `expected.ts`, the very source the /agents column
  * uses, so the two can never disagree.
  *
  * Tabs, filters, pager and the edit target all live in the URL, so refresh,

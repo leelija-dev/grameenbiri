@@ -29,12 +29,17 @@ test("entry across three tabs, always editable, visuals on the report", async ({
   // LIVE "Expected finished product" beside Net: typing net must move the
   // figure by the amount typed, and clearing it must land back on exactly
   // the baseline (no arithmetic here - unit tests own the formula; this
-  // pins that the readout reacts at all).
+  // pins that the readout reacts at all). Scrap moves it too (1:1, since
+  // scrap counts as received even though it pays 0).
   const expected = page.locator("#de-expected");
   const baseline = await expected.innerText();
   await page.locator("#de-net").fill("100");
   await expect(expected).not.toHaveText(baseline);
   await page.locator("#de-net").fill("");
+  await expect(expected).toHaveText(baseline);
+  await page.locator("#de-scrap").fill("100");
+  await expect(expected).not.toHaveText(baseline);
+  await page.locator("#de-scrap").fill("");
   await expect(expected).toHaveText(baseline);
 
   // Three tabs, straight from the URL - each entry type has its own panel.

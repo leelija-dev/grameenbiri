@@ -11,8 +11,14 @@ import { prisma } from "@/lib/db";
  *                 material across ALL of the agent's records - the same
  *                 definition the register footer uses, so the two can never
  *                 disagree;
- *   received    = Σ daily-entry netQty (standard biri only; scrap pays 0 and
- *                 is not delivered, so it never counts as delivered biri).
+ *   received    = Σ daily-entry (netQty + scrapQty) - net AND scrap (client
+ *                 2026-12-23: scrap is still delivered finished product - it
+ *                 lands in warehouse stock and consumed material like net,
+ *                 just off-quality - so it counts here 1:1, keeping expected
+ *                 consistent with the footer's (net + scrap) expense).
+ *                 Scrap pays 0 everywhere money is computed: that rule lives
+ *                 in `formulas.ts` (hapta = netTotal × pay_per_biri) and is
+ *                 untouched by this function.
  *
  * NOT week-scoped: it walks every record/movement/entry the agent has, keyed
  * on nothing but the rows themselves, so the date-wise entry work (another
@@ -81,7 +87,7 @@ export async function expectedBiriForAgents(
       select: {
         agentId: true,
         movements: { select: { kind: true, stockItemId: true, quantity: true } },
-        dailyEntries: { select: { netQty: true } },
+        dailyEntries: { select: { netQty: true, scrapQty: true } },
       },
     }),
     prisma.stockItem.findMany({
@@ -112,7 +118,11 @@ export async function expectedBiriForAgents(
       if (!PROVIDED_KINDS.has(mv.kind)) continue;
       t.provided.set(mv.stockItemId, (t.provided.get(mv.stockItemId) ?? 0) + Number(mv.quantity));
     }
-    for (const entry of record.dailyEntries) t.received += Number(entry.netQty);
+    // Scrap counts too (1:1): it consumed material and came back, only the
+    // money side of it (hapta/DUE) stays net-only in formulas.ts.
+    for (const entry of record.dailyEntries) {
+      t.received += Number(entry.netQty) + Number(entry.scrapQty);
+    }
   }
 
   for (const [agentId, t] of totals) {

@@ -36,13 +36,16 @@ export type EditEntry = {
  * Responsive rather than dual-rendered (same reasoning as the old grid): one
  * set of inputs, so no duplicate `name`/`id` and one submit target.
  *
- * The Net field drives a LIVE "Expected finished product" readout beside it
- * (client request 2026-12-22): the page passes the cumulative baseline from
- * `expected.ts` - the same source as the /agents column, and it already
- * counts the saved net of the row being edited - so the readout is
- * baseline + editNet − typedNet = exactly what that column will show AFTER
- * this entry saves. Scrap never feeds it (it pays 0 and is never delivered)
- * and the date does not move a cumulative figure, so neither is typed in.
+ * The Net and Scrap fields drive a LIVE "Expected finished product" readout
+ * beside them (client request 2026-12-22; scrap joined it 2026-12-23): the
+ * page passes the cumulative baseline from `expected.ts` - the same source
+ * as the /agents column - and it already counts the saved net AND scrap of
+ * the row being edited, so the readout is
+ * baseline + editNet + editScrap − typedNet − typedScrap = exactly what that
+ * column will show AFTER this entry saves. Scrap counts here 1:1 (it is
+ * delivered finished product) yet still pays 0 - that money rule lives in
+ * `formulas.ts`, not here. The date does not move a cumulative figure, so
+ * it is never typed in.
  */
 export function DailyEntryForm({
   agentId,
@@ -66,7 +69,7 @@ export function DailyEntryForm({
   /**
    * Cumulative expected finished product BEFORE this entry (nullable, same
    * rule as the /agents column: no data at all -> null -> "—"). It already
-   * includes the saved net of `edit`, which the readout adds back.
+   * includes the saved net AND scrap of `edit`, which the readout adds back.
    */
   expected: number | null;
   labels: {
@@ -90,16 +93,23 @@ export function DailyEntryForm({
 
   // Controlled only so the readout can follow typing; everything else stays
   // uncontrolled. Remount (the page keys this form on the edit target) is
-  // what re-seeds both the value and this state when ?edit= changes.
+  // what re-seeds both values and this state when ?edit= changes.
   const [net, setNet] = useState(edit ? String(edit.net) : "");
+  const [scrap, setScrap] = useState(edit ? String(edit.scrap) : "");
   const typed = parseNum(net);
   const typedNet = Number.isFinite(typed) ? typed : 0; // empty/junk = nothing typed
+  const typedScrapNum = parseNum(scrap);
+  const typedScrap = Number.isFinite(typedScrapNum) ? typedScrapNum : 0;
   // 3-decimal rounding, exactly like expected.ts's QTY, so the preview and
-  // the saved figure can never disagree on the last digit.
-  const live = Math.round(((expected ?? 0) + (edit?.net ?? 0) - typedNet) * 1000) / 1000;
+  // the saved figure can never disagree on the last digit. Scrap moves it
+  // 1:1 too - it counts as received in expected.ts (but pays 0).
+  const live =
+    Math.round(
+      ((expected ?? 0) + (edit?.net ?? 0) + (edit?.scrap ?? 0) - typedNet - typedScrap) * 1000,
+    ) / 1000;
   // "—" only when the agent has NO data and nothing is typed - the same
   // null rule expectedBiriFromTotals applies after the save.
-  const noData = expected === null && typedNet <= 0;
+  const noData = expected === null && typedNet <= 0 && typedScrap <= 0;
 
   return (
     <div className="flex flex-col gap-3 px-5 py-4">
@@ -159,12 +169,13 @@ export function DailyEntryForm({
           />
         </div>
 
-        {/* LIVE expected finished product (client request 2026-12-22): the
-            Net field above is the only input that moves it - scrap pays 0
-            and the date does not touch a cumulative figure. Read-only, so
-            it has no name and never posts; negative = this entry would put
-            the agent past what the material handed out can account for
-            (flagged red, like the /agents column). */}
+        {/* LIVE expected finished product (client request 2026-12-22; scrap
+            joined 2026-12-23): Net AND Scrap above are the inputs that move
+            it - scrap counts as received 1:1 while still paying 0, and the
+            date does not touch a cumulative figure. Read-only, so it has no
+            name and never posts; negative = this entry would put the agent
+            past what the material handed out can account for (flagged red,
+            like the /agents column). */}
         <div className="flex flex-col gap-1.5">
           <span className="text-xs font-medium text-muted-foreground">
             {labels.expected}
@@ -197,7 +208,8 @@ export function DailyEntryForm({
             inputMode="decimal"
             min={0}
             step="any"
-            defaultValue={edit ? String(edit.scrap) : ""}
+            value={scrap}
+            onChange={(e) => setScrap(e.target.value)}
             disabled={!canEdit}
             aria-label={labels.scrap}
             className={`${field} w-32 font-mono`}
