@@ -75,7 +75,7 @@ export function MovementHistory({
             {rows.map((m) => (
               <tr key={m.id} className="border-b border-border/50 last:border-0">
                 <td className="whitespace-nowrap px-4 py-2.5 text-xs text-muted-foreground">
-                  {m.occurredAt.toISOString().slice(0, 10)}
+                  {m.displayDate.toISOString().slice(0, 10)}
                 </td>
                 <td className="px-4 py-2.5">{badge(m.kind)}</td>
                 <td className="px-4 py-2.5">
@@ -109,7 +109,7 @@ export function MovementHistory({
                 label: labels.when,
                 value: (
                   <span className="text-xs font-normal text-muted-foreground">
-                    {m.occurredAt.toISOString().slice(0, 10)}
+                    {m.displayDate.toISOString().slice(0, 10)}
                   </span>
                 ),
               },

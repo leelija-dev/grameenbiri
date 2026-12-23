@@ -18,6 +18,7 @@ import {
   updateRecordMovement,
   updateRecordPayment,
 } from "@/server/registers/records";
+import { listMovements } from "@/server/stock/movements";
 
 import {
   FIX,
@@ -483,6 +484,36 @@ describe("saveDailyEntries -> finished biri stock", () => {
       },
     });
     expect(Number(bal.quantity)).toBe(1100);
+  });
+
+  // The assign picker and the ledgers read the SHEET date; `occurredAt` keeps
+  // the save time because reports and payment history read it (client
+  // decision 2026-12-23: display the entry date, store the save time).
+  it("shows the ENTRY date on the row while occurredAt stays the save time", async () => {
+    await setBalance(0, FIX.itemId2, FIX.warehouseId);
+    await saveDailyEntries(
+      FIX.recordId,
+      [{ dateIso: "2026-12-01", net: 500, scrap: 0 }],
+      admin,
+      stock,
+    );
+
+    const entry = await prisma.registerDailyEntry.findUniqueOrThrow({
+      where: {
+        weeklyRecordId_entryDate: { weeklyRecordId: FIX.recordId, entryDate: new Date("2026-12-01") },
+      },
+    });
+    const rows = await listMovements({ kind: "biri_received", take: 100 });
+    const row = rows.find((r) => r.refId === entry.id && r.refType === "daily_entry:net");
+    expect(row, "the net posting must be listed").toBeDefined();
+
+    // What the picker / ledger show: the date picked at entry time.
+    expect(row!.displayDate.toISOString().slice(0, 10)).toBe("2026-12-01");
+    // What the database keeps: when the save ran (reports read this).
+    expect(row!.occurredAt.getTime()).toBeGreaterThan(Date.now() - 60_000);
+    // A non-daily-entry movement shows its own timestamp - no change there.
+    const other = rows.find((r) => !r.refType?.startsWith("daily_entry:"));
+    if (other) expect(other.displayDate).toEqual(other.occurredAt);
   });
 
   it("re-saving posts only the delta, and a clear reverses it", async () => {

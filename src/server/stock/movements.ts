@@ -417,7 +417,7 @@ function whereFor(filters: MovementFilters) {
 }
 
 export async function listMovements(filters: MovementFilters = {}) {
-  return prisma.stockMovement.findMany({
+  const rows = await prisma.stockMovement.findMany({
     where: whereFor(filters),
     orderBy: { occurredAt: "desc" },
     take: filters.take ?? 100,
@@ -428,6 +428,39 @@ export async function listMovements(filters: MovementFilters = {}) {
       enteredBy: { select: { name: true } },
     },
   });
+  return withDisplayDates(rows);
+}
+
+/**
+ * The date a movement row should SHOW - `occurredAt` for everything except a
+ * daily entry's stock postings.
+ *
+ * Those postings keep `occurredAt = when the save ran` in the database, on
+ * purpose: reports and payment history read that timestamp and must not move
+ * when a sheet date is corrected. But the assign picker and the ledgers have
+ * to read like the SHEET - an entry written for 24 Nov and saved on the 23rd
+ * shows "2026-11-24" here, never the save day.
+ */
+async function withDisplayDates<
+  T extends { refType: string | null; refId: string | null; occurredAt: Date },
+>(rows: T[]): Promise<(T & { displayDate: Date })[]> {
+  const entryIds = [
+    ...new Set(
+      rows
+        .filter((r) => r.refType?.startsWith("daily_entry:") && r.refId)
+        .map((r) => r.refId as string),
+    ),
+  ];
+  if (entryIds.length === 0) return rows.map((r) => ({ ...r, displayDate: r.occurredAt }));
+
+  const entries = await prisma.registerDailyEntry.findMany({
+    where: { id: { in: entryIds } },
+    select: { id: true, entryDate: true },
+  });
+  const byId = new Map(entries.map((e) => [e.id, e.entryDate]));
+  // A posting whose entry row is gone (never happens - they commit together)
+  // falls back to the timestamp rather than showing nothing.
+  return rows.map((r) => ({ ...r, displayDate: (r.refId ? byId.get(r.refId) : undefined) ?? r.occurredAt }));
 }
 
 /** Row count matching listMovements' filters (pagination for the ledgers). */

@@ -39,6 +39,32 @@ beforeEach(async () => {
 const onlyMinted = () => prisma.recipe.findFirstOrThrow({ where: { code: { startsWith: MINTED } } });
 const mintedCount = () => prisma.recipe.count({ where: { code: { startsWith: MINTED } } });
 
+/**
+ * A staff member with ONLY the agent_handler role - the profile that runs
+ * batches. Fixed id so the row is reused across runs instead of piling up.
+ */
+async function seedHandler(): Promise<string> {
+  const id = "svc-recipe-handler";
+  await prisma.user.upsert({
+    where: { id },
+    update: { isActive: true, deletedAt: null },
+    create: {
+      id,
+      email: "svc-recipe-handler@grameenbiri.local",
+      name: "Svc Handler",
+      passwordHash: "not-a-real-hash",
+      locale: "en",
+    },
+  });
+  const role = await prisma.role.findUniqueOrThrow({ where: { code: "agent_handler" } });
+  await prisma.userRole.upsert({
+    where: { userId_roleId: { userId: id, roleId: role.id } },
+    update: {},
+    create: { userId: id, roleId: role.id },
+  });
+  return id;
+}
+
 function recipeForm(
   overrides: Record<string, string> = {},
   items: Array<{ id: string; ratio: string }> = [{ id: FIX.itemId, ratio: "100" }],
@@ -139,12 +165,38 @@ describe("setRecipeStatusAction", () => {
     expect(lastRedirect()).toBe("/stock/recipes?err=item");
   });
 
+  it("refuses a user with neither code", async () => {
+    actAs("no-such-user");
+    await expect(
+      setRecipeStatusAction(form({ id: "whatever", status: "active" })),
+    ).rejects.toMatchObject({ name: "PermissionDenied" });
+  });
+
   it("activates a recipe", async () => {
     await createRecipeAction(recipeForm()).catch(() => undefined);
     const recipe = await onlyMinted();
 
     await setRecipeStatusAction(form({ id: recipe.id, status: "active" })).catch(() => undefined);
 
+    expect(lastRedirect()).toBe("/stock/recipes?msg=status");
+    const after = await prisma.recipe.findFirstOrThrow({ where: { id: recipe.id } });
+    expect(after.status).toBe("active");
+  });
+
+  // The staff recipe→batch flow (2026-12-23): `recipe.activate` lets the
+  // handler who RUNS batches flip a draft live themselves, while creating
+  // one stays behind `recipe.manage` (admin-only, like items/warehouses).
+  it("lets an agent handler activate, but still refuses them create", async () => {
+    await createRecipeAction(recipeForm()).catch(() => undefined); // admin mints it
+    const recipe = await onlyMinted();
+    const handlerId = await seedHandler();
+
+    actAs(handlerId);
+    await expect(
+      createRecipeAction(recipeForm({ nameEn: "Handler Recipe" })),
+    ).rejects.toMatchObject({ name: "PermissionDenied" });
+
+    await setRecipeStatusAction(form({ id: recipe.id, status: "active" })).catch(() => undefined);
     expect(lastRedirect()).toBe("/stock/recipes?msg=status");
     const after = await prisma.recipe.findFirstOrThrow({ where: { id: recipe.id } });
     expect(after.status).toBe("active");

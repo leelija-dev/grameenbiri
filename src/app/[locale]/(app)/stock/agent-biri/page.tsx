@@ -172,7 +172,7 @@ export default async function AgentBiriPage({
     const formItems = biriItems.length > 0 ? biriItems : items;
     const receivedOpts = received.map((m) => ({
       movementId: m.id,
-      label: `${m.occurredAt.toISOString().slice(0, 10)} · ${m.stockItem.code} · ${Number(m.quantity)}`,
+      label: `${m.displayDate.toISOString().slice(0, 10)} · ${m.stockItem.code} · ${Number(m.quantity)}`,
     }));
 
     panel = (

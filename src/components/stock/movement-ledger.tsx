@@ -65,7 +65,7 @@ export async function MovementLedger({
             {movements.map((m) => (
               <tr key={m.id} className="border-b border-border/50 last:border-0">
                 <td className="whitespace-nowrap px-4 py-2.5 text-xs text-muted-foreground">
-                  {m.occurredAt.toLocaleDateString()}
+                  {m.displayDate.toLocaleDateString()}
                 </td>
                 <td className="px-4 py-2.5">
                   <Badge variant="secondary">{kindLabel(m.kind)}</Badge>
@@ -101,7 +101,7 @@ export async function MovementLedger({
                 label: t("colWhen"),
                 value: (
                   <span className="text-xs font-normal text-muted-foreground">
-                    {m.occurredAt.toLocaleDateString()}
+                    {m.displayDate.toLocaleDateString()}
                   </span>
                 ),
               },

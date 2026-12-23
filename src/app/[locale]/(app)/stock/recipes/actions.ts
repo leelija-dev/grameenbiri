@@ -61,7 +61,10 @@ export async function createRecipeAction(formData: FormData): Promise<void> {
 export async function setRecipeStatusAction(formData: FormData): Promise<void> {
   const session = await auth();
   if (!session?.user?.id) redirect("/login");
-  await requirePermission(session.user.id, "recipe.manage");
+  // Narrower than recipe.manage on purpose: flipping a draft live (or
+  // archiving) is what the staff who RUN batches need, while creating and
+  // editing recipes stays admin-only.
+  await requirePermission(session.user.id, "recipe.activate");
   const locale = await getLocale();
 
   const id = String(formData.get("id") ?? "");
