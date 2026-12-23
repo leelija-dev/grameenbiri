@@ -4,8 +4,11 @@ import { ADMIN, IDS, goto, login, saveEntry, weekIso } from "./helpers";
 
 // Journey 7: the stock split (2026-12-17), reworked 2026-12-21.
 //
-//   Packaging entry  = MONEY + COUNTS ONLY (it never moves stock). The modal
-//                      is gone: ONE inline form sits above the history.
+//   Packaging entry  = MONEY + COUNTS + the packaged IN. The modal is gone:
+//                      ONE inline form sits above the history; a counted row
+//                      posts `from_packaging` straight into stock (client
+//                      decision 2026-12-23 - no receipt tab), a money-only
+//                      row posts nothing.
 //   Agent Biri       = balance | assign | ledger  (URL-synced tabs; NO receive
 //                      tab - the agent statement's daily entries post the
 //                      biri_received inflows, client request 2026-12-21)
@@ -29,7 +32,7 @@ async function balanceOf(page: Page, itemCode: string): Promise<number> {
   );
 }
 
-test("a packaging entry is money and counts only - it never moves stock", async ({ page }) => {
+test("a money-only packaging entry posts no stock", async ({ page }) => {
   await login(page, ADMIN.email, ADMIN.password);
 
   await goto(page, "/stock/raw");
@@ -41,10 +44,12 @@ test("a packaging entry is money and counts only - it never moves stock", async 
   await page.locator("#pk-work").fill("500");
   await page.locator("#pk-pay").fill("200");
 
-  // The source-biri lines and the output warehouse are GONE: the OUT lives
-  // on an assignment now (and the IN went away with the receipt tab).
+  // The source-biri lines are GONE: the OUT lives on an assignment now. The
+  // form instead carries the brand counts and the warehouse they land in -
+  // both left alone here, because a money-only row needs neither.
   await expect(page.locator('select[name="src_item_0"]')).toHaveCount(0);
-  await expect(page.locator("#pk-out-wh")).toHaveCount(0);
+  await expect(page.locator("#pk-out-wh")).toBeVisible();
+  await expect(page.locator("#pk-out-wh")).toHaveValue("");
 
   await page.locator('form:has(#pk-date) button[type="submit"]').click();
   await expect(page.getByText("এন্ট্রি সেভ হয়েছে।")).toBeVisible();
@@ -66,6 +71,38 @@ test("a packaging entry is money and counts only - it never moves stock", async 
   // The warehouse agrees: tobacco is untouched by the entry.
   await goto(page, "/stock/raw");
   expect(await balanceOf(page, "E2E-TOBACCO")).toBe(tobaccoBefore);
+});
+
+test("a counted packaging entry receives the packets into stock", async ({ page }) => {
+  await login(page, ADMIN.email, ADMIN.password);
+
+  // The conversion maps every brand to E2E-BLEND, so the packets this row
+  // packs land on the Raw material balance - asserted there at the end.
+  await goto(page, "/stock/raw");
+  const blendBefore = await balanceOf(page, "E2E-BLEND");
+
+  await goto(page, `/packaging-agents/${IDS.packager}?tab=entries`);
+  await page.locator("#pk-date").fill("2026-11-02"); // no other journey uses this day
+  await page.locator("#pk-bindu").fill("10");
+  await page.locator("#pk-gram").fill("5");
+  await page.locator("#pk-work").fill("300");
+  await page.locator("#pk-pay").fill("0");
+  await page.locator("#pk-out-wh").selectOption(IDS.wh);
+  await page.locator('form:has(#pk-date) button[type="submit"]').click();
+
+  await expect(page).toHaveURL(/msg=created/);
+
+  // Below md the row renders as a card, so assert on values as text. The
+  // e2e locale is Bengali, so the counts come back as Bengali digits.
+  const row = page
+    .locator("tbody tr:visible, li:visible")
+    .filter({ hasText: "2026-11-02" });
+  await expect(row).toBeVisible();
+  await expect(row).toContainText("১৫"); // Total Pic = 10 + 5
+
+  // ...and the stock actually moved: +15 under E2E-BLEND, one line per brand.
+  await goto(page, "/stock/raw");
+  expect(await balanceOf(page, "E2E-BLEND")).toBe(blendBefore + 15);
 });
 
 test("biri arrives via daily entries and is handed to a packer", async ({ page }) => {

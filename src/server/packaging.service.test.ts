@@ -22,10 +22,12 @@ import { FIX, seedFixtures } from "../../test/service-fixtures";
  * and the correction cascade: fixing one day must recompute every later day,
  * atomically.
  *
- * Stock split (2026-12-17): an entry is MONEY + COUNTS ONLY. It posts no
- * movement - the OUT lives on a BiriAssignment (Agent Biri menu) and the IN
- * on a PackagingBatchReceipt (Packaged Product menu) - so the old stock-draw
- * suite is replaced by a pin that an entry can never move stock.
+ * Stock: the biri OUT lives on a BiriAssignment (Agent Biri menu) and the
+ * packaged IN is posted by the ENTRY ITSELF - one `from_packaging` line per
+ * counted brand, into the chosen output warehouse (client decision
+ * 2026-12-23: "add it to stock directly, no receipt tab"). A money-only row
+ * still posts nothing, and the mapping/warehouse refusals write nothing at
+ * all.
  */
 
 beforeAll(seedFixtures);
@@ -106,7 +108,15 @@ describe("createPackagingEntry validation", () => {
 describe("server-computed totals", () => {
   it("sums bindu+gram+filter+other into totalPic and ignores bag", async () => {
     const created = await createPackagingEntry(
-      entry("2026-12-01", { bindu: 100, gram: 50, filter: 25, other: 5, bag: 999, work: 0 }),
+      entry("2026-12-01", {
+        bindu: 100,
+        gram: 50,
+        filter: 25,
+        other: 5,
+        bag: 999,
+        work: 0,
+        outputWarehouseId: FIX.warehouseId,
+      }),
     );
     expect(Number(created.totalPic)).toBe(180);
     expect(Number(created.bag)).toBe(999); // stored, but not part of Total Pic
@@ -114,7 +124,13 @@ describe("server-computed totals", () => {
 
   it("rounds totalPic to 3 decimals", async () => {
     const created = await createPackagingEntry(
-      entry("2026-12-01", { bindu: 0.1, gram: 0.2, filter: 0.3, other: 0 }),
+      entry("2026-12-01", {
+        bindu: 0.1,
+        gram: 0.2,
+        filter: 0.3,
+        other: 0,
+        outputWarehouseId: FIX.warehouseId,
+      }),
     );
     expect(Number(created.totalPic)).toBe(0.6);
   });
@@ -148,7 +164,9 @@ describe("server-computed totals", () => {
   });
 
   it("writes an audit row", async () => {
-    const created = await createPackagingEntry(entry("2026-12-01", { work: 500, bindu: 40 }));
+    const created = await createPackagingEntry(
+      entry("2026-12-01", { work: 500, bindu: 40, outputWarehouseId: FIX.warehouseId }),
+    );
     const audit = await prisma.auditLog.findFirst({
       where: { action: "packaging_entry_created", entityId: created.id },
     });
@@ -156,28 +174,94 @@ describe("server-computed totals", () => {
   });
 });
 
-describe("an entry never moves stock", () => {
-  it("posts no movement for any entry (stock lives in menus 2 and 3)", async () => {
-    await prisma.stockBalance.update({
-      where: { stockItemId_warehouseId: { stockItemId: FIX.itemId, warehouseId: FIX.warehouseId } },
-      data: { quantity: 1000 },
+describe("the packaged IN is posted by the entry", () => {
+  const stockBalance = async (warehouseId: string = FIX.warehouseId): Promise<number> => {
+    const row = await prisma.stockBalance.findUnique({
+      where: { stockItemId_warehouseId: { stockItemId: FIX.itemId, warehouseId } },
     });
-    const before = await prisma.stockMovement.count({ where: { refType: "packaging_entry" } });
+    return row ? Number(row.quantity) : Number.NaN;
+  };
 
-    await createPackagingEntry(entry("2026-12-01", { bindu: 120, work: 500 }));
-
-    expect(await prisma.packagingEntry.count()).toBe(1);
-    expect(await prisma.stockMovement.count({ where: { refType: "packaging_entry" } })).toBe(before);
-
-    const balance = await prisma.stockBalance.findUnique({
-      where: { stockItemId_warehouseId: { stockItemId: FIX.itemId, warehouseId: FIX.warehouseId } },
-    });
-    expect(Number(balance?.quantity)).toBe(1000);
-
-    // Put the fixture balance back: other suites assume the seeded value.
+  beforeEach(async () => {
     await prisma.stockBalance.update({
       where: { stockItemId_warehouseId: { stockItemId: FIX.itemId, warehouseId: FIX.warehouseId } },
       data: { quantity: 0 },
+    });
+  });
+
+  it("posts one from_packaging line per counted brand, into the output warehouse", async () => {
+    const created = await createPackagingEntry(
+      entry("2026-12-01", { bindu: 10, gram: 5, work: 500, outputWarehouseId: FIX.warehouseId }),
+    );
+
+    const moves = await prisma.stockMovement.findMany({
+      where: { refType: "packaging_entry", refId: created.id },
+      orderBy: { quantity: "asc" },
+    });
+    expect(moves).toHaveLength(2); // bindu 10 + gram 5, one line each
+    expect(moves.map((m) => m.kind)).toEqual(["from_packaging", "from_packaging"]);
+    expect(moves.map((m) => Number(m.quantity))).toEqual([5, 10]);
+    expect(new Set(moves.map((m) => m.warehouseId))).toEqual(new Set([FIX.warehouseId]));
+
+    expect(await stockBalance()).toBe(15);
+    // The counts land on the row too - Total Pic is why it is here.
+    const row = await prisma.packagingEntry.findFirstOrThrow({ where: { id: created.id } });
+    expect(Number(row.totalPic)).toBe(15);
+  });
+
+  it("posts nothing for a money-only row", async () => {
+    const created = await createPackagingEntry(entry("2026-12-01", { work: 500, payAmount: 200 }));
+
+    expect(await prisma.packagingEntry.count()).toBe(1);
+    expect(await stockBalance()).toBe(0);
+    // Scoped to THIS entry: stock_movements is append-only, so earlier runs'
+    // packaging_entry rows are still in the table.
+    expect(
+      await prisma.stockMovement.count({ where: { refType: "packaging_entry", refId: created.id } }),
+    ).toBe(0);
+  });
+
+  it("refuses counts with no output warehouse (bad_output) and writes nothing", async () => {
+    await expect(
+      createPackagingEntry(entry("2026-12-01", { bindu: 120 })),
+    ).rejects.toMatchObject({ name: "PackagingError", code: "bad_output" });
+
+    expect(await prisma.packagingEntry.count()).toBe(0);
+    expect(await stockBalance()).toBe(0);
+  });
+
+  it("refuses a counted brand with no mapping (conversion_missing) and writes nothing", async () => {
+    // No brand item AND no packet item: nowhere for the packets to land.
+    await prisma.appSetting.update({
+      where: { id: "singleton" },
+      data: {
+        binduItemId: null,
+        gramItemId: null,
+        filterItemId: null,
+        otherItemId: null,
+        packagingOutputItemId: null,
+      },
+    });
+
+    await expect(
+      createPackagingEntry(
+        entry("2026-12-01", { bindu: 120, outputWarehouseId: FIX.warehouseId }),
+      ),
+    ).rejects.toMatchObject({ name: "PackagingError", code: "conversion_missing" });
+
+    expect(await prisma.packagingEntry.count()).toBe(0);
+    expect(await stockBalance()).toBe(0);
+
+    // Put the fixture mapping back for the suites that follow this file.
+    await prisma.appSetting.update({
+      where: { id: "singleton" },
+      data: {
+        binduItemId: FIX.itemId,
+        gramItemId: FIX.itemId,
+        filterItemId: FIX.itemId,
+        otherItemId: FIX.itemId,
+        packagingOutputItemId: FIX.itemId,
+      },
     });
   });
 });
@@ -217,7 +301,7 @@ describe("correctPackagingEntry", () => {
 
   it("recomputes totalPic from the patched fields", async () => {
     const created = await createPackagingEntry(
-      entry("2026-12-01", { bindu: 10, gram: 10, filter: 10, other: 10 }),
+      entry("2026-12-01", { bindu: 10, gram: 10, filter: 10, other: 10, outputWarehouseId: FIX.warehouseId }),
     );
     const updated = await correctPackagingEntry(created.id, { bindu: 100 }, FIX.userId);
     expect(Number(updated.totalPic)).toBe(130); // 100 + 10 + 10 + 10

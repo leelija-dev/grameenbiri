@@ -17,10 +17,11 @@ import { correctPackagingAction, createPackagingAction } from "./actions";
  * raw text because HTML type=number cannot hold ০-৯, and the action must turn
  * "৭" into 7 rather than NaN.
  *
- * Stock half: an entry is MONEY + COUNTS ONLY now. The biri OUT belongs to
- * an assignment (Stock → Agent Biri) and the packaged IN to a batch receipt
- * (Stock → Packaged Product), so these tests pin that an entry can never
- * move stock - whatever the form happens to carry.
+ * Stock half: a money-only entry still never moves stock. An entry that
+ * carries brand counts DOES - it posts the packaged product in directly, one
+ * `from_packaging` line per counted brand (client decision 2026-12-23: no
+ * receipt tab), and refuses to be written at all when the conversion or the
+ * output warehouse is missing.
  */
 
 const FIXTURE_CONVERSION = {
@@ -68,6 +69,10 @@ const back = `/packaging-agents/${FIX.packagingAgentId}?tab=entries`;
  * What the CORRECTION dialog posts: it still carries the stored counts and
  * bag as read-only fields, so the action never sees a missing one (a missing
  * count would parse to NaN and poison totalPic).
+ *
+ * `outputWarehouseId` rides along because these tests CREATE the row first -
+ * counts need somewhere to land on create. A correction never posts stock, so
+ * the field is ignored once the row exists.
  */
 const withCounts = {
   ...base,
@@ -76,6 +81,7 @@ const withCounts = {
   filter: "25",
   other: "5",
   bag: "10",
+  outputWarehouseId: FIX.warehouseId,
 };
 
 async function setRates(bindu: number, gram = 0, filter = 0, other = 0): Promise<void> {
@@ -136,6 +142,7 @@ describe("createPackagingAction", () => {
         other: "০",
         work: "৫০০",
         payAmount: "২০০",
+        outputWarehouseId: FIX.warehouseId,
       }),
     ).catch(() => undefined);
 
@@ -169,7 +176,7 @@ describe("createPackagingAction", () => {
   });
 });
 
-describe("createPackagingAction never moves stock", () => {
+describe("createPackagingAction with a money-only row posts no stock", () => {
   it("snapshots the rates and posts NO movement", async () => {
     await setRates(2);
     await prisma.stockBalance.update({
@@ -216,6 +223,78 @@ describe("createPackagingAction never moves stock", () => {
       await prisma.stockMovement.count({ where: { refType: "packaging_entry", refId: entry.id } }),
     ).toBe(0);
     expect(await balance()).toBe(1000);
+  });
+});
+
+describe("createPackagingAction posts the packaged product", () => {
+  /** Counts + the warehouse they land in: what create mode now posts. */
+  const counted = { ...withCounts, outputWarehouseId: FIX.warehouseId };
+
+  it("posts one from_packaging line per counted brand under its mapped item", async () => {
+    await createPackagingAction(form(counted)).catch(() => undefined);
+
+    expect(lastRedirect()).toBe(`${back}&msg=created`);
+    const entry = await prisma.packagingEntry.findFirstOrThrow({});
+    const moves = await prisma.stockMovement.findMany({
+      where: { refType: "packaging_entry", refId: entry.id },
+      orderBy: { quantity: "asc" },
+    });
+    // withCounts is bindu 100 / gram 50 / filter 25 / other 5 -> four lines.
+    expect(moves).toHaveLength(4);
+    expect(moves.every((m) => m.kind === "from_packaging")).toBe(true);
+    expect(moves.map((m) => Number(m.quantity))).toEqual([5, 25, 50, 100]);
+    // Every brand maps to the fixture item, so the balance takes the sum.
+    expect(await balance()).toBe(180);
+    expect(Number((await prisma.packagingEntry.findFirstOrThrow({})).totalPic)).toBe(180);
+  });
+
+  it("falls back to the packet item for a brand with no mapping", async () => {
+    await prisma.appSetting.update({
+      where: { id: "singleton" },
+      data: { binduItemId: null, packagingOutputItemId: FIX.itemId2 },
+    });
+
+    await createPackagingAction(
+      form({ ...base, bindu: "7", outputWarehouseId: FIX.warehouseId }),
+    ).catch(() => undefined);
+
+    expect(lastRedirect()).toBe(`${back}&msg=created`);
+    const entry = await prisma.packagingEntry.findFirstOrThrow({});
+    const moves = await prisma.stockMovement.findMany({
+      where: { refType: "packaging_entry", refId: entry.id },
+    });
+    expect(moves).toHaveLength(1);
+    expect(moves[0].stockItemId).toBe(FIX.itemId2); // the single packet item
+    expect(Number(moves[0].quantity)).toBe(7);
+  });
+
+  it("refuses counts with no output warehouse (err=output) and writes nothing", async () => {
+    await createPackagingAction(form({ ...base, bindu: "10" })).catch(() => undefined);
+
+    expect(lastRedirect()).toBe(`${back}&err=output`);
+    expect(await prisma.packagingEntry.count()).toBe(0);
+    expect(await balance()).toBe(0);
+  });
+
+  it("refuses a counted brand with no mapping at all (err=conversion)", async () => {
+    await prisma.appSetting.update({
+      where: { id: "singleton" },
+      data: {
+        binduItemId: null,
+        gramItemId: null,
+        filterItemId: null,
+        otherItemId: null,
+        packagingOutputItemId: null,
+      },
+    });
+
+    await createPackagingAction(
+      form({ ...base, bindu: "10", outputWarehouseId: FIX.warehouseId }),
+    ).catch(() => undefined);
+
+    expect(lastRedirect()).toBe(`${back}&err=conversion`);
+    expect(await prisma.packagingEntry.count()).toBe(0);
+    expect(await balance()).toBe(0);
   });
 });
 

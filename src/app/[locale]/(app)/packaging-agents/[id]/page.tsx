@@ -72,6 +72,8 @@ const ERRS: Record<string, string> = {
   dup: "errAgentDup",
   missing: "errAgentMissing",
   bad_input: "errAgentInput",
+  conversion: "errConversion",
+  output: "errOutput",
 };
 
 /** Single value out of a search param (Next may hand back an array). */

@@ -12,6 +12,7 @@ import {
   correctPackagingEntry,
   PackagingError,
 } from "@/server/packaging";
+import { StockError } from "@/server/stock/movements";
 
 /** Where a save lands when the form posts no usable `returnTo`: the entry's
  *  own agent statement (entries are agent-wise now), or the management list
@@ -60,6 +61,22 @@ function mapCreateError(e: unknown): string {
         return "not_found";
       case "bad_agent":
         return "agent";
+      case "conversion_missing":
+        return "conversion";
+      case "bad_output":
+        return "output";
+      default:
+        return "qty";
+    }
+  }
+  // The IN movements are prepared before the entry is written, so a stale
+  // mapping or a deactivated warehouse surfaces here rather than as a 500.
+  if (e instanceof StockError) {
+    switch (e.code) {
+      case "warehouse_missing":
+        return "output";
+      case "item_inactive":
+        return "conversion";
       default:
         return "qty";
     }
@@ -79,9 +96,9 @@ export async function createPackagingAction(formData: FormData): Promise<void> {
       entryDateIso: String(formData.get("entryDate") ?? ""),
       // The agent of the statement the form was opened on (hidden field).
       packagingAgentId: String(formData.get("packagingAgentId") ?? ""),
-      // The dialog no longer asks for brand counts or bags - the columns stay
-      // on the register (0 on new rows) until the brand split is added. A
-      // missing field parses to NaN, so default it rather than reject it.
+      // Brand counts are asked for on create again: they ARE the packaged
+      // product the row receives into stock (a missing field parses to NaN,
+      // so default it rather than reject it).
       bindu: num(formData.get("bindu")) || 0,
       gram: num(formData.get("gram")) || 0,
       filter: num(formData.get("filter")) || 0,
@@ -91,6 +108,9 @@ export async function createPackagingAction(formData: FormData): Promise<void> {
       payDateIso: String(formData.get("payDate") ?? "") || null,
       payAmount: num(formData.get("payAmount")) || 0,
       remarks: String(formData.get("remarks") ?? "").trim() || null,
+      // Where the counts land; the service demands it only when there are
+      // any, so a money-only row can post without one.
+      outputWarehouseId: String(formData.get("outputWarehouseId") ?? "").trim() || null,
       actorId: session.user.id,
     });
   } catch (e) {

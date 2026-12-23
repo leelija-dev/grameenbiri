@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import { recordAudit } from "@/lib/audit";
+import { applyMovement, prepareMovement, type PreparedMovement } from "@/server/stock/movements";
 
 /**
  * Packaging register (PLAN M5/M7 - mirrors product packaging.png).
@@ -8,16 +9,17 @@ import { recordAudit } from "@/lib/audit";
  *   Balance   = previous row's balance + work − pay  (running dues, like the
  *               register sheet; computed in date order, never trusted)
  *
- * Stock (stock split 2026-12-17): an entry is MONEY + COUNTS ONLY. The two
- * movements it used to post are now owned by the menus that cause them -
+ * Stock (stock split 2026-12-17, packaged-IN restored 2026-12-23 on the
+ * client's "add it to stock directly, no receipt tab" decision): an entry
+ * moves exactly ONE side -
  *
  *   biri handed to the packaging agent -> to_packaging   OUT (Agent Biri menu)
- *   packaged product received back     -> from_packaging IN  (was the Packaged
- *                                         Product batch receipt; that tab is
- *                                         gone 2026-12-21, so only historical
- *                                         rows remain)
+ *   packaged product this entry packed -> from_packaging IN (here: one line
+ *                                         per counted brand, into the chosen
+ *                                         output warehouse)
  *
- * so an entry never moves stock and never needs a warehouse or source lines.
+ * so the OUT stays on the assignment and the entry needs an output warehouse
+ * ONLY when it carries counts - a money-only row still posts nothing.
  * Counts are immutable once posted (the sheet is day-wise and other money
  * reads them); corrections are admin-only (data.correct) with before/after
  * in the audit log and a forward cascade of the running balance.
@@ -34,7 +36,11 @@ export class PackagingError extends Error {
       | "bad_qty"
       | "missing"
       | "bad_agent"
-      | "forbidden",
+      | "forbidden"
+      /** A counted brand has no item to land under (no brand, no packet item). */
+      | "conversion_missing"
+      /** Counts to post, but no warehouse to post them into. */
+      | "bad_output",
   ) {
     super(code);
     this.name = "PackagingError";
@@ -46,6 +52,7 @@ const MONEY = (v: number) => Math.round(v * 100) / 100;
 
 /** The four register columns; kept for the brand split an entry will record. */
 type Brand = "bindu" | "gram" | "filter" | "other";
+const BRANDS: readonly Brand[] = ["bindu", "gram", "filter", "other"];
 
 /** Conversion rates snapshotted onto every entry at posting time. */
 export type ConversionConfig = {
@@ -89,6 +96,9 @@ export type PackagingInput = {
   payAmount: number;
   remarks?: string | null;
   actorId: string;
+  /** Warehouse the packaged product lands in; required only when the entry
+      carries brand counts (a money-only row posts nothing). */
+  outputWarehouseId?: string | null;
 };
 
 /** The agent's running-balance chain: its own previous row, in date order. */
@@ -120,8 +130,8 @@ export async function createPackagingEntry(input: PackagingInput) {
   });
   if (!agent) throw new PackagingError("bad_agent");
 
-  // Brand counts are no longer asked for: they stay 0 on a new row (the
-  // register keeps its columns for the brand split that comes later).
+  // Brand counts: asked for again on create (they ARE the packaged product
+  // this row receives into stock), read-only while correcting.
   const totalPic = QTY(input.bindu + input.gram + input.filter + input.other);
 
   const config = await getConversionConfig();
@@ -137,30 +147,79 @@ export async function createPackagingEntry(input: PackagingInput) {
   });
   if (clash) throw new PackagingError("bad_date");
 
-  // Money + counts only: the biri OUT is posted by the Agent Biri menu's
-  // assignment and the packaged IN by the Packaged Product menu's batch
-  // receipt, so there is no stock movement - and nothing to roll back - here.
-  const entry = await prisma.packagingEntry.create({
-    data: {
-      packagingAgentId: input.packagingAgentId,
-      entryDate,
-      bindu: input.bindu,
-      gram: input.gram,
-      filter: input.filter,
-      other: input.other,
-      totalPic,
-      rateBindu: config.rates.bindu,
-      rateGram: config.rates.gram,
-      rateFilter: config.rates.filter,
-      rateOther: config.rates.other,
-      bag: input.bag,
-      work: input.work,
-      payDate: input.payDateIso ? new Date(input.payDateIso) : null,
-      payAmount: input.payAmount,
-      balance,
-      remarks: input.remarks ?? null,
-      enteredById: input.actorId,
-    },
+  // --- packaged product IN: one `from_packaging` line per counted brand ---
+  // The brand's own mapped item wins; while a brand has no split mapped the
+  // single packet item (Admin > Conversion) takes it. A row with no counts is
+  // money-only and posts nothing - the OUT half stays on the assignment.
+  const outputs: { brand: Brand; qty: number; itemId: string }[] = [];
+  for (const brand of BRANDS) {
+    const qty = QTY(input[brand]);
+    if (qty <= 0) continue;
+    const itemId = config.items[brand] ?? config.outputItemId;
+    if (!itemId) throw new PackagingError("conversion_missing");
+    outputs.push({ brand, qty, itemId });
+  }
+  // Packets have to land somewhere: without a warehouse the IN movement has
+  // no home (prepareMovement would only say "warehouse missing" later).
+  if (outputs.length > 0 && !input.outputWarehouseId) throw new PackagingError("bad_output");
+
+  // Prepared OUTSIDE the transaction (reads take no locks); refType/refId are
+  // stamped once the entry id exists, inside it.
+  const prepared: PreparedMovement[] = [];
+  if (outputs.length > 0) {
+    const itemIds = [...new Set(outputs.map((o) => o.itemId))];
+    const items = await prisma.stockItem.findMany({
+      where: { id: { in: itemIds }, deletedAt: null },
+      select: { id: true, uomId: true },
+    });
+    // A mapping can go stale between the config read and here: a missing or
+    // deleted item must not reach applyMovement as an undefined uom.
+    if (items.length !== itemIds.length) throw new PackagingError("conversion_missing");
+    const uomById = new Map(items.map((i) => [i.id, i.uomId]));
+    for (const o of outputs) {
+      prepared.push(
+        await prepareMovement({
+          kind: "from_packaging",
+          stockItemId: o.itemId,
+          warehouseId: input.outputWarehouseId as string,
+          lines: [{ uomId: uomById.get(o.itemId)!, qty: o.qty }],
+          note: `packaging ${o.brand} ${input.entryDateIso}`,
+          enteredById: input.actorId,
+          occurredAt: entryDate,
+        }),
+      );
+    }
+  }
+
+  // Entry + every IN movement commit together: applyMovement's balance guard
+  // can only fail inside, so a failure leaves neither a row nor a movement.
+  const entry = await prisma.$transaction(async (tx) => {
+    const created = await tx.packagingEntry.create({
+      data: {
+        packagingAgentId: input.packagingAgentId,
+        entryDate,
+        bindu: input.bindu,
+        gram: input.gram,
+        filter: input.filter,
+        other: input.other,
+        totalPic,
+        rateBindu: config.rates.bindu,
+        rateGram: config.rates.gram,
+        rateFilter: config.rates.filter,
+        rateOther: config.rates.other,
+        bag: input.bag,
+        work: input.work,
+        payDate: input.payDateIso ? new Date(input.payDateIso) : null,
+        payAmount: input.payAmount,
+        balance,
+        remarks: input.remarks ?? null,
+        enteredById: input.actorId,
+      },
+    });
+    for (const p of prepared) {
+      await applyMovement(tx, { ...p, refType: "packaging_entry", refId: created.id });
+    }
+    return created;
   });
 
   await recordAudit({

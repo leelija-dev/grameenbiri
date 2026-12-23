@@ -22,9 +22,12 @@ export const metadata = { robots: { index: false, follow: false } };
  *   ledger             every from_packaging inflow behind the filter bar
  *
  * The old `receipt` tab (a batch-receipt form that posted `from_packaging`)
- * is GONE (client request 2026-12-21): packaged stock is meant to arrive
- * with the packaging flow, so this menu only READS it. Historical receipts
- * stay visible through the Ledger, which reads the movements they posted.
+ * is GONE (client request 2026-12-21): there is no separate receive step.
+ * The packaging ENTRY posts that inflow itself instead (client decision
+ * 2026-12-23 - "add it to stock directly"), so this menu still only READS,
+ * but what it reads is written on every counted row of a packaging agent's
+ * Daily entries. Historical receipts stay visible through the Ledger, which
+ * reads the movements they posted.
  *
  * The Packaging-agent quick-create dialog is GONE from this header too
  * (client request 2026-12-22): agents are managed on their own menu, so

@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { getLocale } from "next-intl/server";
 
 import { auth } from "@/lib/auth";
+import { prisma } from "@/lib/db";
 import { parseNum } from "@/lib/format";
 import { requirePermission } from "@/lib/permissions";
 import { localizeHref } from "@/i18n/routing";
@@ -79,6 +80,20 @@ export async function assignBiriAction(formData: FormData): Promise<void> {
   const qty = num(formData.get("qty"));
   const note = String(formData.get("note") ?? "").trim() || null;
 
+  // The inflow this hand-over is booked against (optional, but when asked
+  // for it has to be a REAL `biri_received` row - a stale or crafted id
+  // would otherwise be stored as a dangling string with no FK behind it).
+  const receivedMovementId = String(formData.get("receivedMovementId") ?? "").trim();
+  if (receivedMovementId) {
+    const received = await prisma.stockMovement.findFirst({
+      where: { id: receivedMovementId, kind: "biri_received" },
+      select: { id: true },
+    });
+    if (!received) {
+      redirect(withParams(backTo(formData, locale), { err: "not_found" }));
+    }
+  }
+
   if (!packagingAgentId || !stockItemId || !warehouseId) {
     redirect(withParams(backTo(formData, locale), { err: "empty" }));
   }
@@ -89,6 +104,7 @@ export async function assignBiriAction(formData: FormData): Promise<void> {
       stockItemId,
       warehouseId,
       qty,
+      receivedMovementId: receivedMovementId || null,
       note,
       enteredById: session.user.id,
     });

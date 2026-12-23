@@ -26,8 +26,9 @@ const DIRECTION: Record<StockMovementKind, "in" | "out" | "signed"> = {
   biri_received: "in",
   return: "in",
   // Packaged product coming back - the mirror of to_packaging. The batch
-  // receipt that posted it is gone (2026-12-21); historical rows remain and
-  // nothing new writes this kind, so it is never offered by hand either.
+  // receipt that used to post it is gone (2026-12-21); a packaging entry
+  // posts it directly instead (2026-12-23, client decision), so the kind is
+  // live again and still never offered by hand.
   from_packaging: "in",
   mix_out: "out",
   to_agent: "out",

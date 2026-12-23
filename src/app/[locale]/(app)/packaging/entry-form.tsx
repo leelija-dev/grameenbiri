@@ -1,7 +1,10 @@
 "use client";
 
+import { useState } from "react";
+
 import { Button, Input, Label } from "@/components";
 import { Link } from "@/i18n/navigation";
+import { parseNum } from "@/lib/format";
 import { useTranslations } from "next-intl";
 
 import { correctPackagingAction, createPackagingAction } from "./actions";
@@ -30,6 +33,13 @@ const BRAND_LABEL: Record<Brand, "colBindu" | "colGram" | "colFilter" | "colOthe
   other: "colOther",
 };
 
+/** Conversion mapping, so an unmapped counted brand is caught BEFORE submit -
+ *  the server would answer err=conversion with the form emptied. */
+type Conversion = {
+  brandItems: Record<Brand, string | null>;
+  outputItemId: string | null;
+};
+
 /** Today in the USER's timezone - a server-rendered default would read the
     server's clock, which can already be a day behind between 00:00 and
     05:30 IST. */
@@ -44,17 +54,26 @@ function localToday(): string {
  * client request 2026-12-21): create (no `edit`) or admin-correct (`edit`
  * prefilled, posted with `?edit=` so a refresh keeps editing).
  *
- * Money + counts only - the biri OUT is an assignment in Stock → Agent Biri,
- * so this form never touches stock (the packaged IN that used to mirror it
- * went away with the Packaged Product receipt tab). Edit mode locks the
- * brand counts (the sheet is day-wise and other money rows read them) and is
- * admin-only.
+ * The biri OUT is an assignment in Stock → Agent Biri; the packaged IN is
+ * posted by this entry itself (one `from_packaging` line per counted brand,
+ * client decision 2026-12-23), so create mode asks for the brand counts and
+ * the warehouse they land in. Edit mode locks the brand counts (the sheet is
+ * day-wise, other money rows read them, and the stock has already moved) and
+ * is admin-only.
+ *
+ * Every rejection the server can send back for this form is checked BEFORE
+ * submit: a duplicate day, counts without a warehouse, a counted brand with
+ * no mapping. A server round-trip resets the form, so blocking here is what
+ * keeps what the user typed.
  */
 export function EntryForm({
   edit,
   agentId,
   returnTo,
   cancelHref,
+  warehouses,
+  takenDates,
+  conversion,
 }: {
   /** The entry being corrected, or null for a fresh row. */
   edit: Entry | null;
@@ -65,21 +84,63 @@ export function EntryForm({
   returnTo: string;
   /** The same view with `edit` dropped (Cancel). */
   cancelHref: string;
+  /** Warehouses the packaged product can land in (create mode only). */
+  warehouses: { id: string; code: string }[];
+  /** Dates this agent already has a row for - the one-per-day rule. */
+  takenDates: string[];
+  /** Brand -> item and packet item, for the pre-submit mapping check. */
+  conversion: Conversion;
 }) {
   const t = useTranslations("Packaging");
   const editing = edit !== null;
   const today = editing ? edit.entryDate : localToday();
+  const [problem, setProblem] = useState<string | null>(null);
+
+  /** Everything that would come back as `?err=` - checked here so a rejected
+      submit never empties the fields the user filled in. */
+  function preflight(fd: FormData): string | null {
+    const date = String(fd.get("entryDate") ?? "");
+    // The edited row's own day is not a clash - corrections keep their date.
+    if (!date || (takenDates.includes(date) && date !== edit?.entryDate)) return t("errDate");
+    if (editing) return null; // counts are read-only and stock already moved
+
+    const counts = BRANDS.map((brand) => parseNum(String(fd.get(brand) ?? "")) || 0);
+    if (!counts.some((count) => count > 0)) return null; // money-only row
+    if (!String(fd.get("outputWarehouseId") ?? "")) return t("errOutput");
+    const unmapped = counts.some(
+      (count, i) => count > 0 && !conversion.brandItems[BRANDS[i]] && !conversion.outputItemId,
+    );
+    return unmapped ? t("errConversion") : null;
+  }
 
   return (
     <section className="flex flex-col gap-4">
       <h2 className="text-lg font-semibold">{editing ? t("edit") : t("newEntry")}</h2>
       <form
         action={editing ? correctPackagingAction : createPackagingAction}
+        onSubmit={(e) => {
+          const found = preflight(new FormData(e.currentTarget));
+          if (found) {
+            e.preventDefault();
+            setProblem(found);
+          } else {
+            setProblem(null);
+          }
+        }}
         className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-5"
       >
         {editing ? <input type="hidden" name="id" value={edit.id} /> : null}
         <input type="hidden" name="packagingAgentId" value={agentId} />
         <input type="hidden" name="returnTo" value={returnTo} />
+
+        {problem ? (
+          <p
+            role="alert"
+            className="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          >
+            {problem}
+          </p>
+        ) : null}
 
         {/* One row per date (the sheet is day-wise); create defaults to today. */}
         <div className="grid gap-3 sm:grid-cols-3">
@@ -96,27 +157,47 @@ export function EntryForm({
           ) : null}
         </div>
 
-        {/* Brand counts stay on the register but are no longer asked for:
-            they read from the stored row while correcting. */}
-        {editing ? (
-          <div className="grid gap-3 sm:grid-cols-4">
-            {BRANDS.map((brand) => (
-              <div key={brand} className="flex flex-col gap-1.5">
-                <Label htmlFor={`pk-${brand}`}>{t(BRAND_LABEL[brand])}</Label>
-                <Input
-                  id={`pk-${brand}`}
-                  name={brand}
-                  type="text"
-                  inputMode="decimal"
-                  step="any"
-                  min={0}
-                  readOnly
-                  value={edit[brand]}
-                  placeholder="0"
-                  className="opacity-70"
-                />
-              </div>
-            ))}
+        {/* Brand counts: the packets this row packed - editable on create
+            (they are what lands in stock), read-only while correcting. */}
+        <div className="grid gap-3 sm:grid-cols-4">
+          {BRANDS.map((brand) => (
+            <div key={brand} className="flex flex-col gap-1.5">
+              <Label htmlFor={`pk-${brand}`}>{t(BRAND_LABEL[brand])}</Label>
+              <Input
+                id={`pk-${brand}`}
+                name={brand}
+                type="text"
+                inputMode="decimal"
+                step="any"
+                min={0}
+                readOnly={editing}
+                defaultValue={editing ? edit[brand] : "0"}
+                placeholder="0"
+                className={editing ? "opacity-70" : undefined}
+              />
+            </div>
+          ))}
+        </div>
+
+        {/* Where those packets land. Only required when there are counts -
+            a money-only row posts no stock and needs no warehouse. */}
+        {!editing ? (
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="pk-out-wh">{t("outputWarehouse")}</Label>
+            <select
+              id="pk-out-wh"
+              name="outputWarehouseId"
+              defaultValue=""
+              className="h-10 rounded-md border border-input bg-background px-2 text-sm"
+            >
+              <option value="">{t("outputWarehousePick")}</option>
+              {warehouses.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.code}
+                </option>
+              ))}
+            </select>
+            <p className="text-xs text-muted-foreground">{t("outputWarehouseHint")}</p>
           </div>
         ) : null}
 

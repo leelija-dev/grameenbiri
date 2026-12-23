@@ -6,7 +6,7 @@ import { FilterBar, type FilterField } from "@/components/stock/filter-bar";
 import { Link } from "@/i18n/navigation";
 import { prisma } from "@/lib/db";
 import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
-import { countPackagingEntries, listPackagingEntries } from "@/server/packaging";
+import { countPackagingEntries, getConversionConfig, listPackagingEntries } from "@/server/packaging";
 
 import { EntryForm } from "./entry-form";
 
@@ -24,9 +24,11 @@ import { EntryForm } from "./entry-form";
  * one-per-day rule and the running balance are theirs alone, and `?edit=`
  * is scoped to them too (a foreign id simply never matches).
  *
- * Money + counts only: the biri OUT is an assignment in Stock → Agent Biri,
- * so this panel never touches stock - there is no "what moved" column here
- * either.
+ * Money + counts: the biri OUT is an assignment in Stock → Agent Biri, while
+ * the packaged IN is posted by the entry itself (one `from_packaging` line
+ * per counted brand) - so this panel hands the form the warehouses, the
+ * conversion mapping and the dates already taken. There is no "what moved"
+ * column here either: the Packaged Product ledger carries those rows.
  */
 type Sp = Record<string, string | string[] | undefined>;
 
@@ -124,6 +126,33 @@ export async function EntriesPanel({
   const editHref = (id: string) => `/packaging-agents/${agentId}?${qs}&edit=${id}`;
   const clearHref = `/packaging-agents/${agentId}?tab=entries`;
 
+  // What the entry form needs to reject a bad submit BEFORE it round-trips
+  // (a rejected server action comes back with the form emptied): the
+  // warehouses counts can land in, the conversion mapping, and the days this
+  // agent already has a row for. Fetched only when the form renders.
+  const formOpen = canEntry || Boolean(editRow && canCorrect);
+  const noConversion = {
+    brandItems: { bindu: null, gram: null, filter: null, other: null },
+    outputItemId: null,
+  };
+  const [warehouses, conversion, takenRows] = await Promise.all([
+    formOpen
+      ? prisma.warehouse.findMany({
+          where: { isActive: true, deletedAt: null },
+          orderBy: { code: "asc" },
+          select: { id: true, code: true },
+        })
+      : Promise.resolve([]),
+    formOpen ? getConversionConfig() : Promise.resolve(null),
+    formOpen
+      ? prisma.packagingEntry.findMany({
+          where: { packagingAgentId: agentId },
+          select: { entryDate: true },
+        })
+      : Promise.resolve([]),
+  ]);
+  const takenDates = takenRows.map((r) => r.entryDate.toISOString().slice(0, 10));
+
   const fields: FilterField[] = [
     { type: "date", name: "ffrom", label: t("filterFrom"), value: ffrom },
     { type: "date", name: "fto", label: t("filterTo"), value: fto },
@@ -150,12 +179,19 @@ export async function EntriesPanel({
       ) : null}
 
       {/* The one entry form: create, or the correction `?edit=` points at. */}
-      {canEntry || (editRow && canCorrect) ? (
+      {formOpen ? (
         <EntryForm
           edit={editRow ? entryPayload(editRow) : null}
           agentId={agentId}
           returnTo={returnTo}
           cancelHref={returnTo}
+          warehouses={warehouses}
+          takenDates={takenDates}
+          conversion={
+            conversion
+              ? { brandItems: conversion.items, outputItemId: conversion.outputItemId }
+              : noConversion
+          }
         />
       ) : null}
 
