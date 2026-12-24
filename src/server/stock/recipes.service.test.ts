@@ -182,21 +182,23 @@ describe("setRecipeStatus", () => {
     await expect(setRecipeStatus("ghost", "active")).rejects.toMatchObject({ code: "missing" });
   });
 
-  it("moves draft -> active -> archived and audits each step", async () => {
+  it("is active on create, and audits archive then restore", async () => {
     const recipe = await createRecipe(recipeInput(`${PREFIX}9`));
+    // No activation step: a recipe is usable the moment it exists.
+    expect(recipe.status).toBe("active");
 
-    const activated = await setRecipeStatus(recipe.id, "active", FIX.userId);
-    expect(activated.status).toBe("active");
+    const archived = await setRecipeStatus(recipe.id, "archived", FIX.userId);
+    expect(archived.status).toBe("archived");
 
     const audit = await prisma.auditLog.findFirst({
       where: { action: "recipe_status_changed", entityId: recipe.id },
       orderBy: { createdAt: "desc" },
     });
-    expect(audit?.before).toMatchObject({ status: "draft" });
-    expect(audit?.after).toMatchObject({ status: "active" });
+    expect(audit?.before).toMatchObject({ status: "active" });
+    expect(audit?.after).toMatchObject({ status: "archived" });
 
-    const archived = await setRecipeStatus(recipe.id, "archived", FIX.userId);
-    expect(archived.status).toBe("archived");
+    const restored = await setRecipeStatus(recipe.id, "active", FIX.userId);
+    expect(restored.status).toBe("active");
   });
 });
 
@@ -221,11 +223,31 @@ describe("runBatch", () => {
     ).rejects.toMatchObject({ code: "missing" });
   });
 
-  it("refuses a recipe that is not active", async () => {
-    const recipe = await createRecipe(recipeInput(`${PREFIX}b2`)); // stays draft
+  it("refuses an ARCHIVED recipe (a draft one still runs)", async () => {
+    const recipe = await createRecipe(recipeInput(`${PREFIX}b2`)); // active on create
+    await setRecipeStatus(recipe.id, "archived", FIX.userId);
     await expect(
       runBatch({ recipeId: recipe.id, warehouseId: FIX.warehouseId, outputQty: 10, lossQty: 0 }),
     ).rejects.toMatchObject({ code: "not_active" });
+
+    // The client's rule (2026-12-24): active unless archived - a recipe
+    // nobody ever activated must still run a batch.
+    const draft = await createRecipe(recipeInput(`${PREFIX}b2b`));
+    await setRecipeStatus(draft.id, "draft", FIX.userId);
+    await prisma.stockBalance.upsert({
+      where: { stockItemId_warehouseId: { stockItemId: FIX.itemId, warehouseId: FIX.warehouseId } },
+      update: { quantity: 100 },
+      create: { stockItemId: FIX.itemId, warehouseId: FIX.warehouseId, quantity: 100 },
+    });
+
+    const batch = await runBatch({
+      recipeId: draft.id,
+      warehouseId: FIX.warehouseId,
+      outputQty: 10,
+      lossQty: 0,
+    });
+    expect(batch.batchId).toBeTruthy();
+    expect(Number(batch.outputQty)).toBe(10);
   });
 
   it("rejects an unknown or inactive warehouse", async () => {

@@ -33,10 +33,6 @@ export const PERMISSIONS: PermissionDef[] = [
   { code: "warehouse.manage", nameEn: "Manage warehouses", nameBn: "গুদাম ব্যবস্থাপনা" },
   { code: "recipe.read", nameEn: "View recipes", nameBn: "রেসিপি দেখুন" },
   { code: "recipe.manage", nameEn: "Manage recipes", nameBn: "রেসিপি ব্যবস্থাপনা" },
-  // Activation is the hop between an admin's draft recipe and a runnable
-  // batch: whoever runs batches needs it, while CREATING the recipe stays
-  // admin-only (`recipe.manage`), like items and warehouses.
-  { code: "recipe.activate", nameEn: "Activate recipes", nameBn: "রেসিপি সক্রিয় করুন" },
 
   { code: "register.read", nameEn: "View register data", nameBn: "রেজিস্টার ডেটা দেখুন" },
   { code: "register.entry", nameEn: "Enter register data", nameBn: "রেজিস্টার ডেটা লিখুন" },
@@ -73,9 +69,6 @@ export const ROLE_MATRIX: Record<string, string[]> = {
     "stock.assign",
     "production.batch_write",
     "recipe.read",
-    // A handler runs batches, so a draft recipe must be activatable without
-    // an admin login; creating recipes stays admin-only.
-    "recipe.activate",
     "agent.read",
     "agent.manage",
     "packaging.read",

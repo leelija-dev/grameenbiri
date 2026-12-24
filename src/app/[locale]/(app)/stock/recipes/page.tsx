@@ -34,11 +34,8 @@ export default async function RecipesPage({
   const page = pageNum(sp);
   const session = await auth();
   const can = (p: string) => (session?.user?.id ? hasPermission(session.user.id, p) : Promise.resolve(false));
-  const [canManage, canActivate, items, recipes, recipeCount] = await Promise.all([
+  const [canManage, items, recipes, recipeCount] = await Promise.all([
     can("recipe.manage"),
-    // Activating/archiving is a separate, narrower right: the staff who run
-    // batches flip a draft live without gaining recipe creation.
-    can("recipe.activate"),
     prisma.stockItem.findMany({
       where: { deletedAt: null, isActive: true },
       orderBy: { code: "asc" },
@@ -101,11 +98,13 @@ export default async function RecipesPage({
                   <p className="text-sm text-muted-foreground">{r.nameBn}</p>
                 </div>
                 <div className="flex items-center gap-2">
-                  {canActivate && r.status !== "active" ? (
-                    <SetStatusForm id={r.id} status="active" label={t("activate")} />
-                  ) : null}
-                  {canActivate && r.status === "active" ? (
+                  {/* Archive = soft delete, Restore = its undo. A live recipe
+                      needs no activation step: active unless archived. */}
+                  {canManage && r.status !== "archived" ? (
                     <SetStatusForm id={r.id} status="archived" label={t("archive")} />
+                  ) : null}
+                  {canManage && r.status === "archived" ? (
+                    <SetStatusForm id={r.id} status="active" label={t("restore")} />
                   ) : null}
                 </div>
               </div>

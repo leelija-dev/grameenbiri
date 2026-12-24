@@ -17,8 +17,8 @@ import { PERMISSIONS, PERMISSION_CODES, ROLE_MATRIX, ROLE_NAMES } from "./rbac-c
 const WRITEISH = [".write", ".entry", ".manage", ".correct", "_write"];
 
 describe("permission catalog", () => {
-  it("has 24 unique codes (PLAN §6 + stock split 2026-12-17; dispatch_write removed 2026-12-18; register.close removed 2026-12-19; stock.receive removed 2026-12-21; agent.settlement_write removed 2026-12-21; recipe.activate added 2026-12-23)", () => {
-    expect(PERMISSIONS).toHaveLength(24);
+  it("has 23 unique codes (PLAN §6 + stock split 2026-12-17; dispatch_write removed 2026-12-18; register.close removed 2026-12-19; stock.receive removed 2026-12-21; agent.settlement_write removed 2026-12-21; recipe.activate added 2026-12-23 and removed 2026-12-24 when activation was dropped)", () => {
+    expect(PERMISSIONS).toHaveLength(23);
     expect(new Set(PERMISSION_CODES).size).toBe(PERMISSIONS.length);
     expect(PERMISSION_CODES).not.toContain("agent.dispatch_write");
     expect(PERMISSION_CODES).not.toContain("register.close");
@@ -96,22 +96,20 @@ describe("role matrix vs PLAN §6", () => {
     expect(ROLE_MATRIX.packaging).not.toContain("register.entry");
   });
 
-  // The staff recipe→batch flow (2026-12-23): whoever runs batches flips a
-  // draft recipe live themselves, but recipe CREATION stays admin-only, so
-  // master data cannot be edited from an operational role.
-  it("a batch runner activates recipes but never creates them", () => {
-    expect(ROLE_MATRIX.agent_handler).toContain("recipe.activate");
+  // A recipe needs no activation step (client call 2026-12-24): whoever runs
+  // batches uses any non-archived recipe, while CREATE / archive / restore
+  // stay behind recipe.manage - master data, like items and warehouses.
+  it("recipe management stays admin-only", () => {
     expect(ROLE_MATRIX.agent_handler).not.toContain("recipe.manage");
     for (const role of ["packaging", "register_entry", "viewer"] as const) {
-      expect(ROLE_MATRIX[role], `${role} must not activate recipes`).not.toContain(
-        "recipe.activate",
-      );
+      expect(ROLE_MATRIX[role], `${role} must not manage recipes`).not.toContain("recipe.manage");
     }
+    expect(ROLE_MATRIX.agent_handler).toContain("recipe.read");
   });
 
-  it("counts match PLAN §6 (stock split adds 3 codes; register.close dropped 2026-12-19; stock.receive dropped 2026-12-21; agent.settlement_write dropped 2026-12-21; recipe.activate added 2026-12-23 for the staff recipe→batch flow)", () => {
-    expect(ROLE_MATRIX.admin).toHaveLength(24);
-    expect(ROLE_MATRIX.agent_handler).toHaveLength(13);
+  it("counts match PLAN §6 (stock split adds 3 codes; register.close dropped 2026-12-19; stock.receive dropped 2026-12-21; agent.settlement_write dropped 2026-12-21; recipe.activate added then removed 2026-12-24 with the activation step)", () => {
+    expect(ROLE_MATRIX.admin).toHaveLength(23);
+    expect(ROLE_MATRIX.agent_handler).toHaveLength(12);
     expect(ROLE_MATRIX.packaging).toHaveLength(9);
     expect(ROLE_MATRIX.register_entry).toHaveLength(9);
     expect(ROLE_MATRIX.viewer).toHaveLength(7);

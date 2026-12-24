@@ -289,7 +289,7 @@ describe("runMixAction", () => {
     expect(lastRedirect()).toBe("/stock/raw?tab=blend&err=item");
   });
 
-  it("rejects an inactive recipe with err=not_active", async () => {
+  it("rejects an ARCHIVED recipe with err=not_active", async () => {
     const recipe = await createRecipe({
       code: `${MIX_PREFIX}2`,
       nameBn: "রেসিপি",
@@ -298,6 +298,10 @@ describe("runMixAction", () => {
       items: [{ stockItemId: FIX.itemId, ratio: 100 }],
       actorId: FIX.userId,
     });
+
+    // Archived = the soft delete; only that state refuses a batch. A draft
+    // row runs fine - "active unless archived" (client call 2026-12-24).
+    await setRecipeStatus(recipe.id, "archived", FIX.userId);
 
     await runMixAction(mixForm(recipe.id, "100")).catch(() => undefined);
     expect(lastRedirect()).toBe("/stock/raw?tab=blend&err=not_active");

@@ -5,7 +5,7 @@ import { ADMIN, IDS, balanceOf, goto, login } from "./helpers";
 // Journey 5: recipe -> batch -> balances stay atomic, and an oversized batch
 // is refused before anything is written.
 
-test("create and activate a recipe, run a batch, block an oversized one", async ({ page }) => {
+test("create a recipe (active on create), run a batch, block an oversized one", async ({ page }) => {
   await login(page, ADMIN.email, ADMIN.password);
   await goto(page, "/stock/recipes");
 
@@ -32,9 +32,9 @@ test("create and activate a recipe, run a batch, block an oversized one", async 
   await create.getByRole("button", { name: "তৈরি করুন" }).click();
   await expect(page.getByText("রেসিপি তৈরি হয়েছে।")).toBeVisible();
 
-  // --- activate -----------------------------------------------------------
-  await page.getByRole("button", { name: "সক্রিয় করুন" }).click();
-  await expect(page.getByText("রেসিপি অবস্থা আপডেট হয়েছে।")).toBeVisible();
+  // --- active on create: no activation hop (client call 2026-12-24) -----
+  await expect(page.getByRole("button", { name: "সক্রিয় করুন" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "সংরক্ষণ করুন" })).toBeVisible();
 
   // Read the balances BEFORE the batch: earlier journeys hand material to
   // agents now, so only the delta proves this batch moved what it should.

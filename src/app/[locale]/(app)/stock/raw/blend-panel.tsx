@@ -50,7 +50,9 @@ export async function BlendPanel({
   canBatch: boolean;
 }) {
   const t = await getTranslations("Stock");
-  const activeRecipes = recipes.filter((r) => r.status === "active");
+  // Active unless archived: a draft row is still runnable, only a retired
+  // (archived) recipe drops out of the batch dialog.
+  const activeRecipes = recipes.filter((r) => r.status !== "archived");
   const recipeOpts = activeRecipes.map((r) => ({
     id: r.id,
     code: r.code,

@@ -138,6 +138,9 @@ export async function createRecipe(input: CreateRecipeInput) {
           code,
           nameBn: input.nameBn,
           nameEn: input.nameEn,
+          // Usable immediately: a recipe is active unless archived (client
+          // call 2026-12-24 - there is no draft/activate hop).
+          status: "active",
           outputStockItemId: input.outputStockItemId,
           expectedYieldPct: input.expectedYieldPct ?? null,
           items: { create: input.items.map((i) => ({ stockItemId: i.stockItemId, ratio: i.ratio })) },
@@ -200,7 +203,9 @@ export async function runBatch(input: RunBatchInput): Promise<{
     include: { items: true, outputStockItem: { select: { id: true, code: true, uomId: true } } },
   });
   if (!recipe) throw new RecipeError("missing");
-  if (recipe.status !== "active") throw new RecipeError("not_active");
+  // Active unless archived: only a soft-deleted (archived) recipe is refused,
+  // so a row nobody ever touched still runs a batch (client call 2026-12-24).
+  if (recipe.status === "archived") throw new RecipeError("not_active");
 
   const warehouse = await prisma.warehouse.findFirst({
     where: { id: input.warehouseId, isActive: true },

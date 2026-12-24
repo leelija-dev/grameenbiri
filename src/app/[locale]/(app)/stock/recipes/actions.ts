@@ -61,10 +61,10 @@ export async function createRecipeAction(formData: FormData): Promise<void> {
 export async function setRecipeStatusAction(formData: FormData): Promise<void> {
   const session = await auth();
   if (!session?.user?.id) redirect("/login");
-  // Narrower than recipe.manage on purpose: flipping a draft live (or
-  // archiving) is what the staff who RUN batches need, while creating and
-  // editing recipes stays admin-only.
-  await requirePermission(session.user.id, "recipe.activate");
+  // Archive / restore (the soft delete and its undo) stays with recipe.manage,
+  // like creating: a recipe needs no activation step - it is usable unless
+  // archived (client call 2026-12-24).
+  await requirePermission(session.user.id, "recipe.manage");
   const locale = await getLocale();
 
   const id = String(formData.get("id") ?? "");

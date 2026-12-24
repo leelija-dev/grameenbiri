@@ -193,7 +193,6 @@ Roles (seeded): `admin`, `agent_handler`, `packaging`, `register_entry`, `viewer
 | `stock.read` | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `stock.write` `production.batch_write` | ✅ | ✅ | ✅ | – | – |
 | `warehouse.manage` `recipe.manage` | ✅ | – | – | – | – |
-| `recipe.activate` | ✅ | ✅ | – | – | – |
 | `recipe.read` | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `register.entry` | ✅ | – | – | ✅ | – |
 | `agent.manage` | ✅ | ✅ | – | – | – |
@@ -205,7 +204,7 @@ Roles (seeded): `admin`, `agent_handler`, `packaging`, `register_entry`, `viewer
 | `register.read` | ✅ | **admin-decided** | ✅ | ✅ | ✅ |
 
 ¹ default: no register read — granted per user by admin.
-(24 catalog codes: `register.close` dropped with the week lifecycle and
+(23 catalog codes: `register.close` dropped with the week lifecycle and
 `agent.dispatch_write` with the dispatch flow — both client decisions.)
 
 **Three enforcement layers:** (1) nav/UI hiding (UX only) → (2) server layout/session permission check →

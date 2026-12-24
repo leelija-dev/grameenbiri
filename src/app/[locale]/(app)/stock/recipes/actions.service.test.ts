@@ -172,21 +172,27 @@ describe("setRecipeStatusAction", () => {
     ).rejects.toMatchObject({ name: "PermissionDenied" });
   });
 
-  it("activates a recipe", async () => {
+  it("archives and restores a recipe - the soft delete and its undo", async () => {
     await createRecipeAction(recipeForm()).catch(() => undefined);
     const recipe = await onlyMinted();
 
-    await setRecipeStatusAction(form({ id: recipe.id, status: "active" })).catch(() => undefined);
-
+    await setRecipeStatusAction(form({ id: recipe.id, status: "archived" })).catch(() => undefined);
     expect(lastRedirect()).toBe("/stock/recipes?msg=status");
-    const after = await prisma.recipe.findFirstOrThrow({ where: { id: recipe.id } });
-    expect(after.status).toBe("active");
+    expect(
+      (await prisma.recipe.findFirstOrThrow({ where: { id: recipe.id } })).status,
+    ).toBe("archived");
+
+    await setRecipeStatusAction(form({ id: recipe.id, status: "active" })).catch(() => undefined);
+    expect(lastRedirect()).toBe("/stock/recipes?msg=status");
+    expect(
+      (await prisma.recipe.findFirstOrThrow({ where: { id: recipe.id } })).status,
+    ).toBe("active");
   });
 
-  // The staff recipe→batch flow (2026-12-23): `recipe.activate` lets the
-  // handler who RUNS batches flip a draft live themselves, while creating
-  // one stays behind `recipe.manage` (admin-only, like items/warehouses).
-  it("lets an agent handler activate, but still refuses them create", async () => {
+  // A recipe needs no activation step (client call 2026-12-24): creation AND
+  // status changes both sit behind recipe.manage, so a staff runner can do
+  // neither - they simply mix with any non-archived recipe.
+  it("refuses a staff handler both create and status change", async () => {
     await createRecipeAction(recipeForm()).catch(() => undefined); // admin mints it
     const recipe = await onlyMinted();
     const handlerId = await seedHandler();
@@ -195,10 +201,13 @@ describe("setRecipeStatusAction", () => {
     await expect(
       createRecipeAction(recipeForm({ nameEn: "Handler Recipe" })),
     ).rejects.toMatchObject({ name: "PermissionDenied" });
+    await expect(
+      setRecipeStatusAction(form({ id: recipe.id, status: "archived" })),
+    ).rejects.toMatchObject({ name: "PermissionDenied" });
 
-    await setRecipeStatusAction(form({ id: recipe.id, status: "active" })).catch(() => undefined);
-    expect(lastRedirect()).toBe("/stock/recipes?msg=status");
-    const after = await prisma.recipe.findFirstOrThrow({ where: { id: recipe.id } });
-    expect(after.status).toBe("active");
+    // The row it refused to touch is exactly as the admin left it.
+    expect(
+      (await prisma.recipe.findFirstOrThrow({ where: { id: recipe.id } })).status,
+    ).toBe("active");
   });
 });
