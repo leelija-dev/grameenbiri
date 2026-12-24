@@ -432,6 +432,30 @@ export async function listMovements(filters: MovementFilters = {}) {
 }
 
 /**
+ * What a balance menu needs before it can render rows: an active warehouse,
+ * active items overall, and active items of the kinds it shows. Together with
+ * `balanceEmptyText` this names the real reason a balance list is empty.
+ */
+export async function balanceSetup(kinds: readonly string[]): Promise<{
+  hasWarehouse: boolean;
+  itemCount: number;
+  kindCount: number;
+}> {
+  const [warehouses, items] = await Promise.all([
+    prisma.warehouse.count({ where: { isActive: true } }),
+    prisma.stockItem.findMany({
+      where: { deletedAt: null, isActive: true },
+      select: { kind: true },
+    }),
+  ]);
+  return {
+    hasWarehouse: warehouses > 0,
+    itemCount: items.length,
+    kindCount: items.filter((i) => kinds.includes(i.kind)).length,
+  };
+}
+
+/**
  * The date a movement row should SHOW - `occurredAt` for everything except a
  * daily entry's stock postings.
  *

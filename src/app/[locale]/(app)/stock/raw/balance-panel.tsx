@@ -8,7 +8,7 @@ import type { BalanceRow } from "@/server/stock/movements";
  * Balance tab (the default): the item × warehouse balances of the raw side.
  * The `rawBalances` heading is pinned by e2e (03-recipes) - keep it.
  */
-export async function BalancePanel({ rows }: { rows: BalanceRow[] }) {
+export async function BalancePanel({ rows, empty }: { rows: BalanceRow[]; empty?: string }) {
   const t = await getTranslations("Stock");
 
   return (
@@ -17,7 +17,7 @@ export async function BalancePanel({ rows }: { rows: BalanceRow[] }) {
         <h2 className="font-semibold">{t("rawBalances")}</h2>
       </div>
       {rows.length === 0 ? (
-        <p className="px-5 py-6 text-sm text-muted-foreground">{t("noBalances")}</p>
+        <p className="px-5 py-6 text-sm text-muted-foreground">{empty ?? t("noBalances")}</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-sm">

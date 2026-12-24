@@ -3,9 +3,10 @@ import { getTranslations } from "next-intl/server";
 
 import { BalanceCard } from "@/components/stock/balance-card";
 import { prisma } from "@/lib/db";
+import { balanceEmptyText } from "@/lib/balance-empty";
 import { requirePagePermission } from "@/lib/permissions";
 import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
-import { countMovements, listBalances, listMovements } from "@/server/stock/movements";
+import { balanceSetup, countMovements, listBalances, listMovements } from "@/server/stock/movements";
 
 import { parsePackagedTab, type PackagedTab } from "./tab-config";
 import { PackagedTabs } from "./tabs";
@@ -100,7 +101,20 @@ export default async function PackagedProductPage({
   if (tab === "balance") {
     const allRows = await listBalances();
     const rows = allRows.filter((r) => (BRAND_KINDS as readonly string[]).includes(r.kind));
-    panel = <BalanceCard title={t("packagedBalances")} rows={rows} empty={t("noBalances")} />;
+    // "No items yet" was wrong when items existed but none was a BRAND item
+    // (live finding 2026-12-24) - say which of the three causes applies.
+    const setup = await balanceSetup(BRAND_KINDS);
+    panel = (
+      <BalanceCard
+        title={t("packagedBalances")}
+        rows={rows}
+        empty={balanceEmptyText(setup, {
+          warehouse: t("noWarehouse"),
+          none: t("noBalances"),
+          kind: t("noItemsOfKind", { kind: t("kindBrand") }),
+        })}
+      />
+    );
   } else {
     // Ledger tab: this menu's only kind, narrowed by the filter bar.
     const page = pageNum(sp);

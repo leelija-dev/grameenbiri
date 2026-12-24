@@ -6,7 +6,8 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
-import { countMovements, listBalances, listMovements } from "@/server/stock/movements";
+import { balanceEmptyText } from "@/lib/balance-empty";
+import { balanceSetup, countMovements, listBalances, listMovements } from "@/server/stock/movements";
 import { countPurchaseReceipts, listPurchaseReceipts, listReceiptReturnState } from "@/server/stock/purchases";
 import { listBatches, listRecipes, listRevertedBatchIds } from "@/server/stock/recipes";
 import type { StockMovementKind } from "@/generated/prisma/client";
@@ -116,7 +117,19 @@ export default async function RawMaterialPage({
     // Default tab: balances only - the full ledger lives on ?tab=ledger.
     const allRows = await listBalances();
     const rows = allRows.filter((r) => (RAW_KINDS as readonly string[]).includes(r.kind));
-    panel = <BalancePanel rows={rows} />;
+    // Say which cause applies when empty: no warehouse, no items at all, or
+    // items that are none of raw/blend/packaging material (2026-12-24).
+    const setup = await balanceSetup(RAW_KINDS);
+    panel = (
+      <BalancePanel
+        rows={rows}
+        empty={balanceEmptyText(setup, {
+          warehouse: t("noWarehouse"),
+          none: t("noBalances"),
+          kind: t("noItemsOfKind", { kind: t("kindRaw") }),
+        })}
+      />
+    );
   } else if (tab === "adjustment") {
     const page = pageNum(sp);
     const [items, warehouses, uoms, edges, allRows, movements, total] = await Promise.all([

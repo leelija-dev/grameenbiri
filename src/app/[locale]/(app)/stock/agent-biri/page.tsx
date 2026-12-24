@@ -4,9 +4,10 @@ import { getTranslations } from "next-intl/server";
 import { BalanceCard } from "@/components/stock/balance-card";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { balanceEmptyText } from "@/lib/balance-empty";
 import { hasPermission, requirePagePermission } from "@/lib/permissions";
 import { PAGE_SIZE, pageNum, skipFor } from "@/lib/paginate";
-import { countMovements, listBalances, listMovements } from "@/server/stock/movements";
+import { balanceSetup, countMovements, listBalances, listMovements } from "@/server/stock/movements";
 import {
   countAssignments,
   listAssignments,
@@ -139,8 +140,19 @@ export default async function AgentBiriPage({
   if (tab === "balance") {
     const allRows = await listBalances();
     const rows = allRows.filter((r) => (BIRI_KINDS as readonly string[]).includes(r.kind));
+    // Name the real reason when empty: a warehouse can be missing, or no
+    // FINISHED item can exist while other kinds do (live finding 2026-12-24).
+    const setup = await balanceSetup(BIRI_KINDS);
     panel = (
-      <BalanceCard title={t("agentBiriBalances")} rows={rows} empty={t("noBalances")} />
+      <BalanceCard
+        title={t("agentBiriBalances")}
+        rows={rows}
+        empty={balanceEmptyText(setup, {
+          warehouse: t("noWarehouse"),
+          none: t("noBalances"),
+          kind: t("noItemsOfKind", { kind: t("kindFinished") }),
+        })}
+      />
     );
   } else if (tab === "assign") {
     const apage = pageNum(sp, "apage");
